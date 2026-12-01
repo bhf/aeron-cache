@@ -16,10 +16,11 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
       - name: Run Unit Tests
         # skipIntegrationTests=true is set in gradle.properties by default,
         # so this will purely run unit tests without integration overhead
-        run: ./gradlew test -PskipIntegrationTests=true
+        run: .github/scripts/retry-on-network-error.sh ./gradlew test -PskipIntegrationTests=true
 
   discover-test-modules:
     runs-on: ubuntu-latest
@@ -32,6 +33,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
           
       - name: Find Integration Modules
         id: set-matrix
@@ -54,11 +56,12 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
 
       - name: Build Local Target Docker Images
         run: |
-          docker pull eclipse-temurin:25-jre
-          ./gradlew jibDockerBuild -PjibDockerOnBuild=true
+          .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
+          .github/scripts/retry-on-network-error.sh ./gradlew jibDockerBuild -PjibDockerOnBuild=true
           
       - name: Run Module Integration Test
         run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false

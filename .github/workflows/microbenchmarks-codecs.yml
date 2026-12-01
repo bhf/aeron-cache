@@ -69,7 +69,7 @@ jobs:
       # Defaults give the quick per-PR signal; workflow_dispatch inputs override them for longer runs.
       - name: Run JMH codec benchmark (${{ matrix.shard.name }})
         run: >-
-          ./gradlew :cache-integration:microbenchmarks:jmh
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-integration:microbenchmarks:jmh
           -PjmhMode=throughput
           -PjmhWarmup=${{ github.event.inputs.warmup || '5s' }}
           -PjmhWarmupIterations=${{ github.event.inputs.warmupIterations || '1' }}

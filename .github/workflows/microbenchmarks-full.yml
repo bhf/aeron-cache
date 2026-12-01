@@ -66,7 +66,7 @@ jobs:
         env:
           AERON_CACHE_POOLING_ENABLED: ${{ matrix.pooling == 'pooled' }}
         run: >-
-          ./gradlew :cache-integration:microbenchmarks:jmh
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-integration:microbenchmarks:jmh
           -PjmhMode=${{ inputs.mode }}
           -PjmhWarmup=${{ inputs.warmup }}
           -PjmhWarmupIterations=${{ inputs.warmupIterations }}

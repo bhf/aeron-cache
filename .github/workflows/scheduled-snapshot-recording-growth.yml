@@ -52,12 +52,13 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
 
       - name: Build Backend Images
         # The soak boots node + http and a clustertools sidecar, all from the current build.
         run: |
-          docker pull eclipse-temurin:25-jre
-          ./gradlew :cache-cluster:jibDockerBuild \
+          .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
                     :cache-http:http-server-javalin:jibDockerBuild \
                     :cache-http:http-clustertools:jibDockerBuild
 

@@ -50,11 +50,12 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
 
       - name: Build Local Target Docker Images
         run: |
-          docker pull eclipse-temurin:25-jre
-          ./gradlew jibDockerBuild -PjibDockerOnBuild=true
+          .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
+          .github/scripts/retry-on-network-error.sh ./gradlew jibDockerBuild -PjibDockerOnBuild=true
 
       - name: Create k8s Kind Cluster
         uses: helm/kind-action@v1.10.0

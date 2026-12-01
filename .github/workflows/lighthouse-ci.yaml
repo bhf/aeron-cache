@@ -26,8 +26,9 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
       - name: Build Backend Monolith Shadow JAR
-        run: ./gradlew :cache-monolith:shadowJar
+        run: .github/scripts/retry-on-network-error.sh ./gradlew :cache-monolith:shadowJar
       - name: Upload Backend Jar
         uses: actions/upload-artifact@v4
         with:

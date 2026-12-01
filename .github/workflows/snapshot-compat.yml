@@ -129,6 +129,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          cache: gradle
 
       - name: Resolve Current Version
         # The "to" side of the compatibility edge: the version of the build under test. On a PR this
@@ -142,13 +143,13 @@ jobs:
       - name: Pull Jib Base Image
         # The Jib config references the base as docker://eclipse-temurin:25-jre, which loads it from
         # the local daemon, so it must be pulled first.
-        run: docker pull eclipse-temurin:25-jre
+        run: .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
 
       - name: Build Current Backend Images
         # The restore harness boots node + http from the current build, and runs ClusterTool from the
         # cluster image to reseed the recording log from the snapshot.
         run: |
-          ./gradlew :cache-cluster:jibDockerBuild \
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
                     :cache-http:http-server-javalin:jibDockerBuild
 
       - name: Download Old Cache Data Artifact
