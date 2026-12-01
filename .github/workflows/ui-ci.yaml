@@ -27,8 +27,17 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
       - name: Build Backend Monolith Shadow JAR
-        run: ./gradlew :cache-monolith:shadowJar
+        run: .github/scripts/retry-on-network-error.sh ./gradlew :cache-monolith:shadowJar
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
       - name: Upload Backend Jar
         uses: actions/upload-artifact@v4
         with:
@@ -39,6 +48,8 @@ jobs:
     needs: build-backend
     # Pinned: Playwright doesn't support ubuntu-latest (26.04) yet
     runs-on: ubuntu-24.04
+    # A healthy run takes 2-4 minutes; fail a stalled one well before GitHub's 6-hour default.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: cache-ui/nextjs
@@ -97,8 +108,33 @@ jobs:
           cp aeron-cache-ui.env ../cache-ui/nextjs/.env
           echo "Backend started and .env initialized"
 
+      - name: Resolve Playwright version
+        id: playwright
+        run: |
+          echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          # Runner image (e.g. ubuntu24): the browser builds Playwright downloads are OS-specific.
+          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+
+      # Browser binaries only change with the Playwright version, so cache them under it.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-chromium
+
+      # playwright.config.ts only defines a chromium project, so skip Firefox and WebKit (and their
+      # system packages). The timeouts stop a stalled download or apt run from hanging the job.
       - name: Install Playwright Browsers
-        run: npx playwright install --with-deps
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright System Dependencies
+        # Browsers came from the cache; the OS packages they need still have to be installed.
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        timeout-minutes: 10
+        run: npx playwright install-deps chromium
 
       - name: Run Playwright tests
         run: npm test

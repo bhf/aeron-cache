@@ -5,6 +5,7 @@ plugins{
 
 val appVersion = project.version.toString()
 val dockerRegistry = project.findProperty("dockerRegistry")?.toString() ?: ""
+val agronaVersion = libs.versions.agrona.get()
 
 allprojects {
     group = "com.bhf.aeroncache"
@@ -13,7 +14,19 @@ allprojects {
     apply { from("$rootDir/gradle/lombok.gradle") }
 
     repositories {
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+            name = "MavenCentralMirror"
+        }
         mavenCentral()
+    }
+
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.agrona" && requested.name == "agrona") {
+                useVersion(agronaVersion)
+                because("sbe-tool's version range would list agrona versions from Maven Central")
+            }
+        }
     }
 
     plugins.withType<JavaPlugin> {

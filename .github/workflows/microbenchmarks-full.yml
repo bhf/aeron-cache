@@ -60,13 +60,16 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
 
       - name: Run JMH benchmark (${{ matrix.shard.name }}, ${{ matrix.pooling }})
         env:
           AERON_CACHE_POOLING_ENABLED: ${{ matrix.pooling == 'pooled' }}
         run: >-
-          ./gradlew :cache-integration:microbenchmarks:jmh
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-integration:microbenchmarks:jmh
           -PjmhMode=${{ inputs.mode }}
           -PjmhWarmup=${{ inputs.warmup }}
           -PjmhWarmupIterations=${{ inputs.warmupIterations }}
@@ -74,6 +77,13 @@ jobs:
           -PjmhIterations=${{ inputs.measurementIterations }}
           -PjmhForks=${{ inputs.forks }}
           "${{ matrix.shard.args }}"
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
 
       - name: Rename and Prepare Artifact
         run: |

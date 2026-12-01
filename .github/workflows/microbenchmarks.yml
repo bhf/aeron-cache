@@ -36,7 +36,10 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
 
       # A quick regression signal on every push/PR: short 5s warmup + 5s measurement, single fork.
       # For longer, publishable numbers trigger the "JMH Full" workflow manually.
@@ -44,11 +47,18 @@ jobs:
         env:
           AERON_CACHE_POOLING_ENABLED: ${{ matrix.pooling == 'pooled' }}
         run: >-
-          ./gradlew :cache-integration:microbenchmarks:jmh
+          .github/scripts/retry-on-network-error.sh ./gradlew :cache-integration:microbenchmarks:jmh
           -PjmhMode=${{ matrix.mode }}
           -PjmhWarmup=5s
           -PjmhTime=5s
           "${{ matrix.shard.args }}"
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
 
       - name: Rename and Prepare Artifact
         run: |
