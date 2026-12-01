@@ -5,8 +5,8 @@
 # the command's own exit code, so real breakages are never masked or slowed down.
 #
 # Usage: .github/scripts/retry-on-network-error.sh <command> [args...]
-# Env:   RETRY_ATTEMPTS       total attempts, default 4
-#        RETRY_DELAY_SECONDS  wait before the first retry, doubled after each, default 20
+# Env:   RETRY_ATTEMPTS       total attempts, default 5 (waits 30s, 60s, 120s, 240s = 7.5 min)
+#        RETRY_DELAY_SECONDS  wait before the first retry, doubled after each, default 30
 set -uo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -14,8 +14,8 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-attempts="${RETRY_ATTEMPTS:-4}"
-delay="${RETRY_DELAY_SECONDS:-20}"
+attempts="${RETRY_ATTEMPTS:-5}"
+delay="${RETRY_DELAY_SECONDS:-30}"
 
 # Signatures of failures worth retrying: Gradle dependency resolution against a remote repository,
 # plus registry/network errors from `docker pull`.

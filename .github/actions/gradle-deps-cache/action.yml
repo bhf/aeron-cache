@@ -1,0 +1,61 @@
+name: Gradle dependency cache
+description: >-
+  Restores (default) or saves the Gradle dependency cache (~/.gradle/caches/modules-2 and the wrapper
+  distribution). Entries are keyed per workflow + job + build-file hash, so every job caches the full set
+  of dependencies IT resolves. A single key shared across workflows (what setup-java's `cache: gradle`
+  does) gets filled by whichever job saves first and, being an exact hit from then on, is never topped up
+  with the dependencies other jobs need. Saves happen on main only; other branches restore main's entries.
+
+inputs:
+  save:
+    description: "'true' to save instead of restore. Place the save step right after the step that resolves dependencies."
+    default: 'false'
+  key:
+    description: Save mode only - the `key` output of the restore step.
+    default: ''
+  cache-hit:
+    description: Save mode only - the `cache-hit` output of the restore step; an exact hit is not re-saved.
+    default: 'false'
+
+outputs:
+  key:
+    description: The primary cache key, to pass to the save step.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: "'true' when the primary key matched exactly."
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      if: inputs.save != 'true'
+      shell: bash
+      env:
+        PREFIX: gradle-deps-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
+        HASH: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+      run: |
+        echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+        echo "key=${PREFIX}${HASH}" >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      if: inputs.save != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ steps.key.outputs.key }}
+        # Fall back to this job's newest entry, then to any job's, so a build-file change or a brand
+        # new job still starts from most of the dependency graph instead of hitting Maven Central cold.
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+          gradle-deps-${{ runner.os }}-
+
+    - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true' && inputs.key != ''
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ inputs.key }}

@@ -50,7 +50,10 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
 
       - name: Build Backend Images
         # The purge harness boots node + http and a clustertools sidecar, all from the current build.
@@ -59,6 +62,13 @@ jobs:
           .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
                     :cache-http:http-server-javalin:jibDockerBuild \
                     :cache-http:http-clustertools:jibDockerBuild
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
 
       - name: Run Recording Purge Test
         run: |

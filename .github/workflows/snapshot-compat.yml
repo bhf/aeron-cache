@@ -129,7 +129,10 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
 
       - name: Resolve Current Version
         # The "to" side of the compatibility edge: the version of the build under test. On a PR this
@@ -151,6 +154,13 @@ jobs:
         run: |
           .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
                     :cache-http:http-server-javalin:jibDockerBuild
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
 
       - name: Download Old Cache Data Artifact
         env:

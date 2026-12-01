@@ -26,9 +26,17 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: gradle
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
       - name: Build Backend Monolith Shadow JAR
         run: .github/scripts/retry-on-network-error.sh ./gradlew :cache-monolith:shadowJar
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
       - name: Upload Backend Jar
         uses: actions/upload-artifact@v4
         with:
