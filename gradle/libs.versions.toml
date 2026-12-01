@@ -1,6 +1,7 @@
 [versions]
 aeron = "1.50.0"
 sbetool = "1.33.0"
+agrona = "1.23.0"
 lombok = "1.18.44"
 log4j = "2.24.0"
 junit = "5.10.2"

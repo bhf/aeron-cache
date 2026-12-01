@@ -1,3 +1,12 @@
+pluginManagement {
+    repositories {
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+            name = "MavenCentralMirror"
+        }
+        gradlePluginPortal()
+    }
+}
+
 rootProject.name = "aeron-cache"
 
 include("cache-spi")
