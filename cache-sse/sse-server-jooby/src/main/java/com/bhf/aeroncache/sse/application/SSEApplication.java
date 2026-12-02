@@ -223,12 +223,11 @@ public class SSEApplication extends Jooby {
         }
     }
 
+    // Liveness reflects process health only: answering this probe at all proves the process is up. Backend
+    // cluster connectivity is reported separately by readiness, so a backend outage pulls the pod out of the
+    // Service rotation (not-ready) without causing kubelet to restart it.
     private static Object handleGetLiveness(Context ctx) {
-        if (clusterConnected.get()) {
-            return ctx.send(StatusCode.OK);
-        } else {
-            return ctx.send(StatusCode.SERVICE_UNAVAILABLE);
-        }
+        return ctx.send(StatusCode.OK);
     }
 
     /**

@@ -421,6 +421,12 @@ public class WebsocketApplication {
     }
 
     private static void checkClusterConnectivity(Context ctx) {
+        // Liveness must reflect process health, not backend connectivity, so it is never gated here: a
+        // backend outage must not turn the liveness probe into a kubelet-driven pod restart. Readiness and
+        // the cache API routes stay gated, so traffic is still steered away while disconnected.
+        if (LIVENESS.equals(ctx.path())) {
+            return;
+        }
         if (cache == null || !cache.isConnected()) {
             log.warn("Cluster not connected");
             ctx.status(HTTPStatusUtils.SERVICE_NOT_LIVE);
@@ -488,18 +494,16 @@ public class WebsocketApplication {
     }
 
     /**
-     * Is the application live and running.
+     * Is the application live and running. Liveness reflects process health only: answering this probe at
+     * all proves the process is up. Backend cluster connectivity is reported separately by
+     * {@link #handleGetReadiness(Context)}, so a backend outage pulls the pod out of the Service rotation
+     * (not-ready) without causing kubelet to restart it.
      *
      * @param ctx The context.
      */
     private static void handleGetLiveness(Context ctx) {
-        if (clusterConnected.get()) {
-            ctx.status(HTTPStatusUtils.SERVICE_LIVE);
-            ctx.result("Connected");
-        } else {
-            ctx.status(HTTPStatusUtils.SERVICE_NOT_LIVE);
-            ctx.result("Cluster not connected");
-        }
+        ctx.status(HTTPStatusUtils.SERVICE_LIVE);
+        ctx.result("Live");
     }
 
 }
