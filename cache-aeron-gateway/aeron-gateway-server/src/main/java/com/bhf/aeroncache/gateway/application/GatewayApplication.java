@@ -95,6 +95,7 @@ public class GatewayApplication {
     private static Aeron gatewayAeron;
     private static AgentRunner clusterAgentRunner;
     private static AgentRunner ingressAgentRunner;
+    private static GatewayIngressAgent ingressAgent;
     private static boolean clusteredMode;
 
     private static String gatewayAeronDirectoryName;
@@ -263,10 +264,12 @@ public class GatewayApplication {
         // before the ingress agent starts.
         cacheSubs.setMetrics(gatewayMetrics, "cache");
         countersSubs.setMetrics(gatewayMetrics, "counters");
-        var ingressAgent = new GatewayIngressAgent(gatewayAeron, media, requestEndpoint, responseControlEndpoint,
+        ingressAgent = new GatewayIngressAgent(gatewayAeron, media, requestEndpoint, responseControlEndpoint,
                 REQUEST_STREAM_ID, RESPONSE_STREAM_ID, cache, cacheSubs, countersSubs,
                 nearCacheManager, countersNearCacheManager, egressWriter,
                 gatewayMetrics);
+
+        ingressAgent.onClusterConnectionChanged(clusterConnected.get());
 
         if (media.isIpc()) {
             log.info("Gateway ingress transport media IPC (endpoints ignored; client must share this media driver)");
@@ -294,9 +297,25 @@ public class GatewayApplication {
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client,
-                "GatewayClient", aeronDirectory, clusterConnected::set);
+                "GatewayClient", aeronDirectory, GatewayApplication::onClusterConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
+    }
+
+    /**
+     * React to a change in backend cluster connectivity. Records readiness for the probe and forwards the
+     * change to the ingress agent so it can disconnect clients and reject operations while the backend is down.
+     * Invoked on the cluster egress (reconnect callback) thread, and may fire before the ingress agent exists
+     * (during the initial connect) - the agent is seeded with the current state when it is created.
+     *
+     * @param connected whether the backend cluster connection is now up.
+     */
+    private static void onClusterConnectionChanged(boolean connected) {
+        clusterConnected.set(connected);
+        final GatewayIngressAgent agent = ingressAgent;
+        if (agent != null) {
+            agent.onClusterConnectionChanged(connected);
+        }
     }
 
     private static void buildUnclusteredConnection(Aeron aeron) {
@@ -314,7 +333,7 @@ public class GatewayApplication {
                 aeron.context().idleStrategy(),
                 "AC-Unclustered-requests-listener");
 
-        clusterConnected.set(true);
+        onClusterConnectionChanged(true);
     }
 
     private static Javalin startHTTPServer(int port) {

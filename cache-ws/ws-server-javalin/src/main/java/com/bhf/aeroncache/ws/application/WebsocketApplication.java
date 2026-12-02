@@ -49,8 +49,12 @@ import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 
+import io.javalin.websocket.WsCloseStatus;
+import io.javalin.websocket.WsContext;
+
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -81,6 +85,8 @@ public class WebsocketApplication {
     private static boolean nearCacheEnabled;
     private static AeronCache cache;
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static final Map<String, WsContext> activeSessions = new ConcurrentHashMap<>();
+
     public static final CacheStatsTracker statsTracker = new CacheStatsTracker();
 
     public static String tracingServiceName;
@@ -258,9 +264,54 @@ public class WebsocketApplication {
         clusterConnected.set(true);
     }
 
+    /**
+     * Register a connected websocket session.
+     *
+     * @param sessionId the websocket session id.
+     * @param ctx       the websocket context, used to close the session.
+     */
+    public static void registerSession(String sessionId, WsContext ctx) {
+        activeSessions.put(sessionId, ctx);
+    }
+
+    /**
+     * Deregister a websocket session when it closes.
+     *
+     * @param sessionId the websocket session id.
+     */
+    public static void deregisterSession(String sessionId) {
+        activeSessions.remove(sessionId);
+    }
+
+    /**
+     * Connection-state callback for the reconnecting cache.
+     * @param connected whether the backend cache connection is up.
+     */
+    private static void onClusterConnectionChanged(boolean connected) {
+        clusterConnected.set(connected);
+        if (!connected) {
+            disconnectAllSessions();
+        }
+    }
+
+    /**
+     * Close every connected websocket client session with {@code TRY_AGAIN_LATER}. New connections are
+     * refused while the backend is down, so the set stays empty until the backend is reachable again.
+     */
+    private static void disconnectAllSessions() {
+        log.warn("Backend cache connection lost - disconnecting {} websocket client session(s)", activeSessions.size());
+        for (var entry : activeSessions.entrySet()) {
+            try {
+                entry.getValue().closeSession(WsCloseStatus.TRY_AGAIN_LATER, "Backend cache not connected");
+            } catch (Exception e) {
+                log.warn("Error closing websocket session {} on backend disconnect", entry.getKey(), e);
+            }
+        }
+    }
+
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "WSClient",
-                aeronDirectory, clusterConnected::set);
+                aeronDirectory, WebsocketApplication::onClusterConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }

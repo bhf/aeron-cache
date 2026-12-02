@@ -123,6 +123,16 @@ public class GatewayIngressAgent implements Agent {
 
     private Subscription subscription;
 
+    // Backend cluster connectivity, written by the reconnect callback on the cluster egress thread via
+    // onClusterConnectionChanged and read on the ingress thread. volatile for cross-thread visibility; this is
+    // the single source of truth the ingress thread uses both to reject operations and to drive session teardown.
+    // Starts false so operations are refused until the backend connection is first established.
+    private volatile boolean clusterConnected = false;
+
+    // Ingress-thread-only latch mirroring the last connectivity state we acted on, so the falling edge
+    // (connected -> not) tears every session down exactly once rather than every duty cycle.
+    private boolean backendWasConnected = false;
+
     public GatewayIngressAgent(Aeron aeron,
                                TransportMedia media,
                                String requestEndpoint,
@@ -162,6 +172,15 @@ public class GatewayIngressAgent implements Agent {
             work++;
         }
 
+        // On the falling edge of backend connectivity, disconnect every client session: we can no longer serve
+        // reads, writes or subscriptions, and must not return stale near-cache values, so clients are dropped
+        // (and then refused per-operation) until the backend is back rather than left on a dead connection.
+        final boolean connected = clusterConnected;
+        if (backendWasConnected && !connected) {
+            work += disconnectAllSessions();
+        }
+        backendWasConnected = connected;
+
         Image image;
         while ((image = unavailableImages.poll()) != null) {
             teardownSession(image);
@@ -170,6 +189,36 @@ public class GatewayIngressAgent implements Agent {
 
         work += subscription.poll(fragmentAssembler, FRAGMENT_LIMIT);
         return work;
+    }
+
+    /**
+     * Record a change in backend cluster connectivity. Called on the cluster egress (reconnect callback) thread;
+     * the ingress thread picks up the change on its next duty cycle. Only a {@code volatile} write happens here,
+     * so no work is done on the egress thread.
+     *
+     * @param connected whether the backend cluster connection is now up.
+     */
+    public void onClusterConnectionChanged(boolean connected) {
+        this.clusterConnected = connected;
+    }
+
+    /**
+     * Tear down every active client session: drop its cluster-side subscriptions and close its response
+     * publication. Runs on the ingress thread (from {@link #doWork()}), so registry access is single-threaded.
+     *
+     * @return a work count for the agent duty cycle.
+     */
+    private int disconnectAllSessions() {
+        log.warn("Backend cache connection lost - disconnecting all gateway client sessions");
+        registry.forEachSession(correlationId -> {
+            final String sessionId = Long.toString(correlationId);
+            final String requestId = UUID.randomUUID().toString();
+            cacheSubs.handleClosed(cluster, requestId, sessionId);
+            countersSubs.handleClosed(cluster, requestId, sessionId);
+            metrics.onSessionDisconnected();
+        });
+        registry.close();
+        return 1;
     }
 
     @Override
@@ -259,6 +308,12 @@ public class GatewayIngressAgent implements Agent {
         }
         final String correlationId = requestId(bulkRequestDecoder.correlationId());
 
+        if (!clusterConnected) {
+            log.warn("Rejecting gateway bulk request: backend cache not connected");
+            egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
+            return;
+        }
+
         // The operations are encoded onward to the cluster synchronously inside sendBulkOperationsRequest,
         // and the result consumer captures only the correlation id and response publication, so the reused
         // flyweight operations and request never escape this thread and can be rebuilt on the next bulk request.
@@ -308,6 +363,14 @@ public class GatewayIngressAgent implements Agent {
         final String value = commandDecoder.value();
 
         metrics.onRequest(commandRequestType(msgType));
+
+        // Reject every command - reads (served from the near cache) and writes alike - while the backend is
+        // down. Near-cache reads must not return stale values, and writes cannot reach the cluster.
+        if (!clusterConnected) {
+            log.warn("Rejecting gateway command msgType {}: backend cache not connected", msgType);
+            egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
+            return;
+        }
 
         switch (msgType) {
             case CREATE_CACHE_MSG_ID -> cacheSubs.sendCreateCache(correlationId, cacheId,
@@ -440,7 +503,7 @@ public class GatewayIngressAgent implements Agent {
         }
         final String correlationId = requestId(subscribeDecoder.correlationId());
 
-        if (!cluster.isConnected()) {
+        if (!clusterConnected) {
             log.warn("Rejecting gateway subscribe session {}: backend cache not connected", sessionId);
             egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
             return;
