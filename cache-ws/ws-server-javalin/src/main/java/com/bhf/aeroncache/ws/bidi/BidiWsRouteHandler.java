@@ -43,6 +43,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
 import io.javalin.websocket.WsCloseContext;
+import io.javalin.websocket.WsCloseStatus;
 import io.javalin.websocket.WsConfig;
 import io.javalin.websocket.WsConnectContext;
 import io.javalin.websocket.WsContext;
@@ -113,11 +114,17 @@ public class BidiWsRouteHandler {
     }
 
     private void onConnect(WsConnectContext ctx) {
+        if (!WebsocketApplication.getCache().isConnected()) {
+            log.warn("Rejecting BIDI connection on sessionId {}: backend cache not connected", ctx.sessionId());
+            ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "Backend cache not connected");
+            return;
+        }
         ctx.session.setMaxTextMessageSize(MAX_MESSAGE_SIZE_BYTES);
         ctx.session.setMaxBinaryMessageSize(MAX_MESSAGE_SIZE_BYTES);
         ctx.session.setMaxFrameSize(MAX_MESSAGE_SIZE_BYTES);
         ctx.enableAutomaticPings();
         sessions.put(ctx.sessionId(), new BidiSession(ctx));
+        WebsocketApplication.registerSession(ctx.sessionId(), ctx);
         log.info("BIDI websocket connected, sessionId: {}", ctx.sessionId());
     }
 
@@ -129,6 +136,12 @@ public class BidiWsRouteHandler {
         } catch (BidiProtocolException e) {
             log.warn("Rejecting malformed BIDI frame on sessionId {}: {}", ctx.sessionId(), e.getMessage());
             session.send(codec.write(BidiError.of(null, CacheOperationStatus.ERROR, e.getMessage())));
+            return;
+        }
+
+        if (!WebsocketApplication.getCache().isConnected()) {
+            log.warn("Rejecting BIDI operation on sessionId {}: backend cache not connected", ctx.sessionId());
+            session.send(codec.write(BidiError.of(message.correlationId(), CacheOperationStatus.ERROR, "Backend cache not connected")));
             return;
         }
 
@@ -160,6 +173,7 @@ public class BidiWsRouteHandler {
     private void onClose(WsCloseContext ctx) {
         log.info("BIDI websocket closed for sessionId: {}", ctx.sessionId());
         sessions.remove(ctx.sessionId());
+        WebsocketApplication.deregisterSession(ctx.sessionId());
         // Mirror AbstractWsRouteHandlers: subscription teardown to the cluster only applies in clustered mode.
         if (WebsocketApplication.isClusteredMode()) {
             var requestId = UUID.randomUUID().toString();
@@ -171,6 +185,7 @@ public class BidiWsRouteHandler {
     private void onError(WsErrorContext ctx) {
         log.warn("BIDI websocket error on sessionId: {}", ctx.sessionId(), ctx.error());
         sessions.remove(ctx.sessionId());
+        WebsocketApplication.deregisterSession(ctx.sessionId());
         var requestId = UUID.randomUUID().toString();
         cacheSubs.handleWsError(WebsocketApplication.getCache(), requestId, ctx.sessionId());
         countersSubs.handleWsError(WebsocketApplication.getCache(), requestId, ctx.sessionId());

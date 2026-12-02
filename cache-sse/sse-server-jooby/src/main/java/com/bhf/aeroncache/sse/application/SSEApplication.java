@@ -1,20 +1,21 @@
 package com.bhf.aeroncache.sse.application;
 
 import com.bhf.aeroncache.AeronCache;
-import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
+import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
-import com.bhf.aeroncache.metrics.WebGatewayMetrics;
-import com.bhf.aeroncache.near.NearCacheManagerFactory;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.near.NearCacheManagerFactory;
+import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
-import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
@@ -25,7 +26,6 @@ import com.bhf.aeroncache.sse.config.SSEIdleStrategies;
 import com.bhf.aeroncache.utils.ClusterUtils;
 import com.bhf.aeroncache.utils.CorsUtils;
 import com.bhf.aeroncache.utils.DNSUtils;
-import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.utils.RingBufferUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,12 +51,12 @@ import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.opentelemetry.api.trace.Span;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
-import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -86,6 +86,7 @@ public class SSEApplication extends Jooby {
     private static boolean nearCacheEnabled;
     private static AeronCache cache;
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static final Map<String, ServerSentEmitter> activeEmitters = new ConcurrentHashMap<>();
     private static String tracingServiceName;
     private static AgentRunner agentRunner;
     private static MediaDriver mediaDriver;
@@ -236,7 +237,37 @@ public class SSEApplication extends Jooby {
             emitter.close();
             return true;
         }
+        activeEmitters.put(emitter.getId(), emitter);
+        emitter.onClose(() -> deregisterEmitter(emitter));
         return false;
+    }
+
+    private static void deregisterEmitter(ServerSentEmitter emitter) {
+        activeEmitters.remove(emitter.getId());
+    }
+
+    /**
+     * React to a change in backend cluster connectivity.
+     *
+     * @param connected whether the backend cluster connection is now up.
+     */
+    private static void onClusterConnectionChanged(boolean connected) {
+        clusterConnected.set(connected);
+        if (!connected) {
+            disconnectAllEmitters();
+        }
+    }
+
+    private static void disconnectAllEmitters() {
+        log.warn("Backend cache connection lost - disconnecting {} active SSE subscriber(s)", activeEmitters.size());
+        for (var emitter : activeEmitters.values()) {
+            try {
+                emitter.close();
+            } catch (Exception e) {
+                log.warn("Error closing SSE emitter {} during backend-disconnect sweep", emitter.getId(), e);
+            }
+        }
+        activeEmitters.clear();
     }
 
     /**
@@ -339,6 +370,7 @@ public class SSEApplication extends Jooby {
                 if (CLUSTERED_MODE) {
                     subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
                 }
+                deregisterEmitter(serverSentEmitter);
             });
 
             serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
@@ -376,6 +408,7 @@ public class SSEApplication extends Jooby {
                 if (CLUSTERED_MODE) {
                     subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
                 }
+                deregisterEmitter(serverSentEmitter);
             });
 
             serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
@@ -413,6 +446,7 @@ public class SSEApplication extends Jooby {
                 if (CLUSTERED_MODE) {
                     subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
                 }
+                deregisterEmitter(serverSentEmitter);
             });
 
             serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
@@ -450,6 +484,7 @@ public class SSEApplication extends Jooby {
                 if (CLUSTERED_MODE) {
                     countersSubscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
                 }
+                deregisterEmitter(serverSentEmitter);
             });
 
             serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
@@ -605,7 +640,7 @@ public class SSEApplication extends Jooby {
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "SSEClient",
-                aeronDirectory, clusterConnected::set);
+                aeronDirectory, SSEApplication::onClusterConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }

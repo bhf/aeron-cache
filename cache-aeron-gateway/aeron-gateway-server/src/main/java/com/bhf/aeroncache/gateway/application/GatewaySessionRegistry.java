@@ -66,6 +66,18 @@ public class GatewaySessionRegistry {
     }
 
     /**
+     * Invoke the given action once for each active session's correlation id.
+     *
+     * @param action The action to run per session correlation id.
+     */
+    public void forEachSession(java.util.function.LongConsumer action) {
+        final var it = sessions.keySet().iterator();
+        while (it.hasNext()) {
+            action.accept(it.nextLong());
+        }
+    }
+
+    /**
      * Close all response publications.
      */
     public void close() {

@@ -85,8 +85,14 @@ public abstract class AbstractWsRouteHandlers {
     }
 
     private void configureWs(WsConfig wsConfig, Consumer<WsConnectContext> onConnect) {
-        wsConfig.onConnect(onConnect::accept);
-        wsConfig.onClose(this::onWsClose);
+        wsConfig.onConnect(ctx -> {
+            WebsocketApplication.registerSession(ctx.sessionId(), ctx);
+            onConnect.accept(ctx);
+        });
+        wsConfig.onClose(ctx -> {
+            WebsocketApplication.deregisterSession(ctx.sessionId());
+            onWsClose(ctx);
+        });
         wsConfig.onError(this::onWsError);
         wsConfig.onMessage(this::onWsMessage);
     }
