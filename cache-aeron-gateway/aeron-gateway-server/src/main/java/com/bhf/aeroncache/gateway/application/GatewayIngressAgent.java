@@ -440,6 +440,12 @@ public class GatewayIngressAgent implements Agent {
         }
         final String correlationId = requestId(subscribeDecoder.correlationId());
 
+        if (!cluster.isConnected()) {
+            log.warn("Rejecting gateway subscribe session {}: backend cache not connected", sessionId);
+            egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
+            return;
+        }
+
         final GatewaySubscriptionPublisher publisher = counters ? countersSubs : cacheSubs;
         final Consumer<Void> failureHandler = ignored ->
                 egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Subscription failed");

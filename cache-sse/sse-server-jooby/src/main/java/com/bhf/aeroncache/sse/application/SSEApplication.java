@@ -230,6 +230,15 @@ public class SSEApplication extends Jooby {
         return ctx.send(StatusCode.OK);
     }
 
+    private static boolean rejectIfBackendDown(ServerSentEmitter emitter) {
+        if (cache == null || !cache.isConnected()) {
+            log.warn("Rejecting SSE subscription on emitter {}: backend cache not connected", emitter.getId());
+            emitter.close();
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Parsed subscription request parameters expanded from the request URI query string.
      *
@@ -318,6 +327,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleSingleCacheSSE(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCache");
         try {
             var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
@@ -354,6 +364,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleSingleCountersCacheSSE(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCounter");
         try {
             var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
@@ -390,6 +401,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleSingleCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCacheHydrate");
         try {
             var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
@@ -426,6 +438,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleSingleCountersCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCounterHydrate");
         try {
             var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
@@ -463,6 +476,7 @@ public class SSEApplication extends Jooby {
 
 
     private static void handleMultiCacheSSE(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCaches");
         var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
         log.info("Got cache Ids: "+cacheIds);
@@ -489,6 +503,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleMultiCountersCacheSSE(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCounters");
         var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
         log.info("Got cache Ids: "+cacheIds);
@@ -515,6 +530,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleMultiCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCachesHydrate");
         var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
         log.info("Got cache Ids: "+cacheIds);
@@ -541,6 +557,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void handleMultiCountersCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
+        if (rejectIfBackendDown(serverSentEmitter)) return;
         metrics.recordOperation("subscribeCountersHydrate");
         var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
         log.info("Got cache Ids: "+cacheIds);
