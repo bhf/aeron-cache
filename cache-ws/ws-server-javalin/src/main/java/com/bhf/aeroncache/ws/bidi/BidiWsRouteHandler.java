@@ -286,6 +286,12 @@ public class BidiWsRouteHandler {
             }
         }
 
+        if (!WebsocketApplication.getCache().isConnected()) {
+            log.warn("Rejecting BIDI subscribe on sessionId {}: backend cache not connected", session.sessionId());
+            session.send(codec.write(BidiError.of(correlationId, CacheOperationStatus.ERROR, "Backend cache not connected")));
+            return;
+        }
+
         final CacheSubscriptionRequestPublisher publisher = counters ? countersSubs : cacheSubs;
         final Consumer<Void> failureHandler = ignored ->
                 session.send(codec.write(BidiError.of(correlationId, CacheOperationStatus.ERROR, "Subscription failed")));
