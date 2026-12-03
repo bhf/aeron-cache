@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -80,6 +81,16 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
     /** Caches currently kept warm in the near cache (subscribed by the near cache session). */
     private final Set<String> nearWarmCaches = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Per-cache near-cache priming state, keyed by cache id: tracks whether each warmed cache's initial prime
+     * has completed and holds any subscribers deferred behind an in-flight prime. An entry exists for a cache
+     * from the moment it starts priming (claimed by its primer, or by {@link #primeNearCache} /
+     * {@link #reprimeNearCache}) until near caching for it is stopped or cleared. This is what guards a
+     * concurrently cold subscriber from issuing a second (duplicate, entry-less) snapshot subscribe: only the
+     * subscriber that claims the cache primes it, and the rest hydrate from the local copy once the prime lands.
+     */
+    private final Map<String, NearCachePriming> primingCaches = new ConcurrentHashMap<>();
 
     /**
      * The registry and domain tag the near cache hit counter is recorded against, captured in
@@ -345,6 +356,43 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     }
 
     /**
+     * The near-cache priming state for one cache: whether its initial prime snapshot has completed
+     * ({@code ready}) and, until it has, the subscribers that arrived mid-prime and are waiting to be hydrated
+     * from the local copy when it does. Mutations are guarded by the instance monitor so that enqueueing a
+     * deferred subscriber (on a client thread) and draining on completion (on the egress thread) cannot race:
+     * a subscriber is either enqueued before the drain and replayed by it, or it observes {@code ready} and
+     * replays itself.
+     */
+    private static final class NearCachePriming {
+        private volatile boolean ready;
+        private final List<DeferredHydration> pending = new ArrayList<>();
+    }
+
+    /**
+     * A whole-cache FULL subscriber that arrived while a cache was still priming and is waiting to be hydrated
+     * from the local copy once the prime completes. It already rides the shared cluster subscription for live
+     * updates; this records what is needed to replay the initial snapshot to it (or to fail it if the prime
+     * does not complete).
+     */
+    private static final class DeferredHydration {
+        private final String cacheId;
+        private final Set<String> keys;
+        private final String requestId;
+        private final Consumer<CacheUpdateEvent> consumer;
+        private final Consumer<Void> failureHandler;
+
+        DeferredHydration(String cacheId, String requestId, Consumer<CacheUpdateEvent> consumer,
+                          Consumer<Void> failureHandler) {
+            this.cacheId = cacheId;
+            // Deferral only ever happens for whole-cache FULL subscriptions, so the whole cache is replayed.
+            this.keys = null;
+            this.requestId = requestId;
+            this.consumer = consumer;
+            this.failureHandler = failureHandler;
+        }
+    }
+
+    /**
      * Subscribe a session to whole-cache updates for the given caches.
      *
      * @param cluster     The cluster to use.
@@ -415,52 +463,131 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             return;
         }
 
-        // A cache whose local copy already holds data can hydrate this subscriber entirely from the near
-        // cache, avoiding a per-subscriber cluster snapshot. Only one cluster subscription per cache ever
-        // requests a snapshot: the first (cold) subscriber. Requesting a snapshot a second time returns
-        // DUPLICATE_SUBSCRIPTION on the shared cluster session, which (for counter caches) carries no
-        // entries - so we must never rely on a second snapshot subscribe.
+        // Only the first (cold) subscriber to a cache ever requests a cluster snapshot; a second snapshot
+        // subscribe on the shared cluster session returns DUPLICATE_SUBSCRIPTION carrying no entries, so a
+        // concurrently cold subscriber must never issue one. Each cache is classified and served on its own
+        // near-cache priming state: a cache whose prime has completed (ready) is hydrated from the local copy
+        // without touching the cluster; a cache whose prime is still in flight (priming) rides the shared
+        // subscription now and is hydrated from the local copy when that prime completes; a genuinely cold
+        // cache atomically elects this subscriber as its single primer.
         var distinctCaches = new LinkedHashSet<>(cacheIds);
-        boolean allHaveLocalData = distinctCaches.stream().allMatch(nearCacheManager::contains);
+        var keysByCache = groupKeysByCache(cacheIds, keys);
 
-        if (allHaveLocalData) {
-            // Ride the near cache session's existing whole-cache cluster subscription without touching the
-            // cluster, and hydrate this subscriber from the local copy - the whole cache, or just the keys it
-            // asked for, always as full ADD_ITEM baseline values. Live updates (filtered to those keys) keep
-            // flowing through the shared subscription; for a PATCH-mode subscriber they are turned into
-            // merge-patch deltas computed from the warm copy.
-            boolean generatePatch = (effectiveMode == SubscriptionMode.PATCH);
-            doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
-                    sessionId, requestId, false, false, generatePatch, consumer);
-            var keysByCache = groupKeysByCache(cacheIds, keys);
-            for (var cacheId : distinctCaches) {
-                replayNearCache(cacheId, keysByCache.get(cacheId), requestId, consumer);
-                // Near cache hit: this cache was hydrated from the warm local copy, not the cluster.
-                recordNearHydrationServed(!wholeCache);
+        if (!(wholeCache && effectiveMode == SubscriptionMode.FULL)) {
+            // Key-based or PATCH hydrating subscription. It can be served locally only from a cache whose full
+            // copy is ready; a cache that is cold or still priming has no complete local copy to replay the
+            // requested keys or a PATCH baseline from, so it takes the plain cluster path - which hydrates the
+            // requested keys directly and, being a different (cacheId, key, mode) combination than the
+            // whole-cache prime, is not a duplicate. A whole-cache FULL subscription or an explicit prime warms
+            // the cache, after which later key/PATCH subscriptions are served locally.
+            if (distinctCaches.stream().allMatch(this::nearCacheReady)) {
+                boolean generatePatch = (effectiveMode == SubscriptionMode.PATCH);
+                doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+                        sessionId, requestId, false, false, generatePatch, consumer);
+                for (var cacheId : distinctCaches) {
+                    replayNearCache(cacheId, keysByCache.get(cacheId), requestId, consumer);
+                    recordNearHydrationServed(!wholeCache);
+                }
+            } else {
+                doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+                        sessionId, requestId, true, sendSnapshot, false, consumer);
             }
-        } else if (wholeCache && effectiveMode == SubscriptionMode.FULL) {
-            // At least one cache is cold. Hydrate this subscriber from the cluster snapshot (the single
-            // SUCCESS subscribe) while teeing its events into the near cache to warm it, then register the
-            // internal near cache session (without its own snapshot) so the local copy stays warm and
-            // pinned after this client disconnects.
+            return;
+        }
+
+        // Whole-cache FULL hydrating subscription: classify each cache as ready, priming or cold. Discovering a
+        // priming cache and claiming a cold one are a single atomic putIfAbsent, so among concurrent subscribers
+        // to a cold cache exactly one becomes its primer and the rest defer behind that primer's snapshot.
+        List<String> readyCaches = new ArrayList<>();
+        List<String> coldCaches = new ArrayList<>();
+        List<String> deferredCaches = new ArrayList<>();
+        List<NearCachePriming> deferredStates = new ArrayList<>();
+        for (var cacheId : distinctCaches) {
+            NearCachePriming existing = primingCaches.get(cacheId);
+            if (existing != null && existing.ready) {
+                readyCaches.add(cacheId);
+                continue;
+            }
+            NearCachePriming claimed = primingCaches.putIfAbsent(cacheId, new NearCachePriming());
+            if (claimed == null) {
+                coldCaches.add(cacheId);
+            } else if (claimed.ready) {
+                // The prime completed between our get and our putIfAbsent - serve it from the ready copy.
+                readyCaches.add(cacheId);
+            } else {
+                deferredCaches.add(cacheId);
+                deferredStates.add(claimed);
+            }
+        }
+
+        // The subscribe is acked once. When this subscriber primes a cold cache the ack follows that cluster
+        // subscribe's confirmation (as on the plain cold path); otherwise it fires as soon as the ridden
+        // subscriptions are registered.
+        Runnable onceAck = runOnce(subscriptionAckHandler);
+        Runnable rideAck = coldCaches.isEmpty() ? onceAck : () -> { };
+
+        // Ready caches: ride the shared subscription and hydrate from the ready local copy now.
+        if (!readyCaches.isEmpty()) {
+            doSubscribe(cluster, subscriptionFailureHandler, rideAck, readyCaches, null, SubscriptionMode.FULL,
+                    sessionId, requestId, false, false, false, consumer);
+            for (var cacheId : readyCaches) {
+                replayNearCache(cacheId, null, requestId, consumer);
+                recordNearHydrationServed(false);
+            }
+        }
+
+        // Priming caches: ride the shared subscription for live updates now and queue a one-off hydration replay,
+        // fired from the local copy when the in-flight prime completes. The check-and-enqueue is serialized with
+        // that completion on the cache's priming monitor, so a prime completing concurrently cannot drop this
+        // subscriber: it is either enqueued before the drain, or it sees the cache already ready and replays now.
+        if (!deferredCaches.isEmpty()) {
+            doSubscribe(cluster, subscriptionFailureHandler, rideAck, deferredCaches, null, SubscriptionMode.FULL,
+                    sessionId, requestId, false, false, false, consumer);
+            for (int i = 0; i < deferredCaches.size(); i++) {
+                var cacheId = deferredCaches.get(i);
+                var state = deferredStates.get(i);
+                boolean replayNow;
+                synchronized (state) {
+                    if (state.ready) {
+                        replayNow = true;
+                    } else {
+                        state.pending.add(new DeferredHydration(cacheId, requestId, consumer, subscriptionFailureHandler));
+                        replayNow = false;
+                    }
+                }
+                if (replayNow) {
+                    replayNearCache(cacheId, null, requestId, consumer);
+                    recordNearHydrationServed(false);
+                }
+            }
+        }
+
+        // Cold caches: this subscriber is their single primer. Hydrate it from the cluster snapshot while teeing
+        // the snapshot into the near cache to warm it, register the internal near cache session so the local copy
+        // stays pinned after this client leaves, and on the snapshot's end-of-batch flip each primed cache to
+        // ready and replay it to any deferred subscribers - or roll the prime back if it did not succeed, so the
+        // cache is not left looking warm with no data.
+        if (!coldCaches.isEmpty()) {
             Consumer<CacheUpdateEvent> teeConsumer = event -> {
                 nearCacheManager.handleCacheUpdate(event);
                 consumer.accept(event);
             };
-            doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
-                    sessionId, requestId, true, true, false, teeConsumer);
-            for (var cacheId : distinctCaches) {
+            Consumer<Boolean> onPrimeComplete = succeeded -> {
+                for (var cacheId : coldCaches) {
+                    if (succeeded) {
+                        markReadyAndDrain(cacheId);
+                    } else {
+                        rollbackPriming(cacheId);
+                    }
+                }
+            };
+            doSubscribe(cluster, subscriptionFailureHandler, onceAck, coldCaches, null, SubscriptionMode.FULL,
+                    sessionId, requestId, true, true, false, teeConsumer, onPrimeComplete);
+            for (var cacheId : coldCaches) {
                 if (nearWarmCaches.add(cacheId)) {
                     registerNearCacheSession(cluster, cacheId);
                 }
             }
-        } else {
-            // Cold and either key-based or PATCH mode: a key snapshot cannot warm a full local copy, and a
-            // PATCH subscription has no warm baseline to diff against, so take the plain cluster path and leave
-            // the near cache as it is. A whole-cache FULL subscription or an explicit prime will warm it, after
-            // which later subscriptions (including PATCH) are served locally.
-            doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
-                    sessionId, requestId, true, sendSnapshot, false, consumer);
         }
     }
 
@@ -506,11 +633,19 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         if (!nearWarmCaches.add(cacheId)) {
             return false;
         }
+        primingCaches.putIfAbsent(cacheId, new NearCachePriming());
         log.info("Priming near cache for cacheId {}", cacheId);
         var requestId = UUID.randomUUID().toString();
         Consumer<CacheUpdateEvent> nearConsumer = nearCacheManager::handleCacheUpdate;
-        doSubscribe(cluster, v -> nearWarmCaches.remove(cacheId), () -> {}, List.of(cacheId), null,
-                SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer);
+        doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null,
+                SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer,
+                succeeded -> {
+                    if (succeeded) {
+                        markReadyAndDrain(cacheId);
+                    } else {
+                        rollbackPriming(cacheId);
+                    }
+                });
         return true;
     }
 
@@ -522,6 +657,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             }
         }
         nearWarmCaches.clear();
+        primingCaches.clear();
         clusterSubscriptions.clear();
         cacheSubscriptions.clear();
     }
@@ -536,11 +672,20 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             onComplete.run();
             return true;
         }
+        primingCaches.putIfAbsent(cacheId, new NearCachePriming());
         log.info("Re-priming near cache for cacheId {} after reconnect", cacheId);
         var requestId = UUID.randomUUID().toString();
         Consumer<CacheUpdateEvent> nearConsumer = nearCacheManager::handleCacheUpdate;
-        doSubscribe(cluster, v -> nearWarmCaches.remove(cacheId), () -> {}, List.of(cacheId), null,
-                SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer, onComplete);
+        doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null,
+                SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer,
+                succeeded -> {
+                    if (succeeded) {
+                        markReadyAndDrain(cacheId);
+                    } else {
+                        rollbackPriming(cacheId);
+                    }
+                    onComplete.run();
+                });
         return true;
     }
 
@@ -565,6 +710,95 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                 consumer.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId));
             }
         });
+    }
+
+    /**
+     * Whether a cache's near-cache prime has completed, so a hydrating subscriber can be served the whole local
+     * copy. A cache that is cold or still priming is not ready: its local copy is absent or only partially
+     * populated, so serving from it would under-hydrate the subscriber.
+     *
+     * @param cacheId the cache to check.
+     * @return true if the cache has a completed prime.
+     */
+    private boolean nearCacheReady(String cacheId) {
+        NearCachePriming state = primingCaches.get(cacheId);
+        return state != null && state.ready;
+    }
+
+    /**
+     * Flip a priming cache to ready and hydrate any subscribers that deferred behind the in-flight prime,
+     * replaying the now-complete local copy to each. The flip and the capture of the waiting subscribers are
+     * done under the cache's priming monitor so they cannot race a concurrent deferral; the replays run outside
+     * the monitor since they only read the local copy. Invoked from the primer's snapshot end-of-batch, on the
+     * egress thread.
+     *
+     * @param cacheId the cache whose prime has completed.
+     */
+    private void markReadyAndDrain(String cacheId) {
+        NearCachePriming state = primingCaches.get(cacheId);
+        if (state == null) {
+            return;
+        }
+        List<DeferredHydration> toReplay;
+        synchronized (state) {
+            state.ready = true;
+            toReplay = new ArrayList<>(state.pending);
+            state.pending.clear();
+        }
+        for (var deferred : toReplay) {
+            try {
+                replayNearCache(deferred.cacheId, deferred.keys, deferred.requestId, deferred.consumer);
+                recordNearHydrationServed(false);
+            } catch (Exception e) {
+                // One deferred subscriber failing to hydrate (e.g. its session closed mid-prime) must not
+                // stop the rest being drained, nor escape onto the egress thread.
+            }
+        }
+    }
+
+    /**
+     * Roll back a prime that did not complete successfully: drop the cache's priming state, warm marker and
+     * local copy so the next hydrating subscriber re-primes it cleanly rather than riding an empty copy as if it
+     * were warm, and fail any subscribers that deferred behind the prime so they can re-subscribe. A cluster
+     * snapshot that comes back as a duplicate (entry-less) or an outright failure both land here.
+     *
+     * @param cacheId the cache whose prime did not complete.
+     */
+    private void rollbackPriming(String cacheId) {
+        NearCachePriming state = primingCaches.remove(cacheId);
+        nearWarmCaches.remove(cacheId);
+        if (nearCacheManager != null) {
+            nearCacheManager.remove(cacheId);
+        }
+        if (state == null) {
+            return;
+        }
+        List<DeferredHydration> toFail;
+        synchronized (state) {
+            toFail = new ArrayList<>(state.pending);
+            state.pending.clear();
+        }
+        for (var deferred : toFail) {
+            if (deferred.failureHandler != null) {
+                deferred.failureHandler.accept(null);
+            }
+        }
+    }
+
+    /**
+     * Wrap a runnable so it runs at most once however many times the returned runnable is invoked. Used to ack
+     * a subscribe exactly once when it is served from more than one per-cache path.
+     *
+     * @param delegate the runnable to run once.
+     * @return a run-once view of {@code delegate}.
+     */
+    private static Runnable runOnce(Runnable delegate) {
+        var done = new AtomicBoolean(false);
+        return () -> {
+            if (done.compareAndSet(false, true)) {
+                delegate.run();
+            }
+        };
     }
 
     /**
@@ -601,6 +835,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     public boolean stopNearCaching(AeronCache cluster, String cacheId) {
         nearWarmCaches.remove(cacheId);
+        primingCaches.remove(cacheId);
         var requestId = UUID.randomUUID().toString();
         unsubscribeSession(cluster, requestId, nearCacheSessionId, cacheId);
         return nearCacheManager != null && nearCacheManager.remove(cacheId);
@@ -611,18 +846,20 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
                              Consumer<CacheUpdateEvent> consumer) {
         doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, mode, sessionId,
-                requestId, clusterSubscribe, sendSnapshot, generatePatch, consumer, () -> {});
+                requestId, clusterSubscribe, sendSnapshot, generatePatch, consumer, succeeded -> {});
     }
 
     /**
      * As {@link #doSubscribe}, additionally invoking {@code onSnapshotComplete} exactly once when the cluster
-     * subscription's hydration snapshot has fully landed (its end-of-batch marker) or terminated without one.
-     * Used by {@link #reprimeNearCache} to learn when a re-primed cache is warm again.
+     * subscription's hydration snapshot has terminated: its argument is {@code true} when a snapshot fully landed
+     * (its end-of-batch marker on a successful subscribe) and {@code false} when it terminated without one (a
+     * failed or duplicate, entry-less subscribe). Used by the priming paths to flip a cache to ready and drain
+     * deferred subscribers, or to roll a prime back when it did not actually hydrate.
      */
     private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                              List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
-                             Consumer<CacheUpdateEvent> consumer, Runnable onSnapshotComplete) {
+                             Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
 
         // Group the requested keys per cache; an empty key set denotes a whole-cache subscription.
@@ -674,7 +911,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         // was sent, the ack is fired from its confirmation callback instead.
         if (subscribeCacheIds.isEmpty()) {
             subscriptionAckHandler.run();
-            onSnapshotComplete.run();
+            // Nothing was sent to the cluster, so there is no snapshot to wait on: the local copy this
+            // subscription rides (if any) is already complete, so report completion as a success.
+            onSnapshotComplete.accept(true);
         }
     }
 
@@ -712,7 +951,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void sendCacheSubscriptionRequest(AeronCache cluster, String requestId, List<String> cacheId, List<String> keys,
                                               List<SubscriptionMode> modes, boolean sendSnapshot,
                                               Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
-                                              Consumer<CacheUpdateEvent> streamingEventConsumer, Runnable onSnapshotComplete) {
+                                              Consumer<CacheUpdateEvent> streamingEventConsumer, Consumer<Boolean> onSnapshotComplete) {
         // The whole subscribe is one atomic cluster command, so the first confirmed result means every
         // requested subscription in the batch is live. Ack exactly once for the request.
         var acked = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -751,7 +990,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
             boolean terminal = (status == CacheOperationStatus.SUCCESS) ? subscriptionResult.isEob() : true;
             if (terminal && completed.compareAndSet(false, true)) {
-                onSnapshotComplete.run();
+                // A successful end-of-batch means the snapshot fully landed; any other terminal status (a
+                // failure, or a duplicate that carries no entries) means it did not.
+                onSnapshotComplete.accept(status == CacheOperationStatus.SUCCESS);
             }
         });
     }
@@ -849,6 +1090,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super.handleCacheDeleted(deleteCacheResult);
         // A deleted cache is no longer warm; the near cache copy is dropped by handleCacheUpdate.
         nearWarmCaches.remove(String.valueOf(deleteCacheResult.getCacheId().value()));
+        primingCaches.remove(String.valueOf(deleteCacheResult.getCacheId().value()));
         var subscribers = cacheSubscriptions.get(deleteCacheResult.getCacheId().value());
 
         if (subscribers != null) {
