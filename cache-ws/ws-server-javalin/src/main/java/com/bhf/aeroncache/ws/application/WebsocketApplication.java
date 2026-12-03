@@ -15,6 +15,8 @@ import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
+import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
@@ -85,6 +87,7 @@ public class WebsocketApplication {
     private static boolean nearCacheEnabled;
     private static AeronCache cache;
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static NearCacheReconnectCoordinator coordinator;
     private static final Map<String, WsContext> activeSessions = new ConcurrentHashMap<>();
 
     public static final CacheStatsTracker statsTracker = new CacheStatsTracker();
@@ -152,6 +155,14 @@ public class WebsocketApplication {
             if (countersSubscriptionService != null) {
                 countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
             }
+
+            List<NearCacheReprimer> reprimers = new ArrayList<>();
+            reprimers.add(subscriptionService);
+            if (countersSubscriptionService != null) {
+                reprimers.add(countersSubscriptionService);
+            }
+            coordinator = new NearCacheReconnectCoordinator(reprimers, WebsocketApplication::onReadyChanged,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
             setupCacheWsRouteHandlers(app);
             setupCountersWsRouteHandlers(app);
@@ -261,7 +272,7 @@ public class WebsocketApplication {
                 aeron.context().idleStrategy(),
                 "AC-Unclustered-requests-listener");
 
-        clusterConnected.set(true);
+        onRawConnectionChanged(true);
     }
 
     /**
@@ -284,14 +295,37 @@ public class WebsocketApplication {
     }
 
     /**
-     * Connection-state callback for the reconnecting cache.
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
+     * Routed through the reconnect coordinator, which clears/re-primes the near cache and decides when the
+     * gateway becomes ready again (see {@link #onReadyChanged(boolean)}).
+     *
      * @param connected whether the backend cache connection is up.
      */
-    private static void onClusterConnectionChanged(boolean connected) {
-        clusterConnected.set(connected);
-        if (!connected) {
+    private static void onRawConnectionChanged(boolean connected) {
+        coordinator.onConnectionChanged(cache, connected);
+    }
+
+    /**
+     * React to a change in readiness (transport connected AND near cache re-hydrated), as decided by the
+     * reconnect coordinator. On loss, disconnect every client so none sits on a dead or stale subscription.
+     *
+     * @param ready whether the gateway is ready to serve.
+     */
+    private static void onReadyChanged(boolean ready) {
+        clusterConnected.set(ready);
+        if (!ready) {
             disconnectAllSessions();
         }
+    }
+
+    /**
+     * Whether the gateway is ready to accept new subscriptions: the backend transport is connected and the
+     * near cache has been re-hydrated since the last reconnect. Used by the subscription gates.
+     *
+     * @return true if ready to serve.
+     */
+    public static boolean isReady() {
+        return clusterConnected.get() && cache != null && cache.isConnected();
     }
 
     /**
@@ -311,7 +345,7 @@ public class WebsocketApplication {
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "WSClient",
-                aeronDirectory, WebsocketApplication::onClusterConnectionChanged);
+                aeronDirectory, WebsocketApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }

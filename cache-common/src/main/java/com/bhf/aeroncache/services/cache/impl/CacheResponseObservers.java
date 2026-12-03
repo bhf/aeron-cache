@@ -343,7 +343,10 @@ public class CacheResponseObservers<I extends Reusable, K extends Reusable, V ex
         var targetId = cacheSubscriptionResult.getRequestId();
         log.info("Got cache subscribe response on requestId {}", targetId);
         cacheSubscribeObservers.stream().filter(p -> targetId.equals(p.getId())).forEach(c -> c.accept(cacheSubscriptionResult));
-        cacheSubscribeObservers.removeIf(p -> p.getId().equals(targetId));
+
+        if (cacheSubscriptionResult.isEob()) {
+            cacheSubscribeObservers.removeIf(p -> p.getId().equals(targetId));
+        }
     }
 
     @Override

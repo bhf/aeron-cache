@@ -12,6 +12,8 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.near.NearCacheManagerFactory;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
+import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
@@ -86,6 +88,7 @@ public class SSEApplication extends Jooby {
     private static boolean nearCacheEnabled;
     private static AeronCache cache;
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static NearCacheReconnectCoordinator coordinator;
     private static final Map<String, ServerSentEmitter> activeEmitters = new ConcurrentHashMap<>();
     private static String tracingServiceName;
     private static AgentRunner agentRunner;
@@ -232,8 +235,8 @@ public class SSEApplication extends Jooby {
     }
 
     private static boolean rejectIfBackendDown(ServerSentEmitter emitter) {
-        if (cache == null || !cache.isConnected()) {
-            log.warn("Rejecting SSE subscription on emitter {}: backend cache not connected", emitter.getId());
+        if (!isReady()) {
+            log.warn("Rejecting SSE subscription on emitter {}: gateway not ready", emitter.getId());
             emitter.close();
             return true;
         }
@@ -247,15 +250,32 @@ public class SSEApplication extends Jooby {
     }
 
     /**
-     * React to a change in backend cluster connectivity.
-     *
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
      * @param connected whether the backend cluster connection is now up.
      */
-    private static void onClusterConnectionChanged(boolean connected) {
-        clusterConnected.set(connected);
-        if (!connected) {
+    private static void onRawConnectionChanged(boolean connected) {
+        coordinator.onConnectionChanged(cache, connected);
+    }
+
+    /**
+     * React to a change in readiness.
+     *
+     * @param ready whether the gateway is ready to serve.
+     */
+    private static void onReadyChanged(boolean ready) {
+        clusterConnected.set(ready);
+        if (!ready) {
             disconnectAllEmitters();
         }
+    }
+
+    /**
+     * Whether the gateway is ready to accept new subscriptions.
+     *
+     * @return true if ready to serve.
+     */
+    private static boolean isReady() {
+        return clusterConnected.get() && cache != null && cache.isConnected();
     }
 
     private static void disconnectAllEmitters() {
@@ -635,12 +655,12 @@ public class SSEApplication extends Jooby {
                 aeron.context().idleStrategy(),
                 "AC-Unclustered-requests-listener");
 
-        clusterConnected.set(true);
+        onRawConnectionChanged(true);
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "SSEClient",
-                aeronDirectory, SSEApplication::onClusterConnectionChanged);
+                aeronDirectory, SSEApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }
@@ -680,6 +700,14 @@ public class SSEApplication extends Jooby {
             if (countersSubscriptionService != null) {
                 countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
             }
+
+            List<NearCacheReprimer> reprimers = new ArrayList<>();
+            reprimers.add(subscriptionService);
+            if (countersSubscriptionService != null) {
+                reprimers.add(countersSubscriptionService);
+            }
+            coordinator = new NearCacheReconnectCoordinator(reprimers, SSEApplication::onReadyChanged,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
             client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
             client.setCacheResultsCallbacks(subscriptionService);

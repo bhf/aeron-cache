@@ -114,7 +114,7 @@ public class BidiWsRouteHandler {
     }
 
     private void onConnect(WsConnectContext ctx) {
-        if (!WebsocketApplication.getCache().isConnected()) {
+        if (!WebsocketApplication.isReady()) {
             log.warn("Rejecting BIDI connection on sessionId {}: backend cache not connected", ctx.sessionId());
             ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "Backend cache not connected");
             return;
@@ -139,7 +139,7 @@ public class BidiWsRouteHandler {
             return;
         }
 
-        if (!WebsocketApplication.getCache().isConnected()) {
+        if (!WebsocketApplication.isReady()) {
             log.warn("Rejecting BIDI operation on sessionId {}: backend cache not connected", ctx.sessionId());
             session.send(codec.write(BidiError.of(message.correlationId(), CacheOperationStatus.ERROR, "Backend cache not connected")));
             return;
@@ -301,7 +301,7 @@ public class BidiWsRouteHandler {
             }
         }
 
-        if (!WebsocketApplication.getCache().isConnected()) {
+        if (!WebsocketApplication.isReady()) {
             log.warn("Rejecting BIDI subscribe on sessionId {}: backend cache not connected", session.sessionId());
             session.send(codec.write(BidiError.of(correlationId, CacheOperationStatus.ERROR, "Backend cache not connected")));
             return;
