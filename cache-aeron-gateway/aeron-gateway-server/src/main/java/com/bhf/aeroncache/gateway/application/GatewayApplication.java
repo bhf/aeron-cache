@@ -20,6 +20,8 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.near.NearCacheManagerFactory;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
+import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
@@ -82,6 +84,7 @@ public class GatewayApplication {
     private static final int RESPONSE_STREAM_ID = 101;
 
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static NearCacheReconnectCoordinator coordinator;
     public static final int TERM_SIZE_MULTIPLE = 4;
 
     private static AeronCache cache;
@@ -178,6 +181,11 @@ public class GatewayApplication {
             client.setCacheResultsCallbacks(cacheSubs);
             client.setCountersResultsCallbacks(countersSubs);
             client.setCountersCacheResponseDecoder(countersResponseDecoder);
+
+            coordinator = new NearCacheReconnectCoordinator(
+                    List.<NearCacheReprimer>of(cacheSubs, countersSubs),
+                    GatewayApplication::onReadyChanged,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
             // The near cache management routes need the subscription publishers, which are created after the
             // HTTP health server is started, so they are registered on the running server here (Javalin
@@ -297,24 +305,33 @@ public class GatewayApplication {
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client,
-                "GatewayClient", aeronDirectory, GatewayApplication::onClusterConnectionChanged);
+                "GatewayClient", aeronDirectory, GatewayApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }
 
     /**
-     * React to a change in backend cluster connectivity. Records readiness for the probe and forwards the
-     * change to the ingress agent so it can disconnect clients and reject operations while the backend is down.
-     * Invoked on the cluster egress (reconnect callback) thread, and may fire before the ingress agent exists
-     * (during the initial connect) - the agent is seeded with the current state when it is created.
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
+     * Routed through the reconnect coordinator, which clears/re-primes the near cache and decides when the
+     * gateway becomes ready again (see {@link #onReadyChanged(boolean)}). On the very first connect, before
+     * {@code cache} is assigned, there is nothing to re-prime so the coordinator marks ready immediately.
      *
      * @param connected whether the backend cluster connection is now up.
      */
-    private static void onClusterConnectionChanged(boolean connected) {
-        clusterConnected.set(connected);
+    private static void onRawConnectionChanged(boolean connected) {
+        coordinator.onConnectionChanged(cache, connected);
+    }
+
+    /**
+     * React to a change in readiness.
+     *
+     * @param ready whether the gateway is ready to serve.
+     */
+    private static void onReadyChanged(boolean ready) {
+        clusterConnected.set(ready);
         final GatewayIngressAgent agent = ingressAgent;
         if (agent != null) {
-            agent.onClusterConnectionChanged(connected);
+            agent.onClusterConnectionChanged(ready);
         }
     }
 
@@ -333,7 +350,7 @@ public class GatewayApplication {
                 aeron.context().idleStrategy(),
                 "AC-Unclustered-requests-listener");
 
-        onClusterConnectionChanged(true);
+        onRawConnectionChanged(true);
     }
 
     private static Javalin startHTTPServer(int port) {

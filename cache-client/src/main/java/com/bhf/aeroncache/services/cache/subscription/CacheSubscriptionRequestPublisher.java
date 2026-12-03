@@ -8,6 +8,7 @@ import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.patch.MergePatchComputer;
 
 import java.util.ServiceLoader;
@@ -46,7 +47,7 @@ import java.util.function.Consumer;
  * each receives only the events matching the keys it asked for.
  */
 @Log4j2
-public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reusable, V extends Reusable> extends ObservingCacheRequestPublisher<I,K,V, String, String, String> implements CacheSubscriptions {
+public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reusable, V extends Reusable> extends ObservingCacheRequestPublisher<I,K,V, String, String, String> implements CacheSubscriptions, NearCacheReprimer {
 
     /**
      * Stateless merge-patch computer resolved from the SPI implementation on the runtime classpath, used to
@@ -513,6 +514,36 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         return true;
     }
 
+    @Override
+    public void clearNearCacheState() {
+        if (nearCacheManager != null) {
+            for (String cacheId : nearCacheManager.cacheIds()) {
+                nearCacheManager.remove(cacheId);
+            }
+        }
+        nearWarmCaches.clear();
+        clusterSubscriptions.clear();
+        cacheSubscriptions.clear();
+    }
+
+    @Override
+    public boolean reprimeNearCache(AeronCache cluster, String cacheId, Runnable onComplete) {
+        if (!isNearCacheEnabled()) {
+            return false;
+        }
+        if (!nearWarmCaches.add(cacheId)) {
+            // Already warm (e.g. re-primed twice); nothing to hydrate, so report completion immediately.
+            onComplete.run();
+            return true;
+        }
+        log.info("Re-priming near cache for cacheId {} after reconnect", cacheId);
+        var requestId = UUID.randomUUID().toString();
+        Consumer<CacheUpdateEvent> nearConsumer = nearCacheManager::handleCacheUpdate;
+        doSubscribe(cluster, v -> nearWarmCaches.remove(cacheId), () -> {}, List.of(cacheId), null,
+                SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer, onComplete);
+        return true;
+    }
+
     /**
      * Replay the current contents of a near-cached cache to a subscriber as {@code ADD_ITEM} events,
      * hydrating it from the local copy. A key-filtered subscriber receives only the keys it asked for; a
@@ -579,6 +610,19 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                              List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
                              Consumer<CacheUpdateEvent> consumer) {
+        doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, mode, sessionId,
+                requestId, clusterSubscribe, sendSnapshot, generatePatch, consumer, () -> {});
+    }
+
+    /**
+     * As {@link #doSubscribe}, additionally invoking {@code onSnapshotComplete} exactly once when the cluster
+     * subscription's hydration snapshot has fully landed (its end-of-batch marker) or terminated without one.
+     * Used by {@link #reprimeNearCache} to learn when a re-primed cache is warm again.
+     */
+    private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
+                             List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
+                             String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
+                             Consumer<CacheUpdateEvent> consumer, Runnable onSnapshotComplete) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
 
         // Group the requested keys per cache; an empty key set denotes a whole-cache subscription.
@@ -615,7 +659,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
         if (!subscribeCacheIds.isEmpty()) {
             log.info("Sending request to cluster to subscribe to caches {}, keys {}, mode {}", subscribeCacheIds, subscribeKeys, effectiveMode);
-            sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, subscriptionAckHandler, consumer);
+            sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, subscriptionAckHandler, consumer, onSnapshotComplete);
         }
 
         // Register a per-session consumer for each cache, carrying the key set it wants to receive.
@@ -630,6 +674,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         // was sent, the ack is fired from its confirmation callback instead.
         if (subscribeCacheIds.isEmpty()) {
             subscriptionAckHandler.run();
+            onSnapshotComplete.run();
         }
     }
 
@@ -667,10 +712,14 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void sendCacheSubscriptionRequest(AeronCache cluster, String requestId, List<String> cacheId, List<String> keys,
                                               List<SubscriptionMode> modes, boolean sendSnapshot,
                                               Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
-                                              Consumer<CacheUpdateEvent> streamingEventConsumer) {
+                                              Consumer<CacheUpdateEvent> streamingEventConsumer, Runnable onSnapshotComplete) {
         // The whole subscribe is one atomic cluster command, so the first confirmed result means every
         // requested subscription in the batch is live. Ack exactly once for the request.
         var acked = new java.util.concurrent.atomic.AtomicBoolean(false);
+        // The snapshot may arrive in several batches; fire onSnapshotComplete exactly once, on the terminal
+        // result - the end-of-batch marker for a successful snapshot, or any non-success (which carries no
+        // further batches).
+        var completed = new java.util.concurrent.atomic.AtomicBoolean(false);
         sendCacheSubscribe(requestId, cacheId, keys, modes, sendSnapshot, subscriptionResult -> {
             if (subscriptionResult.getStatus() != CacheOperationStatus.SUCCESS) {
                 var errorMsg = "Couldn't subscribe to cache " + cacheId + ", status=" + subscriptionResult.getStatus();
@@ -698,6 +747,11 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                     var iv = (v.value());
                     streamingEventConsumer.accept(new CacheUpdateEvent(subscriptionResult.getCacheId().toString(), eventType, ik, iv, requestId));
                 });
+            }
+
+            boolean terminal = (status == CacheOperationStatus.SUCCESS) ? subscriptionResult.isEob() : true;
+            if (terminal && completed.compareAndSet(false, true)) {
+                onSnapshotComplete.run();
             }
         });
     }

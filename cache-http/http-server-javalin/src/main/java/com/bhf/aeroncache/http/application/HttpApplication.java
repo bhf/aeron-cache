@@ -27,6 +27,8 @@ import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.near.NearCacheManagerFactory;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
+import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
@@ -132,6 +134,7 @@ public class HttpApplication {
     private static boolean nearCacheEnabled;
     private static AeronCache cache;
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
+    private static NearCacheReconnectCoordinator coordinator;
     public static final CacheStatsTracker statsTracker = new CacheStatsTracker();
     private static WebGatewayMetrics metrics;
     public static final Set<String> allCaches = new ConcurrentSkipListSet<>();
@@ -243,6 +246,18 @@ public class HttpApplication {
             }
             client.setCountersCacheResponseDecoder(countersResponseDecoder);
 
+            // Clears the near caches on backend loss and re-primes them on reconnect, holding the gateway
+            // not-ready until re-hydration completes.
+            List<NearCacheReprimer> reprimers = new ArrayList<>();
+            if (subscriptionService != null) {
+                reprimers.add(subscriptionService);
+            }
+            if (countersSubscriptionService != null) {
+                reprimers.add(countersSubscriptionService);
+            }
+            coordinator = new NearCacheReconnectCoordinator(reprimers, clusterConnected::set,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+
             setupCacheRouteHandlers(app);
             setupCacheCountersRouteHandlers(app);
             if (nearCacheEnabled) {
@@ -352,12 +367,32 @@ public class HttpApplication {
                 aeron.context().idleStrategy(),
                 "AC-Unclustered-requests-listener");
 
-        clusterConnected.set(true);
+        onRawConnectionChanged(true);
+    }
+
+    /**
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
+     * Routed through the reconnect coordinator, which clears/re-primes the near cache and decides when the
+     * gateway becomes ready again (flipping {@link #clusterConnected}).
+     *
+     * @param connected whether the backend cluster connection is now up.
+     */
+    private static void onRawConnectionChanged(boolean connected) {
+        coordinator.onConnectionChanged(cache, connected);
+    }
+
+    /**
+     * Whether the gateway is ready to serve.
+     *
+     * @return true if ready to serve.
+     */
+    private static boolean isReady() {
+        return clusterConnected.get() && cache != null && cache.isConnected();
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
         ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "HTTPClient",
-                aeronDirectory, clusterConnected::set);
+                aeronDirectory, HttpApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }
@@ -899,7 +934,7 @@ public class HttpApplication {
         if (LIVENESS.equals(ctx.path())) {
             return;
         }
-        if (cache == null || !cache.isConnected()) {
+        if (!isReady()) {
             log.warn("Cluster not connected");
             ctx.status(HTTPStatusUtils.SERVICE_NOT_LIVE);
             var errorResponse = new RequestErrorResponse("Cluster not connected", ErrorMessages.CHECK_ALL_VALUES,

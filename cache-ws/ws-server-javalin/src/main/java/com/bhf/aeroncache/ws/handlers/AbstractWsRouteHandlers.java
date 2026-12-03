@@ -123,7 +123,7 @@ public abstract class AbstractWsRouteHandlers {
     }
 
     private void subscribe(WsConnectContext ctx, List<String> caches, boolean hydrate) {
-        if (!WebsocketApplication.getCache().isConnected()) {
+        if (!WebsocketApplication.isReady()) {
             log.warn("Rejecting {} subscription on ws sessionId {}: backend cache not connected", entityLabel, ctx.sessionId());
             ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "Backend cache not connected");
             return;
