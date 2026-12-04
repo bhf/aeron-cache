@@ -1,3 +1,6 @@
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
+
 plugins{
     alias(libs.plugins.lombok)
     application
@@ -95,6 +98,33 @@ subprojects {
             project.path == ":cache-integration:gateway-integration-tests") {
             maxParallelForks = 1
             usesService(testLock)
+        }
+    }
+}
+
+// --- Unit-test coverage (JaCoCo) ---------------------------------------------------------------
+// Applied to every Java subproject so each module emits its own coverage report. JaCoCo attributes
+// covered lines to the classfiles that ran, so a per-module report measures that module's own unit
+// tests. Running with -PskipIntegrationTests=true (the default) disables the cache-integration test
+// tasks, so no integration exec data is produced and the coverage picture stays unit-only.
+//
+// toolVersion 0.8.15: 0.8.14 is the first JaCoCo that can read Java 25 class files (major version 69);
+// older releases fail with "Unsupported class file major version 69". Bump when the JDK toolchain moves.
+subprojects {
+    plugins.withType<JavaPlugin> {
+        apply(plugin = "jacoco")
+
+        configure<JacocoPluginExtension> {
+            toolVersion = "0.8.15"
+        }
+
+        tasks.withType<JacocoReport>().configureEach {
+            // XML is the machine-readable source for the coverage dashboard; HTML is for humans.
+            reports {
+                xml.required.set(true)
+                html.required.set(true)
+                csv.required.set(false)
+            }
         }
     }
 }

@@ -138,6 +138,9 @@ fabric.properties
 **/build/
 !src/**/build/
 
+# Coverage summary written by .github/scripts/coverage-summary.py
+/coverage/
+
 # Ignore Gradle GUI config
 gradle-app.setting
 

@@ -23,8 +23,40 @@ jobs:
 
       - name: Run Unit Tests
         # skipIntegrationTests=true is set in gradle.properties by default,
-        # so this will purely run unit tests without integration overhead
-        run: .github/scripts/retry-on-network-error.sh ./gradlew test -PskipIntegrationTests=true
+        # so this will purely run unit tests without integration overhead.
+        # jacocoTestReport emits a per-module XML report (with a per-class breakdown)
+        # for every module whose tests ran.
+        run: .github/scripts/retry-on-network-error.sh ./gradlew test jacocoTestReport -PskipIntegrationTests=true
+
+      - name: Collate coverage summary
+        # Always run so a partial report is still produced if some tests failed.
+        if: always()
+        run: |
+          python3 .github/scripts/coverage-summary.py \
+            --root . \
+            --out coverage/coverage.json \
+            --md "$GITHUB_STEP_SUMMARY" \
+            --commit "$GITHUB_SHA" \
+            --ref "$GITHUB_REF_NAME" \
+            --scope unit
+
+      - name: Upload coverage summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: coverage/coverage.json
+          if-no-files-found: warn
+
+      - name: Upload JaCoCo reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-reports
+          path: |
+            **/build/reports/jacoco/**/*.xml
+            **/build/reports/jacoco/**/html/**
+          if-no-files-found: warn
 
       - name: Save Gradle dependency cache
         uses: ./.github/actions/gradle-deps-cache
