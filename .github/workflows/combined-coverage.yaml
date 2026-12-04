@@ -1,4 +1,4 @@
-name: Integration Coverage
+name: Combined Coverage
 
 # Heavier than the unit coverage in ci.yaml: it runs the TestContainers integration suites with the
 # JaCoCo agent injected into every backend container (see IntegrationCoverage). Kept off the PR
