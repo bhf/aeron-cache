@@ -83,16 +83,15 @@ jobs:
           MODULES=$(./gradlew -q projects | grep -oE "':cache-integration:(clustered|ephemeral):[^']+'|':cache-integration:gateway-integration-tests'" | tr -d "'" | sort -u | jq -R -s -c 'split("\n")[:-1]')
           echo "matrix=$MODULES" >> $GITHUB_OUTPUT
 
-  integration-tests:
-    needs: discover-test-modules
+  build-images:
+    # The container-based integration suites all depend on the same jib-built target
+    # images (see build.gradle.kts). Previously every matrix job rebuilt them (~100s each,
+    # 18x over). Build them once here, save a single tarball, and let each matrix job
+    # docker-load it instead.
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        module: ${{ fromJson(needs.discover-test-modules.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-      
+
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
@@ -114,6 +113,55 @@ jobs:
           save: 'true'
           key: ${{ steps.gradle-cache.outputs.key }}
           cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
-          
+
+      - name: Export Target Docker Images
+        # Capture whatever jib produced (both the version and 'latest' tags) rather than
+        # hardcoding the module list, so new target modules are picked up automatically.
+        run: |
+          mkdir -p images
+          docker images --format '{{.Repository}}:{{.Tag}}' | grep '^aeroncache-' | sort -u > images/manifest.txt
+          echo "Saving images:"; cat images/manifest.txt
+          docker save $(cat images/manifest.txt) -o images/target-images.tar
+
+      - name: Upload Target Docker Images
+        uses: actions/upload-artifact@v4
+        with:
+          name: target-images
+          path: images/target-images.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  integration-tests:
+    needs: [discover-test-modules, build-images]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.discover-test-modules.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Restore Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+
+      - name: Download Target Docker Images
+        uses: actions/download-artifact@v4
+        with:
+          name: target-images
+          path: images
+
+      - name: Load Target Docker Images
+        run: docker load -i images/target-images.tar
+
       - name: Run Module Integration Test
-        run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false
+        # jibDockerOnBuild defaults to true in gradle.properties, which wires :test to
+        # dependsOn the jibDockerBuild tasks. The images are already built and loaded above,
+        # so opt out of the rebuild (it would otherwise fail: the eclipse-temurin base image
+        # is baked into the loaded layers but isn't present as a standalone tagged image).
+        run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false -PjibDockerOnBuild=false
