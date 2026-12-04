@@ -1,0 +1,151 @@
+name: Integration Coverage
+
+# Heavier than the unit coverage in ci.yaml: it runs the TestContainers integration suites with the
+# JaCoCo agent injected into every backend container (see IntegrationCoverage). Kept off the PR
+# critical path - it runs on pushes to main and on demand - and produces three dashboard feeds:
+# unit-only, integration-only, and combined (unit + integration) coverage.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  discover-test-modules:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Find TestContainers Integration Modules
+        id: set-matrix
+        # Only the clustered/ephemeral suites run the backend in containers; gateway + soak run
+        # in-process and are not part of container coverage.
+        run: |
+          MODULES=$(./gradlew -q projects | grep -oE "':cache-integration:(clustered|ephemeral):[^']+'" | tr -d "'" | sort -u | jq -R -s -c 'split("\n")[:-1]')
+          echo "matrix=$MODULES" >> $GITHUB_OUTPUT
+
+  collect-coverage:
+    needs: discover-test-modules
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.discover-test-modules.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
+
+      - name: Build Local Target Docker Images
+        run: |
+          .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
+          .github/scripts/retry-on-network-error.sh ./gradlew jibDockerBuild -PjibDockerOnBuild=true
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
+
+      - name: Run Module Integration Test with coverage
+        # -PcoverageIt injects the JaCoCo agent into each backend container; exec data is dumped to
+        # <module>/build/jacoco-it on teardown.
+        run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false -PcoverageIt
+
+      - name: Artifact name for this module
+        id: slug
+        if: always()
+        run: echo "slug=$(echo '${{ matrix.module }}' | tr ':' '-' | sed 's/^-//')" >> $GITHUB_OUTPUT
+
+      - name: Upload container exec data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: it-exec-${{ steps.slug.outputs.slug }}
+          path: '**/build/jacoco-it/*.exec'
+          if-no-files-found: warn
+
+  aggregate:
+    needs: [ discover-test-modules, collect-coverage ]
+    # Run even if some suites failed, so coverage is still produced from whatever exec was collected.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
+
+      - name: Run Unit Tests
+        # Produces each module's unit exec (and the unit JaCoCo reports) feeding the unit and
+        # combined scopes.
+        run: .github/scripts/retry-on-network-error.sh ./gradlew test jacocoTestReport -PskipIntegrationTests=true
+
+      - name: Download container exec data
+        uses: actions/download-artifact@v4
+        with:
+          pattern: it-exec-*
+          path: aggregated-exec
+          merge-multiple: true
+
+      - name: Build integration + combined reports
+        # -PcoverageExecDir points the backend reports at the merged container exec from every module.
+        run: ./gradlew integrationCoverageReport combinedCoverageReport -PcoverageExecDir=${{ github.workspace }}/aggregated-exec
+
+      - name: Collate coverage summaries
+        run: |
+          python3 .github/scripts/coverage-summary.py --reports-subdir jacoco \
+            --scope unit --out coverage/coverage-unit.json \
+            --md "$GITHUB_STEP_SUMMARY" --commit "$GITHUB_SHA" --ref "$GITHUB_REF_NAME"
+          python3 .github/scripts/coverage-summary.py --reports-subdir jacoco-it \
+            --scope integration --out coverage/coverage-integration.json \
+            --md "$GITHUB_STEP_SUMMARY" --commit "$GITHUB_SHA" --ref "$GITHUB_REF_NAME"
+          python3 .github/scripts/coverage-summary.py --reports-subdir jacoco-combined \
+            --scope combined --out coverage/coverage-combined.json \
+            --md "$GITHUB_STEP_SUMMARY" --commit "$GITHUB_SHA" --ref "$GITHUB_REF_NAME"
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
+
+      - name: Upload coverage summaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summaries
+          path: coverage/*.json
+          if-no-files-found: warn
+
+      - name: Upload JaCoCo reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-reports
+          path: |
+            **/build/reports/jacoco/**/*.xml
+            **/build/reports/jacoco-it/**
+            **/build/reports/jacoco-combined/**
+          if-no-files-found: warn

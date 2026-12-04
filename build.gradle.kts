@@ -4,11 +4,26 @@ import org.gradle.testing.jacoco.tasks.JacocoReport
 plugins{
     alias(libs.plugins.lombok)
     application
+    jacoco
 }
 
 val appVersion = project.version.toString()
 val dockerRegistry = project.findProperty("dockerRegistry")?.toString() ?: ""
 val agronaVersion = libs.versions.agrona.get()
+
+// JaCoCo version, shared by the per-module toolVersion (below) and the integration agent/CLI jars.
+val jacocoVersion = "0.8.15"
+
+// The JaCoCo agent (:runtime is the runnable -javaagent jar) and CLI (:nodeps is self-contained),
+// resolved once at the root and handed to the integration harness, which copies them into the
+// backend containers to collect in-container coverage. Non-transitive: we want just the two jars.
+val jacocoAgentRuntime by configurations.creating { isTransitive = false }
+val jacocoCliRuntime by configurations.creating { isTransitive = false }
+
+dependencies {
+    jacocoAgentRuntime("org.jacoco:org.jacoco.agent:$jacocoVersion:runtime")
+    jacocoCliRuntime("org.jacoco:org.jacoco.cli:$jacocoVersion:nodeps")
+}
 
 allprojects {
     group = "com.bhf.aeroncache"
@@ -115,7 +130,7 @@ subprojects {
         apply(plugin = "jacoco")
 
         configure<JacocoPluginExtension> {
-            toolVersion = "0.8.15"
+            toolVersion = jacocoVersion
         }
 
         tasks.withType<JacocoReport>().configureEach {
@@ -128,6 +143,141 @@ subprojects {
         }
     }
 }
+
+// --- Integration coverage (JaCoCo, in-container) -----------------------------------------------
+// The clustered/ephemeral integration suites run the production code inside backend containers, so
+// JaCoCo on the test task cannot see it. Opt in with -PcoverageIt: the harness (IntegrationCoverage)
+// injects the agent into each container and dumps exec data to <module>/build/jacoco-it. These are
+// the only TestContainers-based suites (gateway + soak run in-process), so the selector below is
+// exactly the set that produces container coverage.
+subprojects {
+    val isTestContainersModule = project.path.startsWith(":cache-integration:clustered:") ||
+        project.path.startsWith(":cache-integration:ephemeral:")
+
+    if (isTestContainersModule) {
+        tasks.withType<Test>().configureEach {
+            if (project.hasProperty("coverageIt")) {
+                val execDir = layout.buildDirectory.dir("jacoco-it").get().asFile
+                execDir.mkdirs()
+                systemProperty("aeroncache.coverage.enabled", "true")
+                systemProperty("aeroncache.coverage.agentJar",
+                    rootProject.configurations["jacocoAgentRuntime"].singleFile.absolutePath)
+                systemProperty("aeroncache.coverage.cliJar",
+                    rootProject.configurations["jacocoCliRuntime"].singleFile.absolutePath)
+                systemProperty("aeroncache.coverage.outputDir", execDir.absolutePath)
+            }
+        }
+    }
+}
+
+// Production modules whose code runs inside the backend images; integration coverage is attributed
+// to these (never to the test-only cache-integration modules).
+val coverableBackendModules = listOf(
+    ":cache-cluster",
+    ":cache-common",
+    ":cache-spi",
+    ":cache-spi-impl:map-cache:map-cache-core",
+    ":cache-messages-http",
+    ":cache-http:http-server-javalin",
+    ":cache-http:http-fanout",
+    ":cache-http:http-clustertools",
+    ":cache-ws:ws-server-javalin",
+    ":cache-sse:sse-server-jooby"
+)
+
+// Exec source for the reports: a directory via -PcoverageExecDir (the CI fan-in points this at the
+// exec dumped by every module, merged), otherwise each TestContainers module's own build/jacoco-it
+// dumps. Each report maps the exec onto one backend module's classfiles and writes into that
+// module's build/reports/jacoco-it, so coverage-summary.py (--reports-subdir jacoco-it) attributes
+// it right. The default is enumerated per module (not a rootDir glob) so the report tasks do not
+// pick up, and appear to depend on, every module's compiled output.
+val integrationExecSource = if (project.hasProperty("coverageExecDir")) {
+    files(fileTree(project.property("coverageExecDir").toString()) { include("**/*.exec") })
+} else {
+    val testContainersModules = subprojects.filter {
+        it.path.startsWith(":cache-integration:clustered:") || it.path.startsWith(":cache-integration:ephemeral:")
+    }
+    files(testContainersModules.map { m ->
+        fileTree(m.layout.buildDirectory.dir("jacoco-it")) { include("*.exec") }
+    })
+}
+
+// Every production module that could carry coverage: has Java main sources and is not one of the
+// test-only cache-integration modules. The "combined" scope spans all of these (unit everywhere,
+// plus integration for the backend subset) so its repo-wide number isn't missing unit-only modules
+// such as cache-client or the gateways.
+val productionModules = subprojects
+    .filter { it.file("src/main/java").isDirectory && !it.path.startsWith(":cache-integration") }
+    .map { it.path }
+
+// Registers one JaCoCo report per module, each mapping the chosen exec data onto that module's
+// classfiles and writing XML + HTML under build/reports/<reportSubdir>, so that coverage-summary.py
+// (--reports-subdir <reportSubdir>) attributes each report to the right module.
+//
+//   reportName         the umbrella task that depends on all per-module reports
+//   reportSubdir       build/reports/<reportSubdir> (the dashboard scope folder)
+//   modulePaths        the modules to report on
+//   includeUnitExec    also merge each module's own unit test.exec
+//   wantsIntegration   for a given module, whether to merge the container exec too
+fun registerCoverageReports(
+    reportName: String,
+    reportSubdir: String,
+    modulePaths: List<String>,
+    includeUnitExec: Boolean,
+    wantsIntegration: (String) -> Boolean,
+) {
+    val umbrella = tasks.register(reportName) {
+        group = "verification"
+        description = "Builds per-module $reportSubdir coverage reports"
+    }
+    modulePaths.forEach { modulePath ->
+        val slug = modulePath.removePrefix(":").replace(":", "-")
+        val target = project(modulePath)
+
+        val reportTask = tasks.register<JacocoReport>("${reportName}_$slug") {
+            group = "verification"
+            description = "$reportSubdir coverage for $modulePath"
+            dependsOn("$modulePath:classes")
+
+            if (wantsIntegration(modulePath)) {
+                executionData.from(integrationExecSource)
+            }
+            if (includeUnitExec) {
+                // The module's unit coverage is the test task's own exec; depend on it so the exec
+                // exists and the dependency on that output is declared.
+                dependsOn("$modulePath:test")
+                executionData.from(fileTree(target.layout.buildDirectory.dir("jacoco")) { include("*.exec") })
+            }
+
+            classDirectories.setFrom(target.layout.buildDirectory.dir("classes/java/main"))
+            sourceDirectories.setFrom(target.file("src/main/java"))
+
+            reports {
+                xml.required.set(true)
+                html.required.set(true)
+                xml.outputLocation.set(target.layout.buildDirectory.file("reports/$reportSubdir/report.xml"))
+                html.outputLocation.set(target.layout.buildDirectory.dir("reports/$reportSubdir/html"))
+            }
+
+            // Skip when there is no exec data at all (e.g. coverage was not collected).
+            onlyIf { !executionData.isEmpty }
+        }
+
+        umbrella.configure { dependsOn(reportTask) }
+    }
+}
+
+// Integration-only: container exec mapped onto the backend modules' classfiles.
+registerCoverageReports(
+    "integrationCoverageReport", "jacoco-it",
+    modulePaths = coverableBackendModules, includeUnitExec = false, wantsIntegration = { true },
+)
+// Combined: every production module's unit exec, plus container exec for the backend subset.
+registerCoverageReports(
+    "combinedCoverageReport", "jacoco-combined",
+    modulePaths = productionModules, includeUnitExec = true,
+    wantsIntegration = { it in coverableBackendModules },
+)
 
 tasks.register("bumpVersion") {
     description = "Bumps the version in gradle.properties. Use -Ptype=[major|minor|patch] and -Psnapshot=[true|false]"
