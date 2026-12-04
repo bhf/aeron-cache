@@ -26,6 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -38,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -212,6 +215,159 @@ class AbstractCacheClusterServiceTest {
         assertEquals(List.of(true), sut.bulkPublishEobFlags);
     }
 
+    @ParameterizedTest
+    @EnumSource(BulkOperationType.class)
+    @DisplayName("Should dispatch each bulk operation type to its handler and record exactly one result")
+    void shouldDispatchEachBulkOperationType(BulkOperationType type) {
+        // Arrange - a bulk request carrying a single operation of the type under test, with the per-type
+        // collaborator stubs in place. arrangeBulkOp returns the status the operation is expected to
+        // record, or null for the NONE type, which records nothing.
+        CacheOperationStatus expected = arrangeBulkOp(type);
+        var request = new BulkCacheOpsRequestDetails<>((Supplier<ReusableString>) ReusableString::new,
+                (Supplier<ReusableString>) ReusableString::new, (Supplier<ReusableString>) ReusableString::new);
+        request.setRequestId("bulk-" + type);
+        request.addOperation(type, 0, 0, "op-0", ReusableString.build("cache-0"),
+                ReusableString.build("key-0"), ReusableString.build("val-0"));
+        sut.bulkRequestToReturn = request;
+
+        // Act
+        invokeBulkOps();
+
+        // Assert - the single operation is published in one end-of-batch chunk. Every type but NONE
+        // records exactly one result carrying the expected status; NONE is ignored and records nothing.
+        assertEquals(List.of(true), sut.bulkPublishEobFlags, "a single end-of-batch chunk is published");
+        if (expected == null) {
+            assertEquals(List.of(0), sut.bulkPublishChunkSizes, "NONE records no operation result");
+            assertTrue(sut.bulkPublishStatuses.isEmpty(), "NONE records no operation status");
+        } else {
+            assertEquals(List.of(1), sut.bulkPublishChunkSizes, "exactly one operation result is recorded");
+            assertEquals(List.of(expected), sut.bulkPublishStatuses, "the recorded status matches the handler outcome");
+        }
+    }
+
+    /**
+     * Stubs the collaborators a single bulk operation of {@code type} touches and returns the status it
+     * is expected to record. Types whose happy path would call an un-stubbed post-handler (patch) or a
+     * missing cache (add) are driven down their failure branch, which still exercises the dispatch arm
+     * and the per-operation handler. Returns {@code null} for {@link BulkOperationType#NONE}.
+     */
+    private CacheOperationStatus arrangeBulkOp(BulkOperationType type) {
+        return switch (type) {
+            case CREATE_CACHE -> {
+                when(cacheManager.createCache(any())).thenReturn(createResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case CLEAR_CACHE -> {
+                when(cacheManager.clearCache(any())).thenReturn(clearResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case DELETE_CACHE -> {
+                when(cacheManager.deleteCache(any())).thenReturn(deleteResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case REMOVE_ITEM -> {
+                when(cacheManager.removeCacheEntry(any(), any())).thenReturn(removeResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case GET_ITEM -> {
+                when(cacheManager.getCacheEntry(any(), any())).thenReturn(getResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case PATCH_ITEM -> {
+                // Driven down the non-success branch so the (un-overridden, encoder-dependent) post-patch
+                // handler is not invoked with the null encoder the bulk path passes.
+                when(cacheManager.patchValue(any(), any(), any())).thenReturn(patchResult(CacheOperationStatus.UNKNOWN_CACHE));
+                yield CacheOperationStatus.UNKNOWN_CACHE;
+            }
+            case CREATE_COUNTER_CACHE -> {
+                when(countersCacheManager.createCache(any())).thenReturn(createResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case CLEAR_COUNTER_CACHE -> {
+                when(countersCacheManager.clearCache(any())).thenReturn(clearResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case DELETE_COUNTER_CACHE -> {
+                when(countersCacheManager.deleteCache(any())).thenReturn(deleteResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case REMOVE_COUNTER -> {
+                when(countersCacheManager.removeCacheEntry(any(), any())).thenReturn(removeResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case GET_COUNTER -> {
+                when(countersCacheManager.getCacheEntry(any(), any())).thenReturn(getCounterResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case INCREMENT_COUNTER -> {
+                when(countersCacheManager.incrementCounter(any(), any(), anyLong())).thenReturn(counterResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case DECREMENT_COUNTER -> {
+                when(countersCacheManager.decrementCounter(any(), any(), anyLong())).thenReturn(counterResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            case SET_COUNTER -> {
+                when(countersCacheManager.setCounter(any(), any(), anyLong())).thenReturn(counterResult(CacheOperationStatus.SUCCESS));
+                yield CacheOperationStatus.SUCCESS;
+            }
+            // No stubbing: getCache returns null and dynamic creation is off, so the add fails as an
+            // unknown cache without reaching the cache's add path.
+            case ADD_ITEM, ADD_COUNTER -> CacheOperationStatus.UNKNOWN_CACHE;
+            // No stubbing: the timer service reports nothing cancelled, so the cancel is an unknown key.
+            case CANCEL_ITEM, CANCEL_COUNTER -> CacheOperationStatus.UNKNOWN_KEY;
+            case NONE -> null;
+        };
+    }
+
+    private static CreateCacheResult<ReusableString> createResult(CacheOperationStatus status) {
+        var result = new CreateCacheResult<>(new ReusableString());
+        result.setStatus(status);
+        return result;
+    }
+
+    private static ClearCacheResult<ReusableString> clearResult(CacheOperationStatus status) {
+        var result = new ClearCacheResult<>(new ReusableString());
+        result.setStatus(status);
+        return result;
+    }
+
+    private static DeleteCacheResult<ReusableString> deleteResult(CacheOperationStatus status) {
+        var result = new DeleteCacheResult<>(new ReusableString());
+        result.setStatus(status);
+        return result;
+    }
+
+    private static RemoveCacheEntryResult<ReusableString, ReusableString> removeResult(CacheOperationStatus status) {
+        var result = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(status);
+        return result;
+    }
+
+    private static GetCacheEntryResult<ReusableString, ReusableString, ReusableString> getResult(CacheOperationStatus status) {
+        var result = new GetCacheEntryResult<>(new ReusableString(), ReusableString.build("key-0"), ReusableString.build("val-0"));
+        result.setStatus(status);
+        return result;
+    }
+
+    private static GetCacheEntryResult<ReusableString, ReusableString, ReusableLong> getCounterResult(CacheOperationStatus status) {
+        var result = new GetCacheEntryResult<>(new ReusableString(), ReusableString.build("key-0"), new ReusableLong());
+        result.setStatus(status);
+        return result;
+    }
+
+    private static PatchValueResult<ReusableString, ReusableString, ReusableString> patchResult(CacheOperationStatus status) {
+        var result = new PatchValueResult<>(new ReusableString(), ReusableString.build("key-0"), ReusableString.build("val-0"));
+        result.setStatus(status);
+        return result;
+    }
+
+    private static CounterOperationResult<ReusableString, ReusableString> counterResult(CacheOperationStatus status) {
+        var result = new CounterOperationResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(status);
+        return result;
+    }
+
     /**
      * Concrete implementation for this test.
      */
@@ -267,6 +423,8 @@ class AbstractCacheClusterServiceTest {
         final List<Boolean> bulkPublishEobFlags = new ArrayList<>();
         /** Operation count captured from each bulk ops chunk published, in publish order. */
         final List<Integer> bulkPublishChunkSizes = new ArrayList<>();
+        /** Status of every operation result published, flattened across chunks in publish order. */
+        final List<CacheOperationStatus> bulkPublishStatuses = new ArrayList<>();
 
         @Override
         @SuppressWarnings("unchecked")
@@ -289,6 +447,7 @@ class AbstractCacheClusterServiceTest {
             // recycled immediately after this call returns.
             bulkPublishEobFlags.add(r.isEndOfBatch());
             bulkPublishChunkSizes.add(r.getOperations().size());
+            r.getOperations().forEach(op -> bulkPublishStatuses.add(op.getOperationStatus()));
         }
     }
 }
