@@ -160,4 +160,8 @@ jobs:
         run: docker load -i images/target-images.tar
 
       - name: Run Module Integration Test
-        run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false
+        # jibDockerOnBuild defaults to true in gradle.properties, which wires :test to
+        # dependsOn the jibDockerBuild tasks. The images are already built and loaded above,
+        # so opt out of the rebuild (it would otherwise fail: the eclipse-temurin base image
+        # is baked into the loaded layers but isn't present as a standalone tagged image).
+        run: ./gradlew ${{ matrix.module }}:test -PskipIntegrationTests=false -PjibDockerOnBuild=false
