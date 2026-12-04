@@ -109,10 +109,16 @@ def main() -> int:
     ap.add_argument("--commit", default=os.environ.get("GITHUB_SHA", ""))
     ap.add_argument("--ref", default=os.environ.get("GITHUB_REF_NAME", ""))
     ap.add_argument("--scope", default="unit", help="coverage scope label (unit|integration|all)")
+    ap.add_argument(
+        "--reports-subdir",
+        default="jacoco",
+        help="the build/reports/<subdir> directory to scan: 'jacoco' for unit reports, "
+        "'jacoco-it' for the container integration reports",
+    )
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
-    pattern = os.path.join(root, "**", "build", "reports", "jacoco", "**", "*.xml")
+    pattern = os.path.join(root, "**", "build", "reports", args.reports_subdir, "**", "*.xml")
     xml_paths = sorted(set(glob.glob(pattern, recursive=True)))
 
     modules: list[dict] = []
@@ -177,8 +183,13 @@ def covered_missed(counters: dict, ctype: str) -> str:
 
 def write_markdown(path: str, summary: dict) -> None:
     totals = summary["totals"]
+    heading = {
+        "unit": "Unit-test coverage",
+        "integration": "Integration coverage",
+        "combined": "Combined coverage (unit + integration)",
+    }.get(summary["scope"], f"{summary['scope'].capitalize()} coverage")
     lines = [
-        "## Unit-test coverage",
+        f"## {heading}",
         "",
         f"**Overall line coverage: {pct_cell(totals, 'LINE')}** · scope: `{summary['scope']}`",
         "",

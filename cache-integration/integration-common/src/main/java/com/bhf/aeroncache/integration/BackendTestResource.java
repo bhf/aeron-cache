@@ -2,6 +2,7 @@ package com.bhf.aeroncache.integration;
 
 import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.integration.config.BackendTestContainers;
+import com.bhf.aeroncache.integration.coverage.IntegrationCoverage;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -59,6 +60,14 @@ public class BackendTestResource implements ExtensionContext.Store.CloseableReso
         }
         else{
             System.out.println("Shutting down TestContainers environment");
+
+            // Dump JaCoCo coverage from each backend JVM over its tcpserver port BEFORE stopping the
+            // container - the dump needs a live JVM. No-op unless coverage is enabled.
+            containers.clusterContainers().forEach(IntegrationCoverage::dump);
+            IntegrationCoverage.dump(containers.httpContainer());
+            IntegrationCoverage.dump(containers.wsContainer());
+            IntegrationCoverage.dump(containers.sseContainer());
+
             containers.clusterContainers().forEach(genericContainer -> {
                 shutdownContainer(genericContainer);
             });

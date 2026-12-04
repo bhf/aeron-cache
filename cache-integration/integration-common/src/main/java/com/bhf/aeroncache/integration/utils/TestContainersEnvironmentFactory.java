@@ -26,7 +26,7 @@ public class TestContainersEnvironmentFactory {
      * large (~16MB) payloads exercised by the large item tests.
      */
     public static final String AERON_CACHE_TERM_LENGTH = "128m";
-    private static final String JAVA_TOOL_OPTIONS =
+    public static final String JAVA_TOOL_OPTIONS =
             "-Daeron.debug.timeout=60s -Daeron.cache.term.length=" + AERON_CACHE_TERM_LENGTH;
 
     public static String getImageName(String imageName) {
