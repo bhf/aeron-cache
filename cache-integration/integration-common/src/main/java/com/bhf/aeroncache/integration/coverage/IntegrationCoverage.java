@@ -1,10 +1,13 @@
 package com.bhf.aeroncache.integration.coverage;
 
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.MountableFile;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -28,6 +31,11 @@ import java.util.UUID;
  * then probe the agent's binary port instead of the service port and never go ready. Keeping the
  * port internal also makes this behave the same on CI and on Docker Desktop, where container IPs are
  * not routable from the host.
+ *
+ * <p>The agent is spliced into the container's <em>entrypoint</em> (not {@code JAVA_TOOL_OPTIONS}),
+ * so only the application JVM is instrumented. If it were set via the environment, every
+ * {@code docker exec java ...} a test runs - e.g. {@code ClusterTool snapshot} - would inherit the
+ * {@code -javaagent} too and try to bind the agent's port, which the app already holds, and abort.
  *
  * <p>Entirely opt-in and off by default: unless {@link #ENABLED_PROP} is {@code true}, every method
  * here is a no-op and containers run exactly as before. The test task sets the system properties
@@ -70,22 +78,43 @@ public final class IntegrationCoverage {
     }
 
     /**
-     * When coverage is enabled, copy the agent and CLI jars into {@code container} and append the
-     * {@code -javaagent} option to {@code JAVA_TOOL_OPTIONS}. Must be called before the container is
-     * started. A no-op (returns the container unchanged) when coverage is disabled.
+     * When coverage is enabled, copy the agent and CLI jars into {@code container} and splice the
+     * {@code -javaagent} option into the image's entrypoint (right after the {@code java} command),
+     * so only the application JVM is instrumented. Must be called before the container is started. A
+     * no-op (returns the container unchanged) when coverage is disabled.
      *
-     * @param container           the backend container about to be started
-     * @param baseJavaToolOptions the {@code JAVA_TOOL_OPTIONS} the factory already applied, which we
-     *                            extend rather than replace
+     * @param container the backend container about to be started
      */
-    public static <T extends GenericContainer<?>> T instrument(T container, String baseJavaToolOptions) {
+    public static <T extends GenericContainer<?>> T instrument(T container) {
         if (!enabled() || container == null) {
             return container;
         }
         container.withCopyFileToContainer(MountableFile.forHostPath(requiredJar(AGENT_JAR_PROP)), AGENT_PATH);
         container.withCopyFileToContainer(MountableFile.forHostPath(requiredJar(CLI_JAR_PROP)), CLI_PATH);
-        container.withEnv("JAVA_TOOL_OPTIONS", baseJavaToolOptions + " " + agentVmOption());
+
+        String[] entrypoint = imageEntrypoint(container.getDockerImageName());
+        if (entrypoint.length == 0 || !entrypoint[0].endsWith("java")) {
+            throw new IllegalStateException("Cannot inject coverage agent: image "
+                    + container.getDockerImageName() + " has an unexpected entrypoint "
+                    + java.util.Arrays.toString(entrypoint));
+        }
+        List<String> instrumented = new ArrayList<>(entrypoint.length + 1);
+        instrumented.add(entrypoint[0]);          // java
+        instrumented.add(agentVmOption());        // -javaagent:...
+        for (int i = 1; i < entrypoint.length; i++) {
+            instrumented.add(entrypoint[i]);
+        }
+        container.withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint(instrumented.toArray(new String[0])));
         return container;
+    }
+
+    /** The {@code Entrypoint} configured on an image (jib: {@code [java, ..., <Main>]}). */
+    private static String[] imageEntrypoint(String image) {
+        var config = DockerClientFactory.instance().client()
+                .inspectImageCmd(image).exec()
+                .getConfig();
+        String[] entrypoint = config == null ? null : config.getEntrypoint();
+        return entrypoint == null ? new String[0] : entrypoint;
     }
 
     private static String requiredJar(String property) {

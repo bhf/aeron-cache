@@ -153,7 +153,7 @@ public class BackendTestLauncher implements BeforeAllCallback, ParameterResolver
                 TestContainersEnvironmentFactory.getClusteredCacheContainers(NODES, network) :
                 TestContainersEnvironmentFactory.getClusteredDynamicallyCreatingCacheContainers(NODES, network);
 
-        cacheNodes.forEach(c -> IntegrationCoverage.instrument(c, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS));
+        cacheNodes.forEach(c -> IntegrationCoverage.instrument(c));
         cacheNodes.forEach(GenericContainer::start);
 
         var baseHttpUri = "http://localhost";
@@ -171,21 +171,21 @@ public class BackendTestLauncher implements BeforeAllCallback, ParameterResolver
 
         if (config.httpEnabled()) {
             httpContainer = TestContainersEnvironmentFactory.getClusteredHTTPContainer(NODES, network, config.httpNearCacheEnabled());
-            IntegrationCoverage.instrument(httpContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(httpContainer);
             httpContainer.start();
             baseHttpUri = "http://"+httpContainer.getHost();
             httpPort = httpContainer.getMappedPort(7070);
         }
         if (config.wsEnabled()) {
             wsContainer = TestContainersEnvironmentFactory.getClusteredWSContainer(NODES, network, config.streamingNearCacheEnabled());
-            IntegrationCoverage.instrument(wsContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(wsContainer);
             wsContainer.start();
             baseWsUri = "ws://"+wsContainer.getHost();
             wsPort = wsContainer.getMappedPort(7071);
         }
         if (config.sseEnabled()) {
             sseContainer = TestContainersEnvironmentFactory.getClusteredSSEContainer(NODES, network, config.streamingNearCacheEnabled());
-            IntegrationCoverage.instrument(sseContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(sseContainer);
             sseContainer.start();
             baseSseUri = "http://"+sseContainer.getHost();
             ssePort = sseContainer.getMappedPort(7072);
@@ -210,7 +210,7 @@ public class BackendTestLauncher implements BeforeAllCallback, ParameterResolver
 
         List<GenericContainer<?>> cacheNodeList = new ArrayList<>();
         cacheNodeList.add(cacheNode);
-        IntegrationCoverage.instrument(cacheNode, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+        IntegrationCoverage.instrument(cacheNode);
         cacheNode.start();
 
         var baseHttpUri = "http://localhost";
@@ -228,21 +228,21 @@ public class BackendTestLauncher implements BeforeAllCallback, ParameterResolver
 
         if (config.httpEnabled()) {
             httpContainer = TestContainersEnvironmentFactory.getEphemeralCacheHTTPContainer(network, config.httpNearCacheEnabled());
-            IntegrationCoverage.instrument(httpContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(httpContainer);
             httpContainer.start();
             baseHttpUri = "http://"+httpContainer.getHost();
             httpPort = httpContainer.getMappedPort(7070);
         }
         if (config.wsEnabled()) {
             wsContainer = TestContainersEnvironmentFactory.getEphemeralCacheWSContainer(network);
-            IntegrationCoverage.instrument(wsContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(wsContainer);
             wsContainer.start();
             baseWsUri = "ws://"+wsContainer.getHost();
             wsPort = wsContainer.getMappedPort(7071);
         }
         if (config.sseEnabled()) {
             sseContainer = TestContainersEnvironmentFactory.getEphemeralCacheSSEContainer(network);
-            IntegrationCoverage.instrument(sseContainer, TestContainersEnvironmentFactory.JAVA_TOOL_OPTIONS);
+            IntegrationCoverage.instrument(sseContainer);
             sseContainer.start();
             baseSseUri = "http://"+sseContainer.getHost();
             ssePort = sseContainer.getMappedPort(7072);
