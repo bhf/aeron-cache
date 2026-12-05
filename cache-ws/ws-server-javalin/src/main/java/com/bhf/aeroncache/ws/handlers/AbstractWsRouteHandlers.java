@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.ws.handlers;
 
+import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -14,6 +15,7 @@ import io.javalin.websocket.WsErrorContext;
 import io.javalin.websocket.WsMessageContext;
 import io.opentelemetry.api.trace.Span;
 import lombok.extern.log4j.Log4j2;
+import org.eclipse.jetty.websocket.api.WriteCallback;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -134,9 +136,20 @@ public abstract class AbstractWsRouteHandlers {
                 ctx.closeSession(WsCloseStatus.SERVER_ERROR, "Couldn't subscribe to " + entityLabel);
         final Runnable subscriptionAckHandler = () -> ctx.send(SubscriptionAck.of(caches, requestId));
         var params = expandSubscription(ctx, caches, allowPatch);
+
+        Consumer<CacheUpdateEvent> asyncSend = event -> {
+            var json = ctx.getUpgradeCtx$javalin().jsonMapper().toJsonString(event, CacheUpdateEvent.class);
+            ctx.session.getRemote().sendString(json, new WriteCallback() {
+                @Override
+                public void writeFailed(Throwable x) {
+                    log.warn("Async send failed for ws sessionId {}", ctx.sessionId(), x);
+                }
+            });
+        };
+
         subscriptionService.subscribeToCache(WebsocketApplication.getCache(), subscriptionFailureHandler,
                 subscriptionAckHandler, params.cacheIds(), params.keys(), params.mode(),
-                ctx.sessionId(), requestId, hydrate, ctx::send);
+                ctx.sessionId(), requestId, hydrate, asyncSend);
     }
 
     private void onParseError(WsConnectContext ctx) {
