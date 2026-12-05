@@ -6,7 +6,6 @@ import com.bhf.aeroncache.gateway.metrics.GatewayMetrics;
 import com.bhf.aeroncache.gateway.metrics.NearPatchOutcome;
 import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
 import com.bhf.aeroncache.models.Reusable;
-import com.bhf.aeroncache.models.consumer.IdentifiableConsumer;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
@@ -140,119 +139,6 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
     private static String clusterSubscriptionKey(String cacheId, String key, SubscriptionMode mode) {
         return cacheId + '\u0001' + (key == null ? "" : key) + '\u0001' + mode.name();
-    }
-
-    /**
-     * One session's subscriber to one cache, receiving only the keys it asked for ({@code null} keys means the
-     * whole cache). A patch-generating subscriber rides the warm copy and is sent merge-patch deltas computed
-     * locally rather than whole values.
-     */
-    private record KeyFilteredConsumer(String sessionId, Set<String> keys, boolean generatesPatch,
-                                       Consumer<GatewayStreamUpdate> delegate)
-            implements IdentifiableConsumer<String, GatewayStreamUpdate> {
-
-        @Override
-        public String getId() {
-            return sessionId;
-        }
-
-        @Override
-        public void accept(GatewayStreamUpdate update) {
-            delegate.accept(update);
-        }
-
-        boolean isKeyed() {
-            return keys != null && !keys.isEmpty();
-        }
-
-        boolean matches(String key) {
-            return !isKeyed() || (key != null && keys.contains(key));
-        }
-    }
-
-    /** What a session asked to subscribe to; {@code keys} is parallel to {@code cacheIds}, or {@code null}. */
-    private record SubscribeRequest(List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
-                                    String requestId) {
-
-        boolean isKeyed() {
-            return keys != null;
-        }
-
-        boolean isWholeCacheFull() {
-            return keys == null && mode == SubscriptionMode.FULL;
-        }
-
-        boolean generatesPatch() {
-            return mode == SubscriptionMode.PATCH;
-        }
-
-        Set<String> distinctCaches() {
-            return new LinkedHashSet<>(cacheIds);
-        }
-
-        SubscribeRequest wholeCacheFull(List<String> caches) {
-            return new SubscribeRequest(caches, null, SubscriptionMode.FULL, sessionId, requestId);
-        }
-    }
-
-    /** The {@code (cacheId, key, mode)} combinations to send in one cluster subscribe, as parallel lists. */
-    private record ClusterSubscribeBatch(List<String> cacheIds, List<String> keys, List<SubscriptionMode> modes) {
-
-        ClusterSubscribeBatch() {
-            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-        }
-
-        void add(String cacheId, String key, SubscriptionMode mode) {
-            cacheIds.add(cacheId);
-            keys.add(key);
-            modes.add(mode);
-        }
-
-        boolean isEmpty() {
-            return cacheIds.isEmpty();
-        }
-    }
-
-    /** The caches of a whole-cache subscription split by near cache prime state. */
-    private record CachesByPrimeState(List<String> ready, Map<String, NearCachePriming> priming, List<String> cold) {
-    }
-
-    /**
-     * One cache's prime: whether it has landed and, until then, the subscribers waiting to be hydrated when it
-     * does. Deferring (ingress thread) and marking ready (egress thread) share the monitor, so a subscriber is
-     * either queued before the drain or sees the cache ready and hydrates itself.
-     */
-    private static final class NearCachePriming {
-        private volatile boolean ready;
-        private final List<DeferredHydration> pending = new ArrayList<>();
-
-        boolean isReady() {
-            return ready;
-        }
-
-        /** Queue a subscriber for hydration when the prime lands; returns false, without queueing, if it has. */
-        synchronized boolean deferUnlessReady(DeferredHydration deferred) {
-            if (ready) {
-                return false;
-            }
-            pending.add(deferred);
-            return true;
-        }
-
-        synchronized List<DeferredHydration> markReady() {
-            ready = true;
-            return drainPending();
-        }
-
-        synchronized List<DeferredHydration> drainPending() {
-            var drained = List.copyOf(pending);
-            pending.clear();
-            return drained;
-        }
-    }
-
-    /** A whole-cache subscriber riding a priming cache, to be hydrated through its egress sink once the prime lands. */
-    private record DeferredHydration(String cacheId, String requestId, GatewaySessionSink egress) {
     }
 
     @Override
