@@ -892,16 +892,15 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         });
     }
 
+    /**
+     * Send the cluster unsubscribe for a cache whose last local subscriber has gone. Local state is already
+     * removed synchronously by the caller, so the confirmation only logs: touching state here would wipe a
+     * subscriber that re-registered the cache while the unsubscribe was in flight.
+     */
     private void sendCacheUnsubscribeRequest(AeronCache cluster, String requestId, String cacheId) {
         sendCacheUnsubscribe(requestId, cacheId, unsubscribeResult -> {
             if (unsubscribeResult.getStatus() != CacheOperationStatus.SUCCESS) {
                 log.warn("Couldn't unsubscribe from cache {}, request ID {}", cacheId, requestId);
-            } else {
-                var subscriptions = cacheSubscriptions.remove(cacheId);
-                if (subscriptions != null) {
-                    log.info("Removed {} subscriptions to cacheId {}", subscriptions.size(), cacheId);
-                }
-                clusterSubscriptions.removeIf(k -> k.startsWith(cacheId + '\u0001'));
             }
         });
     }
