@@ -71,7 +71,8 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      * A second reused update carrier, used only to replay the near cache's contents to a newly subscribing
      * session. Replay runs on the gateway ingress thread (inside {@link #subscribeToCache}), whereas
      * {@link #streamUpdate} is only ever touched by the cluster egress thread; giving replay its own
-     * instance keeps each flyweight owned by a single thread (see {@link GatewayStreamUpdate}).
+     * instance keeps each flyweight owned by a single thread (see {@link GatewayStreamUpdate}). It is only
+     * ever handed to the subscriber's ingress {@link GatewaySessionSink}, so it is encoded by the ingress writer.
      */
     private final GatewayStreamUpdate replayUpdate = new GatewayStreamUpdate();
 
@@ -280,16 +281,26 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     }
 
     @Override
-    public void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, List<String> cacheIds,
-                                 String sessionId, String requestId, boolean sendSnapshot, Consumer<GatewayStreamUpdate> consumer) {
-        subscribeToCache(cluster, subscriptionFailureHandler, () -> {}, cacheIds, null, SubscriptionMode.FULL, sessionId, requestId, sendSnapshot, consumer);
+    public void subscribeToCache(AeronCache cluster, GatewaySessionSink ingress, GatewaySessionSink egress,
+                                 List<String> cacheIds, String sessionId, String requestId, boolean sendSnapshot) {
+        subscribeToCache(cluster, ingress, egress, cacheIds, null, SubscriptionMode.FULL, sessionId, requestId, sendSnapshot);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Called on the gateway ingress agent thread. Anything invoked synchronously from here (near-cache replays,
+     * the ack when nothing is sent to the cluster) goes to the {@code ingress} sink; everything invoked later from
+     * a cluster callback (live updates, snapshots, the confirmed ack, failures, deferred replays) goes to the
+     * {@code egress} sink.
+     */
     @Override
-    public void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
+    public void subscribeToCache(AeronCache cluster, GatewaySessionSink ingress, GatewaySessionSink egress,
                                  List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
-                                 String requestId, boolean sendSnapshot, Consumer<GatewayStreamUpdate> consumer) {
+                                 String requestId, boolean sendSnapshot) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
+        var subscriptionFailureHandler = egress.failure();
+        var consumer = egress.updates();
 
         // Near-cache-backed serving applies to client subscriptions, whole-cache or key-based, in FULL or
         // PATCH mode, whether or not they hydrate; the internal near cache session itself always takes the
@@ -314,13 +325,13 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             // mirrors exactly - so riding locally is equivalent, with no per-subscriber baseline on either path.
             if (isNearCacheEnabled() && !sessionId.equals(nearCacheSessionId) && allCachesWarm(cacheIds)) {
                 boolean generatePatch = (effectiveMode == SubscriptionMode.PATCH);
-                doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+                doSubscribe(cluster, subscriptionFailureHandler, ingress.ack(), egress.ack(), cacheIds, keys, effectiveMode,
                         sessionId, requestId, false, false, generatePatch, consumer);
                 // Count the cluster subscribe avoided, per cache, mirroring the hydration-served hit signal.
                 new LinkedHashSet<>(cacheIds).forEach(c -> metrics.onNearSubscriptionServed(metricsDomain, !wholeCache));
                 return;
             }
-            doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+            doSubscribe(cluster, subscriptionFailureHandler, ingress.ack(), egress.ack(), cacheIds, keys, effectiveMode,
                     sessionId, requestId, true, sendSnapshot, false, consumer);
             return;
         }
@@ -344,14 +355,14 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             // the cache, after which later key/PATCH subscriptions are served locally.
             if (distinctCaches.stream().allMatch(this::nearCacheReady)) {
                 boolean generatePatch = (effectiveMode == SubscriptionMode.PATCH);
-                doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+                doSubscribe(cluster, subscriptionFailureHandler, ingress.ack(), egress.ack(), cacheIds, keys, effectiveMode,
                         sessionId, requestId, false, false, generatePatch, consumer);
                 for (var cacheId : distinctCaches) {
-                    replayNearCache(cacheId, keysByCache.get(cacheId), requestId, replayUpdate, consumer);
+                    replayNearCache(cacheId, keysByCache.get(cacheId), requestId, replayUpdate, ingress.updates());
                     metrics.onNearCacheHydrationServed(metricsDomain, !wholeCache);
                 }
             } else {
-                doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, effectiveMode,
+                doSubscribe(cluster, subscriptionFailureHandler, ingress.ack(), egress.ack(), cacheIds, keys, effectiveMode,
                         sessionId, requestId, true, sendSnapshot, false, consumer);
             }
             return;
@@ -383,18 +394,18 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         }
 
         // The subscribe is acked once. When this subscriber primes a cold cache the ack follows that cluster
-        // subscribe's confirmation (as on the plain cold path); otherwise it fires as soon as the ridden
-        // subscriptions are registered.
-        Runnable onceAck = runOnce(subscriptionAckHandler);
+        // subscribe's confirmation on the egress thread (as on the plain cold path); otherwise it fires on this
+        // ingress thread as soon as the ridden subscriptions are registered.
+        Runnable onceAck = runOnce(ingress.ack());
         Runnable rideAck = coldCaches.isEmpty() ? onceAck : () -> { };
 
         // Ready caches: ride the shared subscription and hydrate from the ready local copy now. This runs on
-        // the gateway ingress thread, so replay uses the ingress-owned replayUpdate flyweight.
+        // the gateway ingress thread, so replay uses the ingress-owned replayUpdate flyweight and ingress sink.
         if (!readyCaches.isEmpty()) {
-            doSubscribe(cluster, subscriptionFailureHandler, rideAck, readyCaches, null, SubscriptionMode.FULL,
+            doSubscribe(cluster, subscriptionFailureHandler, rideAck, () -> { }, readyCaches, null, SubscriptionMode.FULL,
                     sessionId, requestId, false, false, false, consumer);
             for (var cacheId : readyCaches) {
-                replayNearCache(cacheId, null, requestId, replayUpdate, consumer);
+                replayNearCache(cacheId, null, requestId, replayUpdate, ingress.updates());
                 metrics.onNearCacheHydrationServed(metricsDomain, false);
             }
         }
@@ -403,9 +414,10 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         // fired from the local copy when the in-flight prime completes. The check-and-enqueue is serialized with
         // that completion on the cache's priming monitor, so a prime completing concurrently cannot drop this
         // subscriber: it is either enqueued before the drain, or it sees the cache already ready and replays now
-        // (on the ingress thread, so via replayUpdate).
+        // (on the ingress thread, so via replayUpdate and the ingress sink). A deferred replay drained later by the
+        // prime's completion runs on the egress thread, so it is queued with the egress sink.
         if (!deferredCaches.isEmpty()) {
-            doSubscribe(cluster, subscriptionFailureHandler, rideAck, deferredCaches, null, SubscriptionMode.FULL,
+            doSubscribe(cluster, subscriptionFailureHandler, rideAck, () -> { }, deferredCaches, null, SubscriptionMode.FULL,
                     sessionId, requestId, false, false, false, consumer);
             for (int i = 0; i < deferredCaches.size(); i++) {
                 var cacheId = deferredCaches.get(i);
@@ -420,7 +432,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                     }
                 }
                 if (replayNow) {
-                    replayNearCache(cacheId, null, requestId, replayUpdate, consumer);
+                    replayNearCache(cacheId, null, requestId, replayUpdate, ingress.updates());
                     metrics.onNearCacheHydrationServed(metricsDomain, false);
                 }
             }
@@ -445,7 +457,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                     }
                 }
             };
-            doSubscribe(cluster, subscriptionFailureHandler, onceAck, coldCaches, null, SubscriptionMode.FULL,
+            doSubscribe(cluster, subscriptionFailureHandler, onceAck, egress.ack(), coldCaches, null, SubscriptionMode.FULL,
                     sessionId, requestId, true, true, false, teeConsumer, onPrimeComplete);
             boolean warmed = false;
             for (var cacheId : coldCaches) {
@@ -476,7 +488,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var requestId = UUID.randomUUID().toString();
         Consumer<GatewayStreamUpdate> nearConsumer = update ->
                 nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
-        doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null, SubscriptionMode.FULL,
+        doSubscribe(cluster, v -> {}, () -> {}, () -> {}, List.of(cacheId), null, SubscriptionMode.FULL,
                 nearCacheSessionId, requestId, true, false, false, nearConsumer);
     }
 
@@ -509,7 +521,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var requestId = UUID.randomUUID().toString();
         Consumer<GatewayStreamUpdate> nearConsumer = update ->
                 nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
-        doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null,
+        doSubscribe(cluster, v -> {}, () -> {}, () -> {}, List.of(cacheId), null,
                 SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer,
                 succeeded -> {
                     if (succeeded) {
@@ -550,7 +562,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var requestId = UUID.randomUUID().toString();
         Consumer<GatewayStreamUpdate> nearConsumer = update ->
                 nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
-        doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null,
+        doSubscribe(cluster, v -> {}, () -> {}, () -> {}, List.of(cacheId), null,
                 SubscriptionMode.FULL, nearCacheSessionId, requestId, true, true, false, nearConsumer,
                 succeeded -> {
                     if (succeeded) {
@@ -726,11 +738,11 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         return nearCacheManager != null && nearCacheManager.remove(cacheId);
     }
 
-    private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
-                             List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
-                             String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
-                             Consumer<GatewayStreamUpdate> consumer) {
-        doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, mode, sessionId,
+    private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable immediateAck,
+                             Runnable confirmedAck, List<String> cacheIds, List<String> keys, SubscriptionMode mode,
+                             String sessionId, String requestId, boolean clusterSubscribe, boolean sendSnapshot,
+                             boolean generatePatch, Consumer<GatewayStreamUpdate> consumer) {
+        doSubscribe(cluster, subscriptionFailureHandler, immediateAck, confirmedAck, cacheIds, keys, mode, sessionId,
                 requestId, clusterSubscribe, sendSnapshot, generatePatch, consumer, succeeded -> {});
     }
 
@@ -740,11 +752,17 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      * (its end-of-batch marker on a successful subscribe) and {@code false} when it terminated without one (a
      * failed or duplicate, entry-less subscribe). Used by the priming paths to flip a cache to ready and drain
      * deferred subscribers, or to roll a prime back when it did not actually hydrate.
+     *
+     * <p>The subscribe is acked exactly once, on one of two threads: {@code immediateAck} runs on the calling
+     * thread when nothing is sent to the cluster, and {@code confirmedAck} runs on the cluster egress thread when
+     * a sent cluster subscribe is confirmed. {@code consumer} and {@code subscriptionFailureHandler} are only ever
+     * invoked on the egress thread.
      */
-    private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
-                             List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
-                             String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
-                             Consumer<GatewayStreamUpdate> consumer, Consumer<Boolean> onSnapshotComplete) {
+    private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable immediateAck,
+                             Runnable confirmedAck, List<String> cacheIds, List<String> keys, SubscriptionMode mode,
+                             String sessionId, String requestId, boolean clusterSubscribe, boolean sendSnapshot,
+                             boolean generatePatch, Consumer<GatewayStreamUpdate> consumer,
+                             Consumer<Boolean> onSnapshotComplete) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
 
         // Group the requested keys per cache; an empty key set denotes a whole-cache subscription.
@@ -781,7 +799,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
         if (!subscribeCacheIds.isEmpty()) {
             log.info("Sending request to cluster to subscribe to caches {}, keys {}, mode {}", subscribeCacheIds, subscribeKeys, effectiveMode);
-            sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, subscriptionAckHandler, consumer, onSnapshotComplete);
+            sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, confirmedAck, consumer, onSnapshotComplete);
         }
 
         // Register a per-session consumer for each cache, carrying the key set it wants to receive.
@@ -795,7 +813,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         // riding a warm cache locally - so the subscription is confirmed immediately. When a cluster request
         // was sent, the ack is fired from its confirmation callback instead.
         if (subscribeCacheIds.isEmpty()) {
-            subscriptionAckHandler.run();
+            immediateAck.run();
             // Nothing was sent to the cluster, so there is no snapshot to wait on: the local copy this
             // subscription rides (if any) is already complete, so report completion as a success.
             onSnapshotComplete.accept(true);

@@ -510,15 +510,10 @@ public class GatewayIngressAgent implements Agent {
         }
 
         final GatewaySubscriptionPublisher publisher = counters ? countersSubs : cacheSubs;
-        final Consumer<Void> failureHandler = ignored ->
-                egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Subscription failed");
-        final Runnable ackHandler = () ->
-                egressWriter.writeSubscribeAck(responsePublication, correlationId, CacheOperationStatus.SUCCESS, cacheIds);
-        final Consumer<GatewayStreamUpdate> updateConsumer = update -> {
-            egressWriter.writeStreamUpdate(responsePublication, update.eventType(), update.cacheId(),
-                    update.key(), update.value(), update.requestId());
-            metrics.onStreamUpdatePublished();
-        };
+        // The publisher calls back on both this ingress thread and the cluster egress thread, and each writer's
+        // encode buffer is single-thread-owned, so each thread gets a sink bound to its own writer.
+        final GatewaySessionSink ingressSink = sessionSink(ingressWriter, responsePublication, correlationId, cacheIds);
+        final GatewaySessionSink egressSink = sessionSink(egressWriter, responsePublication, correlationId, cacheIds);
 
         // A subscription where no selector named a key is a whole-cache subscription. Pass a null key list
         // (rather than a list of nulls) so the publisher recognises it as whole-cache and can serve it from
@@ -533,7 +528,23 @@ public class GatewayIngressAgent implements Agent {
         final List<String> effectiveKeys = anyKey ? keys : null;
 
         log.info("Gateway subscribe session {}, caches {}, keys {}, mode {}, snapshot {}, counters {}", sessionId, cacheIds, keys, mode, sendSnapshot, counters);
-        publisher.subscribeToCache(cluster, failureHandler, ackHandler, cacheIds, effectiveKeys, mode, sessionId, correlationId, sendSnapshot, updateConsumer);
+        publisher.subscribeToCache(cluster, ingressSink, egressSink, cacheIds, effectiveKeys, mode, sessionId, correlationId, sendSnapshot);
+    }
+
+    /**
+     * The response callbacks for one subscribe, encoding through {@code writer}. The sink must only be invoked
+     * on the thread that owns {@code writer}.
+     */
+    private GatewaySessionSink sessionSink(GatewayResponseWriter writer, Publication responsePublication,
+                                           String correlationId, List<String> cacheIds) {
+        return new GatewaySessionSink(
+                update -> {
+                    writer.writeStreamUpdate(responsePublication, update.eventType(), update.cacheId(),
+                            update.key(), update.value(), update.requestId());
+                    metrics.onStreamUpdatePublished();
+                },
+                () -> writer.writeSubscribeAck(responsePublication, correlationId, CacheOperationStatus.SUCCESS, cacheIds),
+                ignored -> writer.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Subscription failed"));
     }
 
     private void handleUnsubscribe(String sessionId) {

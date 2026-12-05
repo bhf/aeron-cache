@@ -22,9 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *     {@code NearSubscriptionsServed-<domain>-whole/-keyed}) and synthetic patch counters
  *     ({@code NearPatches-<domain>-delta/-baseline/-suppressed}), registered only when the near cache is enabled.</li>
  * </ul>
- * The session counters are updated from the Aeron conductor thread so use atomic updates. Request counters are
- * written only by the gateway ingress thread, and the update counter only by the cluster egress thread, so each
- * uses an ordered increment.
+ * The session counters are updated from the Aeron conductor thread so use atomic updates. The update counter is
+ * written by both the cluster egress thread (live updates) and the gateway ingress thread (near-cache replays), so
+ * it is also atomic. Request counters are written only by the gateway ingress thread, so use an ordered increment.
  */
 @Log4j2
 public class AeronCounterGatewayMetrics implements GatewayMetrics {
@@ -110,7 +110,7 @@ public class AeronCounterGatewayMetrics implements GatewayMetrics {
 
     @Override
     public void onStreamUpdatePublished() {
-        streamUpdatesPublished.incrementOrdered();
+        streamUpdatesPublished.increment();
     }
 
     @Override

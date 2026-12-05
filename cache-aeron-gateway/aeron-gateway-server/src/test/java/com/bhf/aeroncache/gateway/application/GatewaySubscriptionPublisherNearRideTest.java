@@ -59,6 +59,11 @@ class GatewaySubscriptionPublisherNearRideTest {
 
     private final Consumer<Void> failureHandler = v -> { };
     private final Consumer<GatewayStreamUpdate> consumer = e -> { };
+    private final GatewaySessionSink noAckSink = sink(() -> { });
+
+    private GatewaySessionSink sink(Runnable ack) {
+        return new GatewaySessionSink(consumer, ack, failureHandler);
+    }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private GatewaySubscriptionPublisher newPublisherWithNearCache() {
@@ -81,13 +86,13 @@ class GatewaySubscriptionPublisherNearRideTest {
         var acked = new AtomicBoolean(false);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> acked.set(true), List.of(CACHE), null,
-                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, sink(() -> acked.set(true)), noAckSink, List.of(CACHE), null,
+                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert
         verifyNoClusterSubscribe();
         verify(metrics).onNearSubscriptionServed(DOMAIN, false);
-        assertTrue(acked.get(), "ride-the-warm-cache path should ack immediately without a cluster round-trip");
+        assertTrue(acked.get(), "ride-the-warm-cache path should ack immediately (on the ingress sink) without a cluster round-trip");
     }
 
     @SuppressWarnings("unchecked")
@@ -99,8 +104,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         when(nearCacheManager.contains(CACHE)).thenReturn(true);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), List.of(KEY),
-                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), List.of(KEY),
+                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert
         verifyNoClusterSubscribe();
@@ -116,8 +121,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         when(nearCacheManager.contains(CACHE)).thenReturn(false);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), null,
-                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), null,
+                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert
         verify(rbPublisher).sendCacheSubscribe(anyString(), anyList(), anyList(), anyList(), eq(false));
@@ -133,8 +138,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         when(nearCacheManager.contains(CACHE)).thenReturn(true);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), null,
-                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), null,
+                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert - the warm copy generates equivalent merge-patch deltas locally, so no cluster round-trip
         verifyNoClusterSubscribe();
@@ -150,8 +155,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         when(nearCacheManager.contains(CACHE)).thenReturn(true);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), List.of(KEY),
-                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), List.of(KEY),
+                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert
         verifyNoClusterSubscribe();
@@ -167,8 +172,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         when(nearCacheManager.contains(CACHE)).thenReturn(false);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), null,
-                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), null,
+                SubscriptionMode.PATCH, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert - a cold cache has no warm copy to diff against, so it must take the cluster path
         verify(rbPublisher).sendCacheSubscribe(anyString(), anyList(), anyList(), anyList(), eq(false));
@@ -183,8 +188,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         var sut = newPublisherWithNearCache();
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), null,
-                SubscriptionMode.FULL, NEAR_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, noAckSink, noAckSink, List.of(CACHE), null,
+                SubscriptionMode.FULL, NEAR_SESSION, REQUEST_ID, false);
 
         // Assert
         verify(rbPublisher).sendCacheSubscribe(anyString(), anyList(), anyList(), anyList(), eq(false));
@@ -200,8 +205,8 @@ class GatewaySubscriptionPublisherNearRideTest {
         var acked = new AtomicBoolean(false);
 
         // Act
-        sut.subscribeToCache(cluster, failureHandler, () -> acked.set(true), List.of(CACHE), null,
-                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false, consumer);
+        sut.subscribeToCache(cluster, sink(() -> acked.set(true)), sink(() -> acked.set(true)), List.of(CACHE), null,
+                SubscriptionMode.FULL, CLIENT_SESSION, REQUEST_ID, false);
 
         // Assert
         verify(rbPublisher).sendCacheSubscribe(anyString(), anyList(), anyList(), anyList(), eq(false));
