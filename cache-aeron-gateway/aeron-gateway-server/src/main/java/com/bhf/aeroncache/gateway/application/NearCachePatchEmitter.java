@@ -1,0 +1,71 @@
+package com.bhf.aeroncache.gateway.application;
+
+import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.gateway.metrics.NearPatchOutcome;
+import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.patch.MergePatchComputer;
+
+import java.util.ServiceLoader;
+import java.util.function.Consumer;
+
+/**
+ * Turns whole-value updates into merge-patch deltas for patch-generating subscribers, diffed against the warm local
+ * copy's previous value. The merge-patch computer is resolved from the SPI on the runtime classpath.
+ */
+final class NearCachePatchEmitter {
+
+    private static final MergePatchComputer MERGE_PATCH_COMPUTER = ServiceLoader.load(MergePatchComputer.class)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("No MergePatchComputer found."));
+
+    private final NearCacheManager<Object> nearCacheManager;
+    private final Consumer<NearPatchOutcome> onOutcome;
+
+    NearCachePatchEmitter(NearCacheManager<Object> nearCacheManager, Consumer<NearPatchOutcome> onOutcome) {
+        this.nearCacheManager = nearCacheManager;
+        this.onOutcome = onOutcome;
+    }
+
+    /**
+     * The warm copy's current JSON for a key, to diff an update against. Must be read before the near cache session
+     * overwrites it with the new value. {@code null} for a cluster patch, no near cache, or no JSON held for the key.
+     */
+    String baseline(boolean fromClusterPatch, String cacheId, String key) {
+        if (fromClusterPatch || nearCacheManager == null) {
+            return null;
+        }
+        var nearCache = nearCacheManager.get(cacheId);
+        return (nearCache != null && nearCache.get(key) instanceof String json) ? json : null;
+    }
+
+    /**
+     * Send a subscriber a merge-patch delta from the previous value, or the whole value when the key is new
+     * (baseline) or no valid patch can be built (fallback). An empty delta is suppressed. {@code carrier} must be
+     * the update flyweight owned by the calling thread.
+     */
+    void emit(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, String cacheId, String key,
+              String previousJson, String newJson, String requestId) {
+        if (previousJson == null) {
+            send(subscriber, carrier, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
+                    NearPatchOutcome.BASELINE);
+            return;
+        }
+        var patch = MERGE_PATCH_COMPUTER.computeMergePatch(previousJson, newJson);
+        if (patch.isDelta()) {
+            send(subscriber, carrier, CacheUpdateEvent.EventType.PATCH_ITEM, cacheId, key, patch.delta(), requestId,
+                    NearPatchOutcome.DELTA);
+        } else if (patch.isFailed()) {
+            send(subscriber, carrier, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
+                    NearPatchOutcome.FULL_FALLBACK);
+        } else {
+            onOutcome.accept(NearPatchOutcome.SUPPRESSED);
+        }
+    }
+
+    private void send(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, CacheUpdateEvent.EventType eventType,
+                      String cacheId, String key, Object value, String requestId, NearPatchOutcome outcome) {
+        carrier.set(cacheId, eventType, key, value, requestId);
+        subscriber.accept(carrier);
+        onOutcome.accept(outcome);
+    }
+}
