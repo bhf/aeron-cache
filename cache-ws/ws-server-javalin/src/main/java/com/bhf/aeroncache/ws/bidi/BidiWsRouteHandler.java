@@ -50,6 +50,7 @@ import io.javalin.websocket.WsContext;
 import io.javalin.websocket.WsErrorContext;
 import io.javalin.websocket.WsMessageContext;
 import lombok.extern.log4j.Log4j2;
+import org.eclipse.jetty.websocket.api.WriteCallback;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -486,13 +487,21 @@ public class BidiWsRouteHandler {
      * A connected client session: the return path for one websocket connection.
      *
      *
-     * <p>Sends are synchronized because command result callbacks arrive on the cluster egress thread while
-     * an inline protocol error may be sent from the websocket receive thread.</p>
+     * <p>Sends are asynchronous so a slow client never blocks the cluster egress thread; Jetty queues frames
+     * and delivers them in submission order. Submission is synchronized because command result callbacks
+     * arrive on the cluster egress thread while an inline protocol error may be sent from the websocket
+     * receive thread.</p>
      */
     private static final class BidiSession {
         private final WsContext ctx;
         private final String sessionId;
         private final Object sendLock = new Object();
+        private final WriteCallback writeCallback = new WriteCallback() {
+            @Override
+            public void writeFailed(Throwable x) {
+                log.warn("Failed to send BIDI frame on sessionId {}: {}", sessionId, x.getMessage());
+            }
+        };
 
         BidiSession(WsContext ctx) {
             this.ctx = ctx;
@@ -506,7 +515,7 @@ public class BidiWsRouteHandler {
         void send(String json) {
             synchronized (sendLock) {
                 try {
-                    ctx.send(json);
+                    ctx.session.getRemote().sendString(json, writeCallback);
                 } catch (Exception e) {
                     log.warn("Failed to send BIDI frame on sessionId {}: {}", sessionId, e.getMessage());
                 }

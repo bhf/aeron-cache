@@ -74,7 +74,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             CompletableFuture<com.bhf.aeroncache.http.responses.CacheStats> future = new CompletableFuture<>();
             Consumer<CacheStatsResult<ReusableString>> consumer = HTTPConsumerUtils.getCacheStatsResultConsumer(future, HttpApplication.statsTracker, HttpApplication.counterCacheToSize, HttpApplication.allCounterCaches);
 
-            CompletableFuture.runAsync(() -> publisher.getAllCacheStats(requestId, consumer));
+            publisher.getAllCacheStats(requestId, consumer);
             var response = future.get();
 
             ctx.status(HTTPStatusUtils.OK);
@@ -108,7 +108,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                                 c.getEntryValue().value(), c.getStatus());
                 future.complete(response);
             };
-            CompletableFuture.runAsync(() -> publisher.getCacheEntry(requestId, cacheId, key, consumer));
+            publisher.getCacheEntry(requestId, cacheId, key, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -144,7 +144,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                     future.complete(new GetCountersResponse(c.getCacheId().toString(), c.getStatus(), new ArrayList<>(accumulated)));
                 }
             };
-            CompletableFuture.runAsync(() -> publisher.getCacheEntries(requestId, cacheId, consumer));
+            publisher.getCacheEntries(requestId, cacheId, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -170,8 +170,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
             long ttl = 0;
-            CompletableFuture.runAsync(() -> publisher.addCacheEntry(requestId, cacheId,
-                    request.key(), request.value(), ttl, consumer));
+            publisher.addCacheEntry(requestId, cacheId,
+                    request.key(), request.value(), ttl, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -205,8 +205,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                 future.complete(response);
             };
             long ttl = 0;
-            CompletableFuture.runAsync(() -> publisher.incrementCounter(requestId, cacheId,
-                    request.key(), request.amount(), ttl, consumer));
+            publisher.incrementCounter(requestId, cacheId,
+                    request.key(), request.amount(), ttl, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -240,8 +240,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                 future.complete(response);
             };
             long ttl = 0;
-            CompletableFuture.runAsync(() -> publisher.decrementCounter(requestId, cacheId,
-                    request.key(), request.amount(), ttl, consumer));
+            publisher.decrementCounter(requestId, cacheId,
+                    request.key(), request.amount(), ttl, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -275,8 +275,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                 future.complete(response);
             };
             long ttl = 0;
-            CompletableFuture.runAsync(() -> publisher.setCounter(requestId, cacheId,
-                    request.key(), request.value(), ttl, consumer));
+            publisher.setCounter(requestId, cacheId,
+                    request.key(), request.value(), ttl, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -303,8 +303,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
             long ttl = request.ttl();
-            CompletableFuture.runAsync(() -> publisher.addCacheEntry(requestId, cacheId,
-                    request.key(), request.value(), ttl, consumer));
+            publisher.addCacheEntry(requestId, cacheId,
+                    request.key(), request.value(), ttl, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
