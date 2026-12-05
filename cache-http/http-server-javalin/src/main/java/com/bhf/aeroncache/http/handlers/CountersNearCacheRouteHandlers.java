@@ -10,11 +10,9 @@ import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.RequestErrorResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
 import com.bhf.aeroncache.models.ErrorMessages;
-import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.near.NearCacheManager;
-import com.bhf.aeroncache.services.cache.subscription.CacheSubscriptionRequestPublisher;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.services.cache.subscription.NearCacheCoordinator;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.javalin.http.Context;
 import lombok.extern.log4j.Log4j2;
@@ -30,20 +28,20 @@ import java.util.function.Supplier;
 public class CountersNearCacheRouteHandlers {
 
     private final NearCacheManager<Object> nearCacheManager;
-    private final CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableLong> subscriptionService;
+    private final NearCacheCoordinator nearCacheCoordinator;
     private final Supplier<AeronCache> clusterSupplier;
 
     /**
      * @param nearCacheManager     the local near counters store kept warm by subscription updates.
-     * @param subscriptionService  the subscription service providing the shared near cache management API
-     *                             (prime / stop / warm listing), backed by {@code nearCacheManager}.
+     * @param nearCacheCoordinator the near cache management API (prime / stop / warm listing), backed by
+     *                             {@code nearCacheManager}.
      * @param clusterSupplier      supplies the current cluster connection for prime/stop requests.
      */
     public CountersNearCacheRouteHandlers(NearCacheManager<Object> nearCacheManager,
-                                          CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableLong> subscriptionService,
+                                          NearCacheCoordinator nearCacheCoordinator,
                                           Supplier<AeronCache> clusterSupplier) {
         this.nearCacheManager = nearCacheManager;
-        this.subscriptionService = subscriptionService;
+        this.nearCacheCoordinator = nearCacheCoordinator;
         this.clusterSupplier = clusterSupplier;
     }
 
@@ -55,8 +53,8 @@ public class CountersNearCacheRouteHandlers {
     public void handleGetNearCachesRequest(Context ctx) {
         log.info("Got request to list warm near counter caches");
         List<CacheDetails> warmCaches = new ArrayList<>();
-        for (var cacheId : subscriptionService.warmNearCaches()) {
-            warmCaches.add(new CacheDetails(cacheId, subscriptionService.nearCacheItemCount(cacheId)));
+        for (var cacheId : nearCacheCoordinator.warmNearCaches()) {
+            warmCaches.add(new CacheDetails(cacheId, nearCacheCoordinator.nearCacheItemCount(cacheId)));
         }
         ctx.status(HTTPStatusUtils.OK);
         ctx.json(warmCaches);
@@ -72,7 +70,7 @@ public class CountersNearCacheRouteHandlers {
             var cacheId = ctx.pathParam("cacheId");
             log.info("Got request to stop near caching counters cacheId {}", cacheId);
 
-            var wasCached = subscriptionService.stopNearCaching(clusterSupplier.get(), cacheId);
+            var wasCached = nearCacheCoordinator.stopNearCaching(clusterSupplier.get(), cacheId);
 
             ctx.status(HTTPStatusUtils.OK);
             ctx.json(new StopNearCacheResponse(cacheId, wasCached, CacheOperationStatus.SUCCESS));
@@ -100,7 +98,7 @@ public class CountersNearCacheRouteHandlers {
             var cacheId = ctx.pathParam("cacheId");
             log.info("Got request to prime near caching counters cacheId {}", cacheId);
 
-            var primed = subscriptionService.primeNearCache(clusterSupplier.get(), cacheId);
+            var primed = nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
 
             ctx.status(HTTPStatusUtils.OK);
             ctx.json(new PrimeNearCacheResponse(cacheId, !primed, CacheOperationStatus.SUCCESS));
@@ -136,7 +134,7 @@ public class CountersNearCacheRouteHandlers {
                 }
             }
 
-            subscriptionService.primeNearCache(clusterSupplier.get(), cacheId);
+            nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
             ctx.status(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_KEY));
             ctx.json(new GetCounterResponse(cacheId, key, 0L, CacheOperationStatus.UNKNOWN_KEY));
         } catch (Exception e) {
@@ -169,7 +167,7 @@ public class CountersNearCacheRouteHandlers {
                 ctx.status(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.SUCCESS));
                 ctx.json(response);
             } else {
-                subscriptionService.primeNearCache(clusterSupplier.get(), cacheId);
+                nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
                 ctx.status(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_CACHE));
                 ctx.json(new GetCountersResponse(cacheId, CacheOperationStatus.UNKNOWN_CACHE, List.of()));
             }

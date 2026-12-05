@@ -187,7 +187,7 @@ public class HttpApplication {
 
             // Create the near cache stores up front (when enabled) so they can be wired into the
             // subscription publishers below. Priming, stopping and the warm-cache listing are then served
-            // by the publisher's shared near cache API (primeNearCache / stopNearCaching / warmNearCaches),
+            // by the publisher's near cache coordinator (primeNearCache / stopNearCaching / warmNearCaches),
             // keeping the HTTP gateway's near cache behaviour consistent with the ws/sse/gateway interfaces.
             if (nearCacheEnabled) {
                 nearCacheManager = newNearCacheManager();
@@ -235,9 +235,9 @@ public class HttpApplication {
                 subscriptionService.registerMetrics(metrics.registry(), "cache");
                 countersSubscriptionService.registerMetrics(metrics.registry(), "counters");
                 nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager,
-                        subscriptionService, HttpApplication::getCache);
+                        subscriptionService.nearCache(), HttpApplication::getCache);
                 countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager,
-                        countersSubscriptionService, HttpApplication::getCache);
+                        countersSubscriptionService.nearCache(), HttpApplication::getCache);
                 client.setCacheResultsCallbacks(new GroupedResponseHandler(List.of(cachePublisher, subscriptionService)));
                 client.setCountersResultsCallbacks(new GroupedResponseHandler(List.of(countersPublisher, countersSubscriptionService)));
             } else {
@@ -250,10 +250,10 @@ public class HttpApplication {
             // not-ready until re-hydration completes.
             List<NearCacheReprimer> reprimers = new ArrayList<>();
             if (subscriptionService != null) {
-                reprimers.add(subscriptionService);
+                reprimers.add(subscriptionService.nearCache());
             }
             if (countersSubscriptionService != null) {
-                reprimers.add(countersSubscriptionService);
+                reprimers.add(countersSubscriptionService.nearCache());
             }
             coordinator = new NearCacheReconnectCoordinator(reprimers, clusterConnected::set,
                     NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);

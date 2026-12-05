@@ -1,0 +1,272 @@
+package com.bhf.aeroncache.services.cache.subscription;
+
+import com.bhf.aeroncache.AeronCache;
+import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.near.NearCacheReprimer;
+import lombok.extern.log4j.Log4j2;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+/**
+ * Owns the near-cache lifecycle for a {@link CacheSubscriptionRequestPublisher}: which caches are kept warm, their
+ * priming state, priming/re-priming/stopping, and replaying a warm local copy to hydrating subscribers.
+ *
+ * <p>The cluster subscriptions that keep a local copy warm are still registered through the owning publisher (via
+ * {@link InternalSubscriptions}) so they share its {@code (cacheId, key, mode)} de-duplication and fan-out; this
+ * type only decides when the internal near cache session subscribes, unsubscribes or is reset.</p>
+ */
+@Log4j2
+public final class NearCacheCoordinator implements NearCacheReprimer {
+
+    /** The subscription operations the coordinator drives on its owning publisher. */
+    interface InternalSubscriptions {
+
+        /**
+         * Subscribe a session to a whole cache (FULL mode) at the cluster.
+         *
+         * @param onSnapshotComplete fired once when the hydration snapshot terminates: {@code true} if it fully
+         *                           landed, {@code false} otherwise.
+         */
+        void subscribe(AeronCache cluster, String sessionId, String cacheId, boolean sendSnapshot,
+                       Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete);
+
+        /** Remove a session's subscription to a cache, releasing the cluster subscription if it was the last. */
+        void unsubscribe(AeronCache cluster, String sessionId, String cacheId);
+
+        /** Drop all cluster/client subscription bookkeeping, without any cluster I/O. */
+        void clear();
+    }
+
+    private final NearCacheManager<Object> nearCacheManager;
+    private final String sessionId;
+    private final InternalSubscriptions subscriptions;
+    private final SubscriptionMetrics metrics;
+    private final Set<String> warmCaches = ConcurrentHashMap.newKeySet();
+    private final NearCachePrimingTable primingTable = new NearCachePrimingTable();
+    private final NearCachePatchEmitter patchEmitter;
+
+    /**
+     * @param nearCacheManager the local near cache to warm and hydrate from, or {@code null} to disable.
+     * @param sessionId        the internal near cache session id (required when {@code nearCacheManager} is non-null).
+     */
+    NearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
+                         InternalSubscriptions subscriptions, SubscriptionMetrics metrics) {
+        this.nearCacheManager = nearCacheManager;
+        this.sessionId = sessionId;
+        this.subscriptions = subscriptions;
+        this.metrics = metrics;
+        this.patchEmitter = new NearCachePatchEmitter(nearCacheManager, metrics);
+    }
+
+    @Override
+    public boolean isNearCacheEnabled() {
+        return nearCacheManager != null;
+    }
+
+    /** The caches currently kept warm in the near cache. */
+    @Override
+    public Set<String> warmNearCaches() {
+        return Set.copyOf(warmCaches);
+    }
+
+    /** The number of items held locally for a cache, or 0 if it is not warm. */
+    public int nearCacheItemCount(String cacheId) {
+        if (nearCacheManager == null) {
+            return 0;
+        }
+        var nearCache = nearCacheManager.get(cacheId);
+        return nearCache == null ? 0 : nearCache.size();
+    }
+
+    /**
+     * Prime the near cache up front so the first hydrating subscription rides the warm copy instead of a cold
+     * cluster snapshot. Unlike {@link #pinPrimedCaches}, this requests the snapshot itself since there is no
+     * client to tee one from. A cache already warm is left untouched.
+     *
+     * @return true if priming started, false if already warm or the near cache is disabled.
+     */
+    public boolean primeNearCache(AeronCache cluster, String cacheId) {
+        if (!isNearCacheEnabled()) {
+            return false;
+        }
+        if (!warmCaches.add(cacheId)) {
+            return false;
+        }
+        primingTable.startPriming(cacheId);
+        log.info("Priming near cache for cacheId {}", cacheId);
+        subscriptions.subscribe(cluster, sessionId, cacheId, true, nearCacheConsumer(),
+                succeeded -> settlePrime(cacheId, succeeded));
+        return true;
+    }
+
+    @Override
+    public boolean reprimeNearCache(AeronCache cluster, String cacheId, Runnable onComplete) {
+        if (!isNearCacheEnabled()) {
+            return false;
+        }
+        var alreadyWarm = !warmCaches.add(cacheId);
+        if (alreadyWarm) {
+            onComplete.run();
+            return true;
+        }
+        primingTable.startPriming(cacheId);
+        log.info("Re-priming near cache for cacheId {} after reconnect", cacheId);
+        subscriptions.subscribe(cluster, sessionId, cacheId, true, nearCacheConsumer(),
+                succeeded -> {
+                    settlePrime(cacheId, succeeded);
+                    onComplete.run();
+                });
+        return true;
+    }
+
+    /**
+     * Stop near caching a cache: drop the internal subscription (releasing the cluster subscription if no clients
+     * remain) and the local copy. Active client subscriptions are unaffected.
+     *
+     * @return true if a local copy existed and was removed.
+     */
+    public boolean stopNearCaching(AeronCache cluster, String cacheId) {
+        warmCaches.remove(cacheId);
+        primingTable.remove(cacheId);
+        subscriptions.unsubscribe(cluster, sessionId, cacheId);
+        return nearCacheManager != null && nearCacheManager.remove(cacheId);
+    }
+
+    @Override
+    public void clearNearCacheState() {
+        if (nearCacheManager != null) {
+            for (String cacheId : nearCacheManager.cacheIds()) {
+                nearCacheManager.remove(cacheId);
+            }
+        }
+        warmCaches.clear();
+        primingTable.clear();
+        subscriptions.clear();
+    }
+
+    /** Whether a session is the internal near cache session. */
+    boolean isInternalSession(String candidateSessionId) {
+        return Objects.equals(candidateSessionId, sessionId);
+    }
+
+    int warmCacheCount() {
+        return warmCaches.size();
+    }
+
+    /** Whether every given cache holds a warm local copy. An empty list is not warm. */
+    boolean allWarm(List<String> cacheIds) {
+        return isNearCacheEnabled() && !cacheIds.isEmpty()
+                && new LinkedHashSet<>(cacheIds).stream().allMatch(nearCacheManager::contains);
+    }
+
+    /** Whether a cache's prime has completed, so a hydrating subscriber can be served the whole local copy. */
+    boolean isReady(String cacheId) {
+        return primingTable.isReady(cacheId);
+    }
+
+    /** Classify a cache as ready, priming or cold, atomically claiming a cold one for the caller to prime. */
+    NearCachePrimingTable.Classification classify(String cacheId) {
+        return primingTable.classify(cacheId);
+    }
+
+    /**
+     * Queue a subscriber behind an in-flight prime, or hydrate it now if the prime has already completed.
+     * Check-and-enqueue is serialized with the prime's completion, so it is either drained or replayed here.
+     */
+    void deferOrReplay(NearCachePrimingTable.Priming priming, DeferredHydration deferred) {
+        if (primingTable.deferOrReplay(priming, deferred)) {
+            replayDeferred(deferred);
+        }
+    }
+
+    /** A consumer that writes each event into the near cache before passing it on, to warm it from a client's snapshot. */
+    Consumer<CacheUpdateEvent> tee(Consumer<CacheUpdateEvent> consumer) {
+        return event -> {
+            nearCacheManager.handleCacheUpdate(event);
+            consumer.accept(event);
+        };
+    }
+
+    /**
+     * Mark caches a client is priming as warm and register the internal near cache session as a non-snapshot
+     * subscriber, so the shared cluster subscription and local copy survive client churn. The copy is warmed by
+     * the triggering client's teed snapshot, so this never requests its own (which would be an entry-less
+     * DUPLICATE_SUBSCRIPTION).
+     */
+    void pinPrimedCaches(AeronCache cluster, List<String> cacheIds) {
+        for (var cacheId : cacheIds) {
+            if (warmCaches.add(cacheId)) {
+                log.info("Registering near cache session for cacheId {}", cacheId);
+                subscriptions.subscribe(cluster, sessionId, cacheId, false, nearCacheConsumer(), succeeded -> {});
+            }
+        }
+    }
+
+    /**
+     * Apply a completed prime. On success the cache flips to ready and the deferred subscribers are hydrated from
+     * the now-complete local copy. On failure the warm marker and local copy are dropped so the next subscriber
+     * re-primes cleanly, and the deferred subscribers are failed so they can re-subscribe. Invoked from the
+     * primer's snapshot end-of-batch, on the egress thread.
+     */
+    void settlePrime(String cacheId, boolean succeeded) {
+        if (succeeded) {
+            primingTable.markReadyAndDrain(cacheId, this::replayDeferred);
+        } else {
+            primingTable.rollback(cacheId,
+                    () -> {
+                        warmCaches.remove(cacheId);
+                        if (nearCacheManager != null) {
+                            nearCacheManager.remove(cacheId);
+                        }
+                    },
+                    deferred -> {
+                        if (deferred.failureHandler != null) {
+                            deferred.failureHandler.accept(null);
+                        }
+                    });
+        }
+    }
+
+    /** A deleted cache is no longer warm; its local copy is dropped by the near cache session's update stream. */
+    void onCacheDeleted(String cacheId) {
+        warmCaches.remove(cacheId);
+        primingTable.remove(cacheId);
+    }
+
+    /**
+     * Replay a near-cached cache's current contents to a subscriber as {@code ADD_ITEM} events. A key-filtered
+     * subscriber gets only its keys; a whole-cache subscriber (empty or {@code null} keys) gets every key.
+     */
+    void replay(String cacheId, Set<String> keys, String requestId, Consumer<CacheUpdateEvent> consumer) {
+        var nearCache = nearCacheManager.get(cacheId);
+        if (nearCache == null) {
+            return;
+        }
+        var allKeys = (keys == null || keys.isEmpty());
+        nearCache.snapshot().forEach((key, value) -> {
+            if (allKeys || keys.contains(key)) {
+                consumer.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId));
+            }
+        });
+    }
+
+    NearCachePatchEmitter patchEmitter() {
+        return patchEmitter;
+    }
+
+    /** Hydrate one deferred subscriber from the now-ready local copy. */
+    private void replayDeferred(DeferredHydration deferred) {
+        replay(deferred.cacheId, null, deferred.requestId, deferred.consumer);
+        metrics.recordNearHydrationServed(false);
+    }
+
+    private Consumer<CacheUpdateEvent> nearCacheConsumer() {
+        return nearCacheManager::handleCacheUpdate;
+    }
+}
