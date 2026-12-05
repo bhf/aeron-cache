@@ -23,8 +23,8 @@ import org.agrona.concurrent.ringbuffer.RingBuffer;
 @Log4j2
 public class ClusterClientAgent extends AbstractClientAgent {
 
-    public ClusterClientAgent(AeronCache cluster, RingBuffer rb, IdleStrategy idleStrategy, ClusterMessagePublisher publisher, String roleName) {
-        super(cluster, rb, idleStrategy, publisher, null, roleName);
+    public ClusterClientAgent(AeronCache cluster, RingBuffer rb, IdleStrategy idleStrategy, ClusterMessagePublisher publisher, String roleName, boolean keepAliveEnabled, boolean pollEgressEnabled) {
+        super(cluster, rb, idleStrategy, publisher, null, roleName, keepAliveEnabled, pollEgressEnabled);
     }
 
     public void processInboundMessages(RingBuffer rb) {

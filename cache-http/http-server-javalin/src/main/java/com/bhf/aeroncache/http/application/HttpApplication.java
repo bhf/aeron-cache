@@ -314,8 +314,8 @@ public class HttpApplication {
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
 
             var agent = PRE_ENCODE_CACHE_REQUESTS ?
-                    new ClusterClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, "AeronCache-ClusterClient-Agent") :
-                    new CacheClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, countersProtocolPublisher, "AeronCache-CacheClient-Agent");
+                    new ClusterClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, "AeronCache-ClusterClient-Agent", true, true) :
+                    new CacheClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, countersProtocolPublisher, "AeronCache-CacheClient-Agent", true, true);
 
             var errorHandler = new RethrowingErrorHandler();
             var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;

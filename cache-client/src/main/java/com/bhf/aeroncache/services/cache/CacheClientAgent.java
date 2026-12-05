@@ -38,8 +38,8 @@ public class CacheClientAgent extends AbstractClientAgent {
     public CacheClientAgent(AeronCache cluster, RingBuffer rb, IdleStrategy idleStrategy,
                             ClusterMessagePublisher<String, String, String> cacheOpsPublisher,
                             ClusterMessagePublisher<String, String, Long> counterOpsPublisher,
-                            String roleName) {
-        super(cluster, rb, idleStrategy, cacheOpsPublisher, counterOpsPublisher, roleName);
+                            String roleName, boolean keepAliveEnabled, boolean pollEgressEnabled) {
+        super(cluster, rb, idleStrategy, cacheOpsPublisher, counterOpsPublisher, roleName, keepAliveEnabled, pollEgressEnabled);
     }
 
     @Override

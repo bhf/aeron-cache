@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.Agent;
+import org.agrona.concurrent.HighResolutionClock;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.ringbuffer.RingBuffer;
 
@@ -22,13 +23,15 @@ public abstract class AbstractClientAgent implements Agent {
     final AeronCache cluster;
     final RingBuffer rb;
     final IdleStrategy idleStrategy;
-
     @Getter
     final ClusterMessagePublisher<String, String, String> cachePublisher;
     @Getter
     final ClusterMessagePublisher<String, String, Long> counterOpsPublisher;
-
     final String roleName;
+    final boolean keepAliveEnabled;
+    final boolean pollEgressEnabled;
+
+
     volatile boolean isEnabled = true;
 
     @Getter
@@ -62,16 +65,20 @@ public abstract class AbstractClientAgent implements Agent {
     }
 
     public void runSingleCycle() {
-        handleKeepAlive(cluster);
+        if (keepAliveEnabled) {
+            handleKeepAlive(cluster);
+        }
         processInboundMessages(rb);
-        cluster.pollEgress();
+        if (pollEgressEnabled) {
+            cluster.pollEgress();
+        }
         idleStrategy.idle();
     }
 
     public abstract void processInboundMessages(RingBuffer rb);
 
     private void handleKeepAlive(AeronCache cluster) {
-        long now = System.currentTimeMillis();
+        long now = HighResolutionClock.epochMillis();
 
         if (now > lastKeepAlive + KEEPALIVE_INTERVAL) {
             cluster.sendKeepAlive();

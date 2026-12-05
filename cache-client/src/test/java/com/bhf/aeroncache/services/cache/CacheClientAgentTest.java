@@ -48,7 +48,7 @@ class CacheClientAgentTest {
         publisher = Mockito.mock(ClusterMessagePublisher.class);
         countersPublisher = Mockito.mock(ClusterMessagePublisher.class);
         rb = RingBufferUtils.buildRingbuffer(4096);
-        sut = new CacheClientAgent(cluster, rb, idleStrategy, publisher, countersPublisher, "AeronCache-CacheClient-Agent");
+        sut = new CacheClientAgent(cluster, rb, idleStrategy, publisher, countersPublisher, "AeronCache-CacheClient-Agent", true, true);
     }
 
     @Test

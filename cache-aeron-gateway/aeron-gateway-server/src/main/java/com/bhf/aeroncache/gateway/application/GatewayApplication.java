@@ -244,7 +244,7 @@ public class GatewayApplication {
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
             var agent = new CacheClientAgent(cache, rb, clusterClientAgentIdleStrategy,
                     new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder),
-                    countersProtocolPublisher, "AeronCache-CacheClient-Agent");
+                    countersProtocolPublisher, "AeronCache-CacheClient-Agent", true, true);
 
             clusterAgentRunner = new AgentRunner(agentRunnerIdleStrategy, new RethrowingErrorHandler(), null, agent);
             AgentRunner.startOnThread(clusterAgentRunner);
