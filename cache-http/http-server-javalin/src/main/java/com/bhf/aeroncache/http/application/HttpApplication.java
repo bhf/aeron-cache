@@ -31,6 +31,7 @@ import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
+import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.GroupedResponseHandler;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
@@ -39,6 +40,7 @@ import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
 import com.bhf.aeroncache.services.cluster.BlockingClusterRequestPublisher;
 import com.bhf.aeroncache.services.cluster.ClusterClientAgent;
+import com.bhf.aeroncache.services.cluster.PreEncodedRingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import com.bhf.aeroncache.services.cluster.impl.ObservingClusterRequestPublisher;
 import com.bhf.aeroncache.services.cluster.impl.RBClusterMessagePublisher;
@@ -314,8 +316,10 @@ public class HttpApplication {
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
 
             var agent = PRE_ENCODE_CACHE_REQUESTS ?
-                    new ClusterClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, "AeronCache-ClusterClient-Agent") :
-                    new CacheClientAgent(cache, rb, clusterClientAgentIdleStrategy, cacheProtocolPublisher, countersProtocolPublisher, "AeronCache-CacheClient-Agent");
+                    new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
+                            clusterClientAgentIdleStrategy, "AeronCache-ClusterClient-Agent", true, true) :
+                    new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
+                            clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
 
             var errorHandler = new RethrowingErrorHandler();
             var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;

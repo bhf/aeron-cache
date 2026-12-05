@@ -48,7 +48,8 @@ class CacheClientAgentTest {
         publisher = Mockito.mock(ClusterMessagePublisher.class);
         countersPublisher = Mockito.mock(ClusterMessagePublisher.class);
         rb = RingBufferUtils.buildRingbuffer(4096);
-        sut = new CacheClientAgent(cluster, rb, idleStrategy, publisher, countersPublisher, "AeronCache-CacheClient-Agent");
+        sut = new CacheClientAgent(cluster, new RingBufferInboundCacheRequestSource(rb, publisher, countersPublisher),
+                idleStrategy, "AeronCache-CacheClient-Agent", true, true);
     }
 
     @Test
@@ -89,7 +90,7 @@ class CacheClientAgentTest {
         sut.runSingleCycle();
 
         // Assert
-        verify(sut.getCachePublisher(), times(1)).sendCreateCache(requestId, cacheId);
+        verify(publisher, times(1)).sendCreateCache(requestId, cacheId);
     }
 
     public static Stream<Arguments> provideCreateCacheParams() {
