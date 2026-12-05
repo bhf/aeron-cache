@@ -24,6 +24,7 @@ import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
+import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
@@ -242,9 +243,11 @@ public class GatewayApplication {
             var agentRunnerIdleStrategy = clusteredMode ? GatewayIdleStrategies.agentRunnerIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
 
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
-            var agent = new CacheClientAgent(cache, rb, clusterClientAgentIdleStrategy,
+            var inboundRequestSource = new RingBufferInboundCacheRequestSource(rb,
                     new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder),
-                    countersProtocolPublisher, "AeronCache-CacheClient-Agent", true, true);
+                    countersProtocolPublisher);
+            var agent = new CacheClientAgent(cache, inboundRequestSource, clusterClientAgentIdleStrategy,
+                    "AeronCache-CacheClient-Agent", true, true);
 
             clusterAgentRunner = new AgentRunner(agentRunnerIdleStrategy, new RethrowingErrorHandler(), null, agent);
             AgentRunner.startOnThread(clusterAgentRunner);

@@ -8,6 +8,7 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CreateCacheResult;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
+import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
@@ -95,7 +96,9 @@ public class AsyncConsumerPerfTest {
             }
         };
 
-        var agent = new CacheClientAgent(cluster, rb, idleStrategy, new ClusterMessagePublisher(cluster, new BusySpinIdleStrategy(), new RegularStringCacheRequestEncoder()), null, "AeronCache-CacheClient-Agent", true, true);
+        var inboundRequestSource = new RingBufferInboundCacheRequestSource(rb,
+                new ClusterMessagePublisher(cluster, new BusySpinIdleStrategy(), new RegularStringCacheRequestEncoder()), null);
+        var agent = new CacheClientAgent(cluster, inboundRequestSource, idleStrategy, "AeronCache-CacheClient-Agent", true, true);
         return agent;
     }
 

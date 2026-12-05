@@ -1,7 +1,6 @@
 package com.bhf.aeroncache.services;
 
 import com.bhf.aeroncache.AeronCache;
-import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -9,7 +8,6 @@ import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.HighResolutionClock;
 import org.agrona.concurrent.IdleStrategy;
-import org.agrona.concurrent.ringbuffer.RingBuffer;
 
 /**
  * An {@link Agent} abstraction of an AeronCache Client that is run
@@ -21,12 +19,9 @@ public abstract class AbstractClientAgent implements Agent {
 
     @Getter
     final AeronCache cluster;
-    final RingBuffer rb;
+    @Getter
+    final InboundCacheRequestSource inboundRequestSource;
     final IdleStrategy idleStrategy;
-    @Getter
-    final ClusterMessagePublisher<String, String, String> cachePublisher;
-    @Getter
-    final ClusterMessagePublisher<String, String, Long> counterOpsPublisher;
     final String roleName;
     final boolean keepAliveEnabled;
     final boolean pollEgressEnabled;
@@ -68,14 +63,14 @@ public abstract class AbstractClientAgent implements Agent {
         if (keepAliveEnabled) {
             handleKeepAlive(cluster);
         }
-        processInboundMessages(rb);
+        processInboundMessages(inboundRequestSource);
         if (pollEgressEnabled) {
             cluster.pollEgress();
         }
         idleStrategy.idle();
     }
 
-    public abstract void processInboundMessages(RingBuffer rb);
+    public abstract void processInboundMessages(InboundCacheRequestSource inboundRequestSource);
 
     private void handleKeepAlive(AeronCache cluster) {
         long now = HighResolutionClock.epochMillis();
