@@ -183,7 +183,7 @@ public class GatewayApplication {
             client.setCountersCacheResponseDecoder(countersResponseDecoder);
 
             coordinator = new NearCacheReconnectCoordinator(
-                    List.<NearCacheReprimer>of(cacheSubs, countersSubs),
+                    List.<NearCacheReprimer>of(cacheSubs.nearCache(), countersSubs.nearCache()),
                     GatewayApplication::onReadyChanged,
                     NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
@@ -383,26 +383,25 @@ public class GatewayApplication {
      * @param app The Javalin health server.
      */
     private static void setupNearCacheManagementRoutes(Javalin app) {
-        app.get(NEAR_CACHES_API, ctx -> handleGetNearCaches(ctx, cacheSubs))
-                .post(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, cacheSubs))
-                .delete(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, cacheSubs))
-                .get(NEAR_COUNTERS_CACHES_API, ctx -> handleGetNearCaches(ctx, countersSubs))
-                .post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, countersSubs))
-                .delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, countersSubs));
+        app.get(NEAR_CACHES_API, ctx -> handleGetNearCaches(ctx, cacheSubs.nearCache()))
+                .post(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, cacheSubs.nearCache()))
+                .delete(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, cacheSubs.nearCache()))
+                .get(NEAR_COUNTERS_CACHES_API, ctx -> handleGetNearCaches(ctx, countersSubs.nearCache()))
+                .post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, countersSubs.nearCache()))
+                .delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, countersSubs.nearCache()));
     }
 
     /**
-     * List the caches currently kept warm in the given publisher's near cache, with their local item counts.
+     * List the caches currently kept warm in the given near cache, with their local item counts.
      *
      * @param ctx       The context.
-     * @param publisher The subscription publisher whose near cache to list.
+     * @param nearCache The near cache to list.
      */
-    private static void handleGetNearCaches(Context ctx, GatewaySubscriptionPublisher publisher) {
+    private static void handleGetNearCaches(Context ctx, GatewayNearCacheCoordinator nearCache) {
         log.info("Got request to list warm near caches");
         List<CacheDetails> warmCaches = new ArrayList<>();
-        for (var cacheIdObj : publisher.warmNearCaches()) {
-            var cacheId = (String) cacheIdObj;
-            warmCaches.add(new CacheDetails(cacheId, publisher.nearCacheItemCount(cacheId)));
+        for (var cacheId : nearCache.warmNearCaches()) {
+            warmCaches.add(new CacheDetails(cacheId, nearCache.nearCacheItemCount(cacheId)));
         }
         ctx.status(200);
         ctx.json(warmCaches);
@@ -413,29 +412,29 @@ public class GatewayApplication {
      * subscriptions are not affected.
      *
      * @param ctx       The context.
-     * @param publisher The subscription publisher whose near cache to stop.
+     * @param nearCache The near cache to stop caching the cache in.
      */
-    private static void handleStopNearCache(Context ctx, GatewaySubscriptionPublisher publisher) {
+    private static void handleStopNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
         var cacheId = ctx.pathParam("cacheId");
         log.info("Got request to stop near caching cacheId {}", cacheId);
-        var wasCached = publisher.stopNearCaching(cache, cacheId);
+        var wasCached = nearCache.stopNearCaching(cache, cacheId);
         ctx.status(200);
         ctx.json(new StopNearCacheResponse(cacheId, wasCached, CacheOperationStatus.SUCCESS));
     }
 
     /**
-     * Prime a cache in the given publisher's near cache: start the internal near cache subscription
+     * Prime a cache in the given near cache: start the internal near cache subscription
      * (requesting a snapshot) so the local copy is warmed up front, before any hydrating client
      * subscription arrives. Idempotent - priming a cache that is already warm succeeds with
      * {@code wasAlreadyWarm=true} and does not re-subscribe.
      *
      * @param ctx       The context.
-     * @param publisher The subscription publisher whose near cache to prime.
+     * @param nearCache The near cache to prime.
      */
-    private static void handlePrimeNearCache(Context ctx, GatewaySubscriptionPublisher publisher) {
+    private static void handlePrimeNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
         var cacheId = ctx.pathParam("cacheId");
         log.info("Got request to prime near caching cacheId {}", cacheId);
-        var primed = publisher.primeNearCache(cache, cacheId);
+        var primed = nearCache.primeNearCache(cache, cacheId);
         ctx.status(200);
         ctx.json(new PrimeNearCacheResponse(cacheId, !primed, CacheOperationStatus.SUCCESS));
     }

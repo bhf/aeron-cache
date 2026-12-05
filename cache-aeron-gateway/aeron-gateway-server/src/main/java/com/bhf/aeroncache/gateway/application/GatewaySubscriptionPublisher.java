@@ -3,7 +3,6 @@ package com.bhf.aeroncache.gateway.application;
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.gateway.metrics.GatewayMetrics;
-import com.bhf.aeroncache.gateway.metrics.NearPatchOutcome;
 import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -11,18 +10,13 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
-import com.bhf.aeroncache.services.near.NearCacheReprimer;
-import com.bhf.aeroncache.services.patch.MergePatchComputer;
 import lombok.extern.log4j.Log4j2;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,32 +32,23 @@ import java.util.function.Predicate;
  *
  * <p>With a near cache configured, hydrating subscriptions are served from the warm local copy (immediately, or
  * once an in-flight prime lands) instead of a per-subscriber cluster snapshot, and PATCH subscribers riding the
- * warm copy receive locally generated merge-patch deltas.
+ * warm copy receive locally generated merge-patch deltas. The near cache lifecycle is owned by a
+ * {@link GatewayNearCacheCoordinator}, exposed through {@link #nearCache()}.
  *
  * <p>Threading: subscribe, unsubscribe and close run on the gateway ingress thread; cluster results and streaming
- * events on the cluster egress thread; near cache priming and stopping on HTTP threads. {@link GatewayStreamUpdate}
- * carriers are single-thread owned, so {@code streamUpdate} is only used on the egress thread and
- * {@code replayUpdate} only on the ingress thread, and each write back to a session goes through the
+ * events on the cluster egress thread. {@link GatewayStreamUpdate} carriers are single-thread owned, so
+ * {@code streamUpdate} is only used on the egress thread, and each write back to a session goes through the
  * {@link GatewaySessionSink} of the thread making it.
  */
 @Log4j2
 public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable, V extends Reusable>
         extends ObservingCacheRequestPublisher<I, K, V, String, String, String>
-        implements GatewayStatusHandler, GatewaySubscriptions, NearCacheReprimer {
-
-    private static final MergePatchComputer MERGE_PATCH_COMPUTER = ServiceLoader.load(MergePatchComputer.class)
-            .findFirst()
-            .orElseThrow(() -> new IllegalStateException("No MergePatchComputer found."));
+        implements GatewayStatusHandler, GatewaySubscriptions {
 
     private final Map<String, List<KeyFilteredConsumer>> cacheSubscriptions = new ConcurrentHashMap<>();
     private final Set<String> clusterSubscriptionKeys = ConcurrentHashMap.newKeySet();
     private final GatewayStreamUpdate streamUpdate = new GatewayStreamUpdate();
-    private final GatewayStreamUpdate replayUpdate = new GatewayStreamUpdate();
-
-    private final NearCacheManager<Object> nearCacheManager;
-    private final String nearCacheSessionId;
-    private final Set<String> nearWarmCaches = ConcurrentHashMap.newKeySet();
-    private final Map<String, NearCachePriming> primingCaches = new ConcurrentHashMap<>();
+    private final GatewayNearCacheCoordinator nearCache;
 
     private GatewayMetrics metrics = new NoOpGatewayMetrics();
     private String metricsDomain = "cache";
@@ -79,8 +64,12 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     public GatewaySubscriptionPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
                                         String nearCacheSessionId) {
         super(rbPublisher);
-        this.nearCacheManager = nearCacheManager;
-        this.nearCacheSessionId = nearCacheSessionId;
+        this.nearCache = new GatewayNearCacheCoordinator(nearCacheManager, nearCacheSessionId,
+                nearCacheSubscriptions());
+    }
+
+    public GatewayNearCacheCoordinator nearCache() {
+        return nearCache;
     }
 
     /**
@@ -92,21 +81,53 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     public void setMetrics(GatewayMetrics metrics, String domain) {
         this.metrics = metrics;
         this.metricsDomain = domain;
+        nearCache.setMetrics(metrics, domain);
         publishSubscriptionMetrics();
+    }
+
+    /** The subscriptions the near cache coordinator drives, registered here to share de-duplication and fan-out. */
+    private NearCacheSubscriptions nearCacheSubscriptions() {
+        return new NearCacheSubscriptions() {
+            @Override
+            public void subscribe(String sessionId, String cacheId, boolean sendSnapshot,
+                                  Consumer<GatewayStreamUpdate> updates, Consumer<Boolean> onSnapshotComplete) {
+                var request = new SubscribeRequest(List.of(cacheId), null, SubscriptionMode.FULL, sessionId,
+                        UUID.randomUUID().toString());
+                var sink = new GatewaySessionSink(updates, () -> { }, failure -> { });
+                subscribeAtCluster(request, sendSnapshot, () -> { }, sink, onSnapshotComplete);
+            }
+
+            @Override
+            public void unsubscribe(String sessionId, String cacheId) {
+                unsubscribeSession(null, UUID.randomUUID().toString(), sessionId, cacheId);
+            }
+
+            @Override
+            public void clear() {
+                clusterSubscriptionKeys.clear();
+                cacheSubscriptions.clear();
+                publishSubscriptionMetrics();
+            }
+
+            @Override
+            public void warmCachesChanged() {
+                publishSubscriptionMetrics();
+            }
+        };
     }
 
     /** Publish the subscription gauges, excluding the internal near cache session so they reflect client traffic. */
     private void publishSubscriptionMetrics() {
         var clientSubscribers = cacheSubscriptions.values().stream()
                 .flatMap(List::stream)
-                .filter(subscriber -> !isNearCacheSession(subscriber.getId()))
+                .filter(subscriber -> !nearCache.isInternalSession(subscriber.getId()))
                 .toList();
         var keyedCount = clientSubscribers.stream().filter(KeyFilteredConsumer::isKeyed).count();
         var wholeCacheCount = clientSubscribers.size() - keyedCount;
         metrics.setSubscriptions(metricsDomain, wholeCacheCount, keyedCount,
                 distinctSessions(clientSubscribers, subscriber -> true));
-        if (isNearCacheEnabled()) {
-            metrics.setNearCache(metricsDomain, nearWarmCaches.size(),
+        if (nearCache.isNearCacheEnabled()) {
+            metrics.setNearCache(metricsDomain, nearCache.warmCacheCount(),
                     distinctSessions(clientSubscribers, subscriber -> !subscriber.isKeyed()),
                     distinctSessions(clientSubscribers, KeyFilteredConsumer::isKeyed),
                     distinctSessions(clientSubscribers, KeyFilteredConsumer::generatesPatch));
@@ -115,26 +136,6 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
     private static long distinctSessions(List<KeyFilteredConsumer> subscribers, Predicate<KeyFilteredConsumer> filter) {
         return subscribers.stream().filter(filter).map(KeyFilteredConsumer::getId).distinct().count();
-    }
-
-    public boolean isNearCacheEnabled() {
-        return nearCacheManager != null;
-    }
-
-    private boolean isNearCacheSession(String sessionId) {
-        return Objects.equals(sessionId, nearCacheSessionId);
-    }
-
-    /** Whether the near cache holds a local copy of every one of the caches (never true for no caches). */
-    private boolean allCachesWarm(List<String> cacheIds) {
-        return isNearCacheEnabled() && !cacheIds.isEmpty()
-                && new LinkedHashSet<>(cacheIds).stream().allMatch(nearCacheManager::contains);
-    }
-
-    /** Whether a cache's prime has landed, so its local copy is complete enough to hydrate a subscriber from. */
-    private boolean isPrimed(String cacheId) {
-        var priming = primingCaches.get(cacheId);
-        return priming != null && priming.isReady();
     }
 
     private static String clusterSubscriptionKey(String cacheId, String key, SubscriptionMode mode) {
@@ -159,7 +160,8 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                                  String requestId, boolean sendSnapshot) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
         var request = new SubscribeRequest(cacheIds, keys, effectiveMode, sessionId, requestId);
-        var nearHydrationEligible = isNearCacheEnabled() && sendSnapshot && !isNearCacheSession(sessionId);
+        var nearHydrationEligible = nearCache.isNearCacheEnabled() && sendSnapshot
+                && !nearCache.isInternalSession(sessionId);
         if (!nearHydrationEligible) {
             subscribeWithoutNearHydration(request, sendSnapshot, ingress, egress);
         } else if (request.isWholeCacheFull()) {
@@ -176,7 +178,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      */
     private void subscribeWithoutNearHydration(SubscribeRequest request, boolean sendSnapshot,
                                                GatewaySessionSink ingress, GatewaySessionSink egress) {
-        if (!isNearCacheSession(request.sessionId()) && allCachesWarm(request.cacheIds())) {
+        if (!nearCache.isInternalSession(request.sessionId()) && nearCache.allWarm(request.cacheIds())) {
             rideSharedSubscription(request, request.generatesPatch(), ingress.ack(), egress.updates());
             request.distinctCaches().forEach(cacheId -> metrics.onNearSubscriptionServed(metricsDomain, request.isKeyed()));
             return;
@@ -192,7 +194,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     private void subscribeKeyedOrPatchFromNearCache(SubscribeRequest request, GatewaySessionSink ingress,
                                                     GatewaySessionSink egress) {
         var distinctCaches = request.distinctCaches();
-        if (!distinctCaches.stream().allMatch(this::isPrimed)) {
+        if (!distinctCaches.stream().allMatch(nearCache::isPrimed)) {
             subscribeAtCluster(request, true, ingress.ack(), egress, succeeded -> { });
             return;
         }
@@ -210,35 +212,13 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      */
     private void subscribeWholeCacheFromNearCache(SubscribeRequest request, GatewaySessionSink ingress,
                                                   GatewaySessionSink egress) {
-        var caches = classifyByPrimeState(request.distinctCaches());
+        var caches = nearCache.classifyByPrimeState(request.distinctCaches());
         var ackOnce = runOnce(ingress.ack());
         // When priming cold caches, the ack waits for their cluster confirmation.
         Runnable rideAck = caches.cold().isEmpty() ? ackOnce : () -> { };
         hydratePrimedCaches(request, caches.ready(), rideAck, ingress, egress);
         deferPrimingCaches(request, caches.priming(), rideAck, ingress, egress);
         primeColdCaches(request, caches.cold(), ackOnce, egress);
-    }
-
-    /**
-     * Split caches by prime state. Claiming a cold cache is an atomic {@code putIfAbsent}, so of several concurrent
-     * subscribers exactly one becomes its primer and the rest wait for that prime.
-     */
-    private CachesByPrimeState classifyByPrimeState(Set<String> cacheIds) {
-        var caches = new CachesByPrimeState(new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>());
-        for (var cacheId : cacheIds) {
-            var priming = primingCaches.get(cacheId);
-            if (priming == null) {
-                priming = primingCaches.putIfAbsent(cacheId, new NearCachePriming());
-            }
-            if (priming == null) {
-                caches.cold().add(cacheId);
-            } else if (priming.isReady()) {
-                caches.ready().add(cacheId);
-            } else {
-                caches.priming().put(cacheId, priming);
-            }
-        }
-        return caches;
     }
 
     private void hydratePrimedCaches(SubscribeRequest request, List<String> primedCaches, Runnable ack,
@@ -262,12 +242,8 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             return;
         }
         rideSharedSubscription(request.wholeCacheFull(List.copyOf(primingByCache.keySet())), false, ack, egress.updates());
-        primingByCache.forEach((cacheId, priming) -> {
-            var deferred = new DeferredHydration(cacheId, request.requestId(), egress);
-            if (!priming.deferUnlessReady(deferred)) {
-                hydrateOnIngress(cacheId, null, request, ingress);
-            }
-        });
+        primingByCache.forEach((cacheId, priming) -> nearCache.deferOrHydrate(priming,
+                new DeferredHydration(cacheId, request.requestId(), egress), ingress.updates()));
     }
 
     /**
@@ -279,171 +255,14 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         if (coldCaches.isEmpty()) {
             return;
         }
-        var primerSink = new GatewaySessionSink(teeIntoNearCache(egress.updates()), egress.ack(), egress.failure());
+        var primerSink = new GatewaySessionSink(nearCache.tee(egress.updates()), egress.ack(), egress.failure());
         subscribeAtCluster(request.wholeCacheFull(coldCaches), true, ack, primerSink,
-                succeeded -> coldCaches.forEach(cacheId -> settlePrime(cacheId, succeeded)));
-        keepWarm(coldCaches);
-    }
-
-    /** Register the near cache session on newly warmed caches, so their local copy outlives the client that primed it. */
-    private void keepWarm(List<String> cacheIds) {
-        var warmedAny = false;
-        for (var cacheId : cacheIds) {
-            if (nearWarmCaches.add(cacheId)) {
-                registerNearCacheSession(cacheId);
-                warmedAny = true;
-            }
-        }
-        if (warmedAny) {
-            publishSubscriptionMetrics();
-        }
+                succeeded -> coldCaches.forEach(cacheId -> nearCache.settlePrime(cacheId, succeeded)));
+        nearCache.pinPrimedCaches(coldCaches);
     }
 
     private void hydrateOnIngress(String cacheId, Set<String> keys, SubscribeRequest request, GatewaySessionSink ingress) {
-        replayNearCache(cacheId, keys, request.requestId(), replayUpdate, ingress.updates());
-        metrics.onNearCacheHydrationServed(metricsDomain, request.isKeyed());
-    }
-
-    /**
-     * Prime a cache's near cache before any hydrating subscriber arrives, so the first one is served from the local
-     * copy. The near cache session requests the snapshot itself. An already-warm cache is left alone, which also
-     * avoids a second snapshot subscribe that the cluster would reject as an entry-less duplicate.
-     *
-     * @return true if priming was started, false if the cache was already warm or the near cache is disabled.
-     */
-    public boolean primeNearCache(AeronCache cluster, String cacheId) {
-        if (!isNearCacheEnabled() || !nearWarmCaches.add(cacheId)) {
-            return false;
-        }
-        log.info("Priming near cache for cacheId {}", cacheId);
-        startPrime(cacheId, () -> { });
-        return true;
-    }
-
-    @Override
-    public boolean reprimeNearCache(AeronCache cluster, String cacheId, Runnable onComplete) {
-        if (!isNearCacheEnabled()) {
-            return false;
-        }
-        if (!nearWarmCaches.add(cacheId)) {
-            onComplete.run();
-            return true;
-        }
-        log.info("Re-priming near cache for cacheId {} after reconnect", cacheId);
-        startPrime(cacheId, onComplete);
-        return true;
-    }
-
-    @Override
-    public void clearNearCacheState() {
-        if (isNearCacheEnabled()) {
-            for (var cacheId : nearCacheManager.cacheIds()) {
-                nearCacheManager.remove(cacheId);
-            }
-        }
-        nearWarmCaches.clear();
-        primingCaches.clear();
-        clusterSubscriptionKeys.clear();
-        cacheSubscriptions.clear();
-        publishSubscriptionMetrics();
-    }
-
-    private void startPrime(String cacheId, Runnable onComplete) {
-        primingCaches.putIfAbsent(cacheId, new NearCachePriming());
-        subscribeNearCacheSession(cacheId, true, succeeded -> {
-            settlePrime(cacheId, succeeded);
-            onComplete.run();
-        });
-    }
-
-    /**
-     * Subscribe the near cache session to a cache with no snapshot of its own (the primer's snapshot warms the copy),
-     * keeping the cluster subscription and local copy alive through client churn until near caching is stopped.
-     */
-    private void registerNearCacheSession(String cacheId) {
-        log.info("Registering near cache session for cacheId {}", cacheId);
-        subscribeNearCacheSession(cacheId, false, succeeded -> { });
-    }
-
-    private void subscribeNearCacheSession(String cacheId, boolean sendSnapshot, Consumer<Boolean> onSnapshotComplete) {
-        var request = new SubscribeRequest(List.of(cacheId), null, SubscriptionMode.FULL, nearCacheSessionId,
-                UUID.randomUUID().toString());
-        var nearCacheSink = new GatewaySessionSink(this::writeToNearCache, () -> { }, failure -> { });
-        subscribeAtCluster(request, sendSnapshot, () -> { }, nearCacheSink, onSnapshotComplete);
-    }
-
-    private void writeToNearCache(GatewayStreamUpdate update) {
-        nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
-    }
-
-    private Consumer<GatewayStreamUpdate> teeIntoNearCache(Consumer<GatewayStreamUpdate> updates) {
-        return update -> {
-            writeToNearCache(update);
-            updates.accept(update);
-        };
-    }
-
-    /** Settle a prime once its snapshot ends: mark the cache primed if the snapshot landed, otherwise roll it back. */
-    private void settlePrime(String cacheId, boolean succeeded) {
-        if (succeeded) {
-            markPrimedAndHydrateDeferred(cacheId);
-        } else {
-            rollbackPrime(cacheId);
-        }
-    }
-
-    /**
-     * Mark a cache primed and hydrate the subscribers waiting on it. Runs on the egress thread when the primer's
-     * snapshot ends, so it replays through {@code streamUpdate} and each subscriber's egress sink.
-     */
-    private void markPrimedAndHydrateDeferred(String cacheId) {
-        var priming = primingCaches.get(cacheId);
-        if (priming == null) {
-            return;
-        }
-        for (var deferred : priming.markReady()) {
-            try {
-                replayNearCache(deferred.cacheId(), null, deferred.requestId(), streamUpdate, deferred.egress().updates());
-                metrics.onNearCacheHydrationServed(metricsDomain, false);
-            } catch (Exception e) {
-                log.warn("Error hydrating deferred subscriber for cacheId {}", deferred.cacheId(), e);
-            }
-        }
-    }
-
-    /**
-     * Undo a prime whose snapshot didn't land (a failure, or an entry-less duplicate). The cache's prime state, warm
-     * marker and local copy are dropped so the next hydrating subscriber primes it afresh, and the subscribers
-     * waiting on it are failed so they can re-subscribe.
-     */
-    private void rollbackPrime(String cacheId) {
-        var priming = primingCaches.remove(cacheId);
-        nearCacheManager.remove(cacheId);
-        if (nearWarmCaches.remove(cacheId)) {
-            publishSubscriptionMetrics();
-        }
-        if (priming != null) {
-            priming.drainPending().forEach(deferred -> deferred.egress().failure().accept(null));
-        }
-    }
-
-    /**
-     * Replay a cache's local copy to a subscriber as {@code ADD_ITEM} events, limited to {@code keys} if any.
-     * {@code carrier} must be the update flyweight owned by the calling thread.
-     */
-    private void replayNearCache(String cacheId, Set<String> keys, String requestId, GatewayStreamUpdate carrier,
-                                 Consumer<GatewayStreamUpdate> updates) {
-        var nearCache = nearCacheManager.get(cacheId);
-        if (nearCache == null) {
-            return;
-        }
-        var allKeys = (keys == null || keys.isEmpty());
-        nearCache.snapshot().forEach((key, value) -> {
-            if (allKeys || keys.contains(key)) {
-                carrier.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
-                updates.accept(carrier);
-            }
-        });
+        nearCache.hydrateOnIngress(cacheId, keys, request.requestId(), request.isKeyed(), ingress.updates());
     }
 
     private static Runnable runOnce(Runnable delegate) {
@@ -453,32 +272,6 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                 delegate.run();
             }
         };
-    }
-
-    public Set<String> warmNearCaches() {
-        return Set.copyOf(nearWarmCaches);
-    }
-
-    /** The number of items held locally for a cache, or 0 if it isn't warm. */
-    public int nearCacheItemCount(String cacheId) {
-        if (!isNearCacheEnabled()) {
-            return 0;
-        }
-        var nearCache = nearCacheManager.get(cacheId);
-        return nearCache == null ? 0 : nearCache.size();
-    }
-
-    /**
-     * Stop near caching a cache: unsubscribe the near cache session (releasing the cluster subscription if no client
-     * remains) and drop the local copy. Client subscriptions are unaffected.
-     *
-     * @return true if a local copy existed and was removed.
-     */
-    public boolean stopNearCaching(AeronCache cluster, String cacheId) {
-        nearWarmCaches.remove(cacheId);
-        primingCaches.remove(cacheId);
-        unsubscribeSession(cluster, UUID.randomUUID().toString(), nearCacheSessionId, cacheId);
-        return isNearCacheEnabled() && nearCacheManager.remove(cacheId);
     }
 
     /** Register the session's subscribers on a cluster subscription that already delivers their updates, and ack. */
@@ -671,18 +464,10 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     @Override
     public void handleCacheDeleted(DeleteCacheResult<I> result) {
         super.handleCacheDeleted(result);
-        forgetDeletedNearCache(String.valueOf(result.getCacheId().value()));
+        nearCache.onCacheDeleted(String.valueOf(result.getCacheId().value()));
         streamUpdate.set(String.valueOf(result.getCacheId()), CacheUpdateEvent.EventType.DELETE_CACHE, null, null,
                 result.getRequestId());
         dispatchStreamUpdate(result.getCacheId().value(), null);
-    }
-
-    /** A deleted cache is no longer warm. Its local copy is dropped by the near cache session's delete event. */
-    private void forgetDeletedNearCache(String cacheId) {
-        primingCaches.remove(cacheId);
-        if (nearWarmCaches.remove(cacheId)) {
-            publishSubscriptionMetrics();
-        }
     }
 
     @Override
@@ -707,7 +492,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
         // Read before the near cache session, itself a subscriber, overwrites it with the new value.
-        var previousJson = fromClusterPatch ? null : warmCopyJson(cacheId, key);
+        var previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
         var newJson = (value instanceof String json) ? json : null;
         for (var subscriber : subscribers) {
             if (!subscriber.matches(key)) {
@@ -715,7 +500,8 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             }
             try {
                 if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
-                    emitNearPatch(subscriber, cacheId, key, previousJson, newJson, requestId);
+                    nearCache.patchEmitter().emit(subscriber, streamUpdate, cacheId, key, previousJson, newJson,
+                            requestId);
                 } else {
                     streamUpdate.set(cacheId, eventType, key, value, requestId);
                     subscriber.accept(streamUpdate);
@@ -724,45 +510,6 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                 log.warn("Error dispatching entry update for cache {} to session {}", cacheId, subscriber.getId(), e);
             }
         }
-    }
-
-    private String warmCopyJson(String cacheId, String key) {
-        if (!isNearCacheEnabled()) {
-            return null;
-        }
-        var nearCache = nearCacheManager.get(cacheId);
-        return (nearCache != null && nearCache.get(key) instanceof String json) ? json : null;
-    }
-
-    /**
-     * Send a patch-generating subscriber a merge-patch delta from the warm copy's previous value, or the whole value
-     * when the key is new (baseline) or no valid patch can be built (fallback). An empty delta is suppressed.
-     */
-    private void emitNearPatch(KeyFilteredConsumer subscriber, String cacheId, String key, String previousJson,
-                               String newJson, String requestId) {
-        if (previousJson == null) {
-            sendNearPatchUpdate(subscriber, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
-                    NearPatchOutcome.BASELINE);
-            return;
-        }
-        var patch = MERGE_PATCH_COMPUTER.computeMergePatch(previousJson, newJson);
-        if (patch.isDelta()) {
-            sendNearPatchUpdate(subscriber, CacheUpdateEvent.EventType.PATCH_ITEM, cacheId, key, patch.delta(),
-                    requestId, NearPatchOutcome.DELTA);
-        } else if (patch.isFailed()) {
-            sendNearPatchUpdate(subscriber, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
-                    NearPatchOutcome.FULL_FALLBACK);
-        } else {
-            metrics.onNearPatch(metricsDomain, NearPatchOutcome.SUPPRESSED);
-        }
-    }
-
-    private void sendNearPatchUpdate(KeyFilteredConsumer subscriber, CacheUpdateEvent.EventType eventType,
-                                     String cacheId, String key, Object value, String requestId,
-                                     NearPatchOutcome outcome) {
-        streamUpdate.set(cacheId, eventType, key, value, requestId);
-        subscriber.accept(streamUpdate);
-        metrics.onNearPatch(metricsDomain, outcome);
     }
 
     @Override

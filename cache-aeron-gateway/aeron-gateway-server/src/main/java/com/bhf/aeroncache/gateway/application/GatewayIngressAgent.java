@@ -641,7 +641,7 @@ public class GatewayIngressAgent implements Agent {
                 return;
             }
         }
-        publisher.primeNearCache(cluster, cacheId);
+        publisher.nearCache().primeNearCache(cluster, cacheId);
         ingressWriter.writeCommandResponse(publication, correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, "");
     }
 
@@ -661,7 +661,7 @@ public class GatewayIngressAgent implements Agent {
             ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.SUCCESS, cacheId, ingressStreamEntryItems, true);
             return;
         }
-        publisher.primeNearCache(cluster, cacheId);
+        publisher.nearCache().primeNearCache(cluster, cacheId);
         ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, ingressStreamEntryItems, true);
     }
 
