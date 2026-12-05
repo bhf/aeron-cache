@@ -413,7 +413,7 @@ public class BidiWsRouteHandler {
                 return;
             }
         }
-        publisher.primeNearCache(WebsocketApplication.getCache(), cacheId);
+        publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
         session.send(codec.write(BidiCommandResponse.of(correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, "")));
     }
 
@@ -432,7 +432,7 @@ public class BidiWsRouteHandler {
             session.send(codec.write(BidiEntries.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, items, true)));
             return;
         }
-        publisher.primeNearCache(WebsocketApplication.getCache(), cacheId);
+        publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
         session.send(codec.write(BidiEntries.of(correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, Map.of(), true)));
     }
 
