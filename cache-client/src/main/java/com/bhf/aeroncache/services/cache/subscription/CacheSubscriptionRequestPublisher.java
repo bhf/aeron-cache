@@ -12,6 +12,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -334,57 +335,50 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * for any new {@code (cacheId, key, mode)} combinations. {@code onSnapshotComplete} fires once when the
      * hydration snapshot terminates: {@code true} if it fully landed, {@code false} if it did not (failed or
      * entry-less duplicate). When riding a warm cache nothing is sent to the cluster.
+     *
+     * <p>Each cache's subscriber is added, and its cluster subscriptions claimed, atomically with last-subscriber
+     * removal on the same cache (see {@link #removeSubscriber}), so a new subscriber is never added to a list being
+     * dropped, and its cluster subscriptions are never forgotten as it claims them.
      */
     private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                              List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
                              Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
-        var keysByCache = groupKeysByCache(cacheIds, keys);
-
         var subscribeCacheIds = new ArrayList<String>();
         var subscribeKeys = new ArrayList<String>();
         var subscribeModes = new ArrayList<SubscriptionMode>();
-        if (clusterSubscribe) {
-            keysByCache.forEach((cacheId, keySet) -> {
-                if (keySet.isEmpty()) {
-                    var isNew = clusterSubscriptionKeys.add(clusterSubscriptionKey(cacheId, null, effectiveMode));
-                    if (sendSnapshot || isNew) {
-                        subscribeCacheIds.add(cacheId);
-                        subscribeKeys.add(null);
-                        subscribeModes.add(effectiveMode);
-                    }
-                } else {
-                    for (var key : keySet) {
-                        var isNew = clusterSubscriptionKeys.add(clusterSubscriptionKey(cacheId, key, effectiveMode));
+
+        groupKeysByCache(cacheIds, keys).forEach((cacheId, keySet) -> {
+            log.info("Adding subscription for cache {}, keys {}, send snapshot {} client session {}", cacheId, keySet, sendSnapshot, sessionId);
+            var subscriber = new KeyFilteredConsumer(sessionId, keySet.isEmpty() ? null : keySet, generatePatch, consumer);
+            cacheSubscriptions.compute(cacheId, (id, subscribers) -> {
+                var current = (subscribers == null) ? new CopyOnWriteArrayList<KeyFilteredConsumer>() : subscribers;
+                if (clusterSubscribe) {
+                    var keysOrWholeCache = keySet.isEmpty() ? Collections.<String>singleton(null) : keySet;
+                    for (var key : keysOrWholeCache) {
+                        var isNew = clusterSubscriptionKeys.add(clusterSubscriptionKey(id, key, effectiveMode));
                         if (sendSnapshot || isNew) {
-                            subscribeCacheIds.add(cacheId);
+                            subscribeCacheIds.add(id);
                             subscribeKeys.add(key);
                             subscribeModes.add(effectiveMode);
                         }
                     }
                 }
+                current.add(subscriber);
+                return current;
             });
-        }
-
-        var nothingSentToCluster = subscribeCacheIds.isEmpty();
-        if (!nothingSentToCluster) {
-            log.info("Sending request to cluster to subscribe to caches {}, keys {}, mode {}", subscribeCacheIds, subscribeKeys, effectiveMode);
-            sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, subscriptionAckHandler, consumer, onSnapshotComplete);
-        }
-
-        keysByCache.forEach((cacheId, keySet) -> {
-            var currentSubscribers = cacheSubscriptions.computeIfAbsent(cacheId, x -> new CopyOnWriteArrayList<>());
-            log.info("Adding subscription for cache {}, keys {}, send snapshot {} client session {}", cacheId, keySet, sendSnapshot, sessionId);
-            currentSubscribers.add(new KeyFilteredConsumer(sessionId, keySet.isEmpty() ? null : new LinkedHashSet<>(keySet), generatePatch, consumer));
         });
 
         // With nothing sent to the cluster there is no confirmation to wait on, so the subscription is acked now
         // and its hydration (from a warm local copy, if any) is already complete.
-        if (nothingSentToCluster) {
+        if (subscribeCacheIds.isEmpty()) {
             subscriptionAckHandler.run();
             onSnapshotComplete.accept(true);
+            return;
         }
+        log.info("Sending request to cluster to subscribe to caches {}, keys {}, mode {}", subscribeCacheIds, subscribeKeys, effectiveMode);
+        sendCacheSubscriptionRequest(cluster, requestId, subscribeCacheIds, subscribeKeys, subscribeModes, sendSnapshot, subscriptionFailureHandler, subscriptionAckHandler, consumer, onSnapshotComplete);
     }
 
     /**
@@ -469,18 +463,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * left with no subscribers.
      */
     protected void removeSession(AeronCache cluster, String requestId, String sessionId) {
-        cacheSubscriptions.forEach((cacheId, consumers) -> {
-            var removed = consumers.removeIf(subscriber -> subscriber.getId().equals(sessionId));
-            if (removed) {
-                log.info("Removed session ID: {} subscription to cacheId: {}", sessionId, cacheId);
-                if (consumers.isEmpty()) {
-                    log.info("Removed last client subscription on cacheId: {}", cacheId);
-                    sendCacheUnsubscribeRequest(cluster, requestId, cacheId);
-                    cacheSubscriptions.remove(cacheId);
-                    forgetClusterSubscriptions(cacheId);
-                }
-            }
-        });
+        for (var cacheId : cacheSubscriptions.keySet()) {
+            removeSubscriber(cluster, requestId, sessionId, cacheId);
+        }
     }
 
     /**
@@ -488,17 +473,29 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * subscriber, a cluster unsubscribe is sent.
      */
     public void unsubscribeSession(AeronCache cluster, String requestId, String sessionId, String cacheId) {
-        var consumers = cacheSubscriptions.get(cacheId);
-        if (consumers == null) {
-            return;
-        }
-        var removed = consumers.removeIf(subscriber -> subscriber.getId().equals(sessionId));
-        if (removed && consumers.isEmpty()) {
-            log.info("Removed last client subscription on cacheId: {} via explicit unsubscribe", cacheId);
-            sendCacheUnsubscribeRequest(cluster, requestId, cacheId);
-            cacheSubscriptions.remove(cacheId);
-            forgetClusterSubscriptions(cacheId);
-        }
+        removeSubscriber(cluster, requestId, sessionId, cacheId);
+    }
+
+    /**
+     * Remove a session's subscriber from a cache. Removing the last one drops the cache, forgets its cluster
+     * subscriptions and sends the cluster unsubscribe, all atomically with {@link #doSubscribe} on the same cache.
+     * A concurrent subscriber is therefore either added first (so the cache stays), or added afterwards with a
+     * fresh cluster subscribe that goes out after this unsubscribe.
+     */
+    private void removeSubscriber(AeronCache cluster, String requestId, String sessionId, String cacheId) {
+        cacheSubscriptions.computeIfPresent(cacheId, (id, subscribers) -> {
+            if (!subscribers.removeIf(subscriber -> subscriber.getId().equals(sessionId))) {
+                return subscribers;
+            }
+            log.info("Removed session ID: {} subscription to cacheId: {}", sessionId, id);
+            if (!subscribers.isEmpty()) {
+                return subscribers;
+            }
+            log.info("Removed last client subscription on cacheId: {}", id);
+            forgetClusterSubscriptions(id);
+            sendCacheUnsubscribeRequest(cluster, requestId, id);
+            return null;
+        });
     }
 
     /**
