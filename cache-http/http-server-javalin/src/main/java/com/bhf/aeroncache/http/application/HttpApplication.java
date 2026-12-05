@@ -538,7 +538,7 @@ public class HttpApplication {
             CompletableFuture<BulkCacheOpsResponse> future = new CompletableFuture<>();
             Consumer<BulkCacheOpsResult<ReusableString, ReusableString, ReusableString>> consumer = HTTPConsumerUtils.getBulkCacheOpsResultConsumer(future, request.requestId());
 
-            CompletableFuture.runAsync(() -> HttpApplication.getCachePublisher().sendBulkOperationsRequest(requestId, request, consumer));
+            HttpApplication.getCachePublisher().sendBulkOperationsRequest(requestId, request, consumer);
 
             var response = future.get();
 

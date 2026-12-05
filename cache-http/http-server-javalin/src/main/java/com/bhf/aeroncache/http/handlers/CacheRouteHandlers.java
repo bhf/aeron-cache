@@ -80,7 +80,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             var requestId = getRequestId(ctx);
             CompletableFuture<GetItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getGetCacheEntryResultConsumer(future);
-            CompletableFuture.runAsync(() -> publisher.getCacheEntry(requestId, cacheId, key, consumer));
+            publisher.getCacheEntry(requestId, cacheId, key, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -106,7 +106,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             var requestId = getRequestId(ctx);
             CompletableFuture<GetCacheResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getGetAllCacheEntriesResultConsumer(future);
-            CompletableFuture.runAsync(() -> publisher.getCacheEntries(requestId, cacheId, consumer));
+            publisher.getCacheEntries(requestId, cacheId, consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -133,8 +133,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
             long ttl = 0;
-            CompletableFuture.runAsync(() -> publisher.addCacheEntry(requestId, cacheId,
-                    request.key(), request.value(), ttl, consumer));
+            publisher.addCacheEntry(requestId, cacheId,
+                    request.key(), request.value(), ttl, consumer);
 
             var response = future.get();
 
@@ -165,8 +165,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             var requestId = getRequestId(ctx);
             CompletableFuture<PatchItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getPatchValueResultConsumer(key, future);
-            CompletableFuture.runAsync(() -> publisher.patchValue(requestId, cacheId,
-                    key, request.value(), consumer));
+            publisher.patchValue(requestId, cacheId,
+                    key, request.value(), consumer);
 
             var response = future.get();
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -193,8 +193,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
             var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
             long ttl = request.ttl();
-            CompletableFuture.runAsync(() -> publisher.addCacheEntry(requestId, cacheId,
-                    request.key(), request.value(), ttl, consumer));
+            publisher.addCacheEntry(requestId, cacheId,
+                    request.key(), request.value(), ttl, consumer);
 
             var response = future.get();
 
