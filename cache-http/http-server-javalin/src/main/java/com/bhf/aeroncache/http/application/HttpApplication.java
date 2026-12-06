@@ -96,6 +96,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -136,8 +137,10 @@ public class HttpApplication {
      * Currently wired for the non-near, non-pre-encode request path; near cache and streaming offer marshalling
      * follow in a later step.
      */
+    // TODO(queued-cache-client-agent): default flipped to true so the existing HTTP integration tests exercise
+    // the queued path. Revert to "false" before merge; production default must stay off until fully rolled out.
     private static final boolean USE_QUEUED_CLIENT_AGENT =
-            Boolean.parseBoolean(System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "false"));
+            Boolean.parseBoolean(System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "true"));
     private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
     private static final int MAX_COMMANDS_PER_CYCLE = 256;
     private static final int MAX_RESPONSES_PER_CYCLE = 256;
@@ -227,7 +230,7 @@ public class HttpApplication {
             // buffer that the agent decodes, so the agent is the single thread touching the observers. The
             // observing publishers and the enqueuing facade the route handlers call need the live cluster
             // connection to publish into, so they are wired after the connection is up (see below).
-            final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS && !nearCacheEnabled;
+            final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
 
             if (queuedAgent) {
                 cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
@@ -299,27 +302,21 @@ public class HttpApplication {
                 egressListener = client;
             }
 
-            // Clears the near caches on backend loss and re-primes them on reconnect, holding the gateway
-            // not-ready until re-hydration completes.
-            List<NearCacheReprimer> reprimers = new ArrayList<>();
-            if (subscriptionService != null) {
-                reprimers.add(subscriptionService.nearCache());
-            }
-            if (countersSubscriptionService != null) {
-                reprimers.add(countersSubscriptionService.nearCache());
-            }
-            coordinator = new NearCacheReconnectCoordinator(reprimers, clusterConnected::set,
-                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
-
-            // The queued agent wires its publishers (and therefore its route handlers) after the cluster
-            // connection is established, since they publish directly to the cluster.
+            // Non-queued paths wire the reconnect coordinator and the routes up front, before the connection:
+            // their subscription publishers drop requests onto a ring buffer and do not need the live cluster.
+            // The queued agent instead publishes directly to the cluster on the agent thread, so its
+            // subscription services, coordinator and near routes are wired after the connection is up (see the
+            // queued agent block below). The coordinator clears the near caches on backend loss and re-primes
+            // them on reconnect, holding the gateway not-ready until re-hydration completes.
             if (!queuedAgent) {
+                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), clusterConnected::set,
+                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
                 setupCacheRouteHandlers(app);
                 setupCacheCountersRouteHandlers(app);
-            }
-            if (nearCacheEnabled) {
-                setupNearCacheManagementRoutes(app);
-                setupNearCountersManagementRoutes(app);
+                if (nearCacheEnabled) {
+                    setupNearCacheManagementRoutes(app);
+                    setupNearCountersManagementRoutes(app);
+                }
             }
 
             var podName = System.getenv("POD_ADDRESS");
@@ -382,13 +379,51 @@ public class HttpApplication {
                         new CacheResponseMapObservers<>(false));
                 var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher,
                         new CacheResponseMapObservers<>(false));
-                client.setCacheResultsCallbacks(observingCachePublisher);
-                client.setCountersResultsCallbacks(observingCountersPublisher);
+
+                if (nearCacheEnabled) {
+                    // The near cache subscription services publish directly to the cluster too. Priming,
+                    // stopping, reprime and the warm-copy hydration replay all run on the single agent thread:
+                    // the management/read routes and the connection-change callback are marshalled through the
+                    // executor, and the near-cache update stream is decoded on the agent. The hydration replay
+                    // is re-submitted to the agent in bounded chunks (setTaskRunner) so one large replay cannot
+                    // monopolise the thread and head-of-line-block decode or dispatch.
+                    subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher,
+                            nearCacheManager, NEAR_CACHE_SESSION_ID);
+                    countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher,
+                            countersNearCacheManager, NEAR_COUNTERS_SESSION_ID);
+                    subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+                    countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+                    subscriptionService.registerMetrics(metrics.registry(), "cache");
+                    countersSubscriptionService.registerMetrics(metrics.registry(), "counters");
+                    nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager,
+                            subscriptionService.nearCache(), HttpApplication::getCache);
+                    countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager,
+                            countersSubscriptionService.nearCache(), HttpApplication::getCache);
+                    client.setCacheResultsCallbacks(new GroupedResponseHandler(List.of(observingCachePublisher, subscriptionService)));
+                    client.setCountersResultsCallbacks(new GroupedResponseHandler(List.of(observingCountersPublisher, countersSubscriptionService)));
+                } else {
+                    client.setCacheResultsCallbacks(observingCachePublisher);
+                    client.setCountersResultsCallbacks(observingCountersPublisher);
+                }
+
                 cacheRequestPublisher = new EnqueuingCacheRequestPublisher<>(cacheClientExecutor, observingCachePublisher);
                 countersRequestPublisher = new EnqueuingCacheRequestPublisher<>(cacheClientExecutor, observingCountersPublisher);
+
+                // Now that the subscription services exist, wire the reconnect coordinator and the routes. The
+                // connection-change callback is routed through the executor (onRawConnectionChanged), so the
+                // coordinator is only ever driven on the agent thread - even for the initial synchronous
+                // connect, whose queued command runs on the agent's first cycle once everything below is wired.
+                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), clusterConnected::set,
+                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
                 setupCacheRouteHandlers(app);
                 setupCacheCountersRouteHandlers(app);
+                if (nearCacheEnabled) {
+                    setupNearCacheManagementRoutes(app);
+                    setupNearCountersManagementRoutes(app);
+                }
 
+                log.info("Using queued cache client agent: single-threaded observers{} over an inbound command queue and a response ring buffer",
+                        nearCacheEnabled ? " and near cache" : "");
                 agent = new QueuedCacheClientAgent(cache,
                         new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
                         responseRingBufferSource, clusterClientAgentIdleStrategy,
@@ -461,6 +496,15 @@ public class HttpApplication {
      * @param connected whether the backend cluster connection is now up.
      */
     private static void onRawConnectionChanged(boolean connected) {
+        if (cacheClientExecutor != null) {
+            // Queued agent: the near cache must only be cleared/re-primed on the single agent thread, but this
+            // callback can fire on the bootstrap thread (initial connect), the agent thread (reconnect during
+            // pollEgress/keepAlive) or an Aeron conductor thread (error-driven disconnect). Marshal it onto the
+            // agent so near state stays single-threaded. The initial connect's command simply queues and runs
+            // on the agent's first cycle, by which point the coordinator and cache are wired.
+            cacheClientExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
+            return;
+        }
         coordinator.onConnectionChanged(cache, connected);
     }
 
@@ -523,8 +567,8 @@ public class HttpApplication {
 
     private static void setupCacheCountersRouteHandlers(Javalin app) {
         var countersHandlers = new CountersRouteHandlers(countersRequestPublisher);
-        Handler getItem = nearCacheEnabled ? countersNearCacheHandlers::handleGetItemRequest : countersHandlers::handleGetItemRequest;
-        Handler getCache = nearCacheEnabled ? countersNearCacheHandlers::handleGetCacheRequest : countersHandlers::handleGetCacheRequest;
+        Handler getItem = nearCacheEnabled ? onNearCacheAgentThread(countersNearCacheHandlers::handleGetItemRequest) : countersHandlers::handleGetItemRequest;
+        Handler getCache = nearCacheEnabled ? onNearCacheAgentThread(countersNearCacheHandlers::handleGetCacheRequest) : countersHandlers::handleGetCacheRequest;
         app.put(COUNTERS_API_PREFIX + "<cacheId>", counted("createCounterCache", countersHandlers::handleCreateCacheRequest))
                 .get(COUNTERS_API_PREFIX + "<cacheId>/<key>", counted("getCounter", getItem))
                 .get(COUNTERS_API_PREFIX + "<cacheId>", counted("getCounterCache", getCache))
@@ -539,6 +583,61 @@ public class HttpApplication {
                 .patch(COUNTERS_API_PREFIX + "<cacheId>", counted("clearCounterCache", countersHandlers::handleClearCacheRequest))
                 .get("/api/v1/counters-caches", counted("getCounterCaches", countersHandlers::handleGetCachesRequest))
                 .get("/api/v1/counters-stats", counted("getCounterStats", countersHandlers::handleGetStatsRequest));
+    }
+
+    /**
+     * The near cache reprimers for this gateway (cache and counters), used to seed the reconnect coordinator.
+     *
+     * @return the near cache reprimers, empty when the near cache is disabled.
+     */
+    private static List<NearCacheReprimer> nearCacheReprimers() {
+        List<NearCacheReprimer> reprimers = new ArrayList<>();
+        if (subscriptionService != null) {
+            reprimers.add(subscriptionService.nearCache());
+        }
+        if (countersSubscriptionService != null) {
+            reprimers.add(countersSubscriptionService.nearCache());
+        }
+        return reprimers;
+    }
+
+    /**
+     * Wrap a near cache route handler so it runs on the single cache client agent thread when the queued agent
+     * is active. Every near cache touch (reads, priming, stopping) then happens on the one thread that also
+     * writes the near cache from egress, so the near cache and its coordinator need no cross-thread
+     * synchronisation. The Javalin worker hands the work to the agent and blocks until it completes, so the
+     * response is produced on the agent thread and sent by Javalin once control returns. The handlers only
+     * fire-and-forget cluster subscribes (priming), never awaiting a cluster response, so this cannot deadlock
+     * the agent against its own egress poll. Without the queued agent (executor null) the handler runs inline.
+     *
+     * @param delegate the near cache handler to marshal onto the agent thread.
+     * @return the wrapped handler.
+     */
+    private static Handler onNearCacheAgentThread(Handler delegate) {
+        return ctx -> {
+            if (cacheClientExecutor == null) {
+                delegate.handle(ctx);
+                return;
+            }
+            var done = new CompletableFuture<Void>();
+            cacheClientExecutor.submit(() -> {
+                try {
+                    delegate.handle(ctx);
+                    done.complete(null);
+                } catch (Throwable t) {
+                    done.completeExceptionally(t);
+                }
+            });
+            try {
+                done.join();
+            } catch (CompletionException e) {
+                var cause = e.getCause();
+                if (cause instanceof Exception ex) {
+                    throw ex;
+                }
+                throw e;
+            }
+        };
     }
 
     /**
@@ -558,8 +657,8 @@ public class HttpApplication {
 
     private static void setupCacheRouteHandlers(Javalin app) {
         var handlers = new CacheRouteHandlers(cacheRequestPublisher);
-        Handler getItem = nearCacheEnabled ? nearCacheHandlers::handleGetItemRequest : handlers::handleGetItemRequest;
-        Handler getCache = nearCacheEnabled ? nearCacheHandlers::handleGetCacheRequest : handlers::handleGetCacheRequest;
+        Handler getItem = nearCacheEnabled ? onNearCacheAgentThread(nearCacheHandlers::handleGetItemRequest) : handlers::handleGetItemRequest;
+        Handler getCache = nearCacheEnabled ? onNearCacheAgentThread(nearCacheHandlers::handleGetCacheRequest) : handlers::handleGetCacheRequest;
         app.put(CACHE_API_PREFIX + "<cacheId>", counted("createCache", handlers::handleCreateCacheRequest))
                 .get(CACHE_API_PREFIX + "<cacheId>/<key>", counted("getItem", getItem))
                 .get(CACHE_API_PREFIX + "<cacheId>", counted("getCache", getCache))
@@ -581,9 +680,9 @@ public class HttpApplication {
      * @param app The Javalin instance.
      */
     private static void setupNearCacheManagementRoutes(Javalin app) {
-        app.get("/api/v1/near/caches", nearCacheHandlers::handleGetNearCachesRequest)
-                .post(NEAR_CACHE_API_PREFIX + "<cacheId>", nearCacheHandlers::handlePrimeNearCacheRequest)
-                .delete(NEAR_CACHE_API_PREFIX + "<cacheId>", nearCacheHandlers::handleStopNearCacheRequest);
+        app.get("/api/v1/near/caches", onNearCacheAgentThread(nearCacheHandlers::handleGetNearCachesRequest))
+                .post(NEAR_CACHE_API_PREFIX + "<cacheId>", onNearCacheAgentThread(nearCacheHandlers::handlePrimeNearCacheRequest))
+                .delete(NEAR_CACHE_API_PREFIX + "<cacheId>", onNearCacheAgentThread(nearCacheHandlers::handleStopNearCacheRequest));
     }
 
     /**
@@ -612,9 +711,9 @@ public class HttpApplication {
      * @param app The Javalin instance.
      */
     private static void setupNearCountersManagementRoutes(Javalin app) {
-        app.get("/api/v1/near/counters-caches", countersNearCacheHandlers::handleGetNearCachesRequest)
-                .post(NEAR_COUNTERS_API_PREFIX + "<cacheId>", countersNearCacheHandlers::handlePrimeNearCacheRequest)
-                .delete(NEAR_COUNTERS_API_PREFIX + "<cacheId>", countersNearCacheHandlers::handleStopNearCacheRequest);
+        app.get("/api/v1/near/counters-caches", onNearCacheAgentThread(countersNearCacheHandlers::handleGetNearCachesRequest))
+                .post(NEAR_COUNTERS_API_PREFIX + "<cacheId>", onNearCacheAgentThread(countersNearCacheHandlers::handlePrimeNearCacheRequest))
+                .delete(NEAR_COUNTERS_API_PREFIX + "<cacheId>", onNearCacheAgentThread(countersNearCacheHandlers::handleStopNearCacheRequest));
     }
 
     /**
