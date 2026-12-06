@@ -10,9 +10,12 @@ import com.bhf.aeroncache.gateway.messages.GatewayCommandDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewaySubscribeDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayUnsubscribeDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
+import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.FlyweightList;
 import com.bhf.aeroncache.gateway.model.GatewayBulkOpsRequest;
 import com.bhf.aeroncache.gateway.model.ReusableCacheOperation;
+import com.bhf.aeroncache.gateway.model.StatEntry;
+import com.bhf.aeroncache.gateway.model.TimerEntry;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionRegistry;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
@@ -110,12 +113,12 @@ public class GatewayIngressAgent implements Agent {
     private final FlyweightList<ReusableCacheOperation> bulkRequestOps =
             new FlyweightList<>(ReusableCacheOperation::new);
     private final GatewayBulkOpsRequest bulkRequest = new GatewayBulkOpsRequest();
-    private final FlyweightList<GatewayResponseWriter.BulkOpResultEntry> bulkResultEntries =
-            new FlyweightList<>(GatewayResponseWriter.BulkOpResultEntry::new);
-    private final FlyweightList<GatewayResponseWriter.StatEntry> statEntries =
-            new FlyweightList<>(GatewayResponseWriter.StatEntry::new);
-    private final FlyweightList<GatewayResponseWriter.TimerEntry> timerEntries =
-            new FlyweightList<>(GatewayResponseWriter.TimerEntry::new);
+    private final FlyweightList<BulkOpResultEntry> bulkResultEntries =
+            new FlyweightList<>(BulkOpResultEntry::new);
+    private final FlyweightList<StatEntry> statEntries =
+            new FlyweightList<>(StatEntry::new);
+    private final FlyweightList<TimerEntry> timerEntries =
+            new FlyweightList<>(TimerEntry::new);
     private final Map<String, String> streamEntryItems = new HashMap<>();
 
     // Near-cache reads are served synchronously on the ingress agent thread (not the egress thread), so they

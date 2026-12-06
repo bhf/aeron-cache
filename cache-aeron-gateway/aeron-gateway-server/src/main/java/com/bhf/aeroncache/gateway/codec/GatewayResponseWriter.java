@@ -14,6 +14,9 @@ import com.bhf.aeroncache.gateway.messages.BooleanType;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderEncoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
+import com.bhf.aeroncache.gateway.model.StatEntry;
+import com.bhf.aeroncache.gateway.model.TimerEntry;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import io.aeron.Publication;
 import lombok.extern.log4j.Log4j2;
@@ -45,144 +48,6 @@ public class GatewayResponseWriter {
     private final GatewaySubscribeAckEncoder subscribeAckEncoder = new GatewaySubscribeAckEncoder();
     private final GatewayBulkResponseEncoder bulkResponseEncoder = new GatewayBulkResponseEncoder();
     private final GatewayTimersEncoder timersEncoder = new GatewayTimersEncoder();
-
-    /**
-     * A single cache stats record, decoupled from the cluster domain types.
-     * <p>
-     * A mutable carrier (rather than a record) so callers on the single response-writing thread can reuse
-     * instances across batches via a {@link com.bhf.aeroncache.gateway.application.FlyweightList} instead
-     * of allocating one per stat. The all-args constructor is retained for one-off construction and tests.
-     */
-    public static final class StatEntry {
-        private String cacheId;
-        private long addedCount;
-        private long removedCount;
-        private long clearedCount;
-        private long size;
-
-        public StatEntry() {
-        }
-
-        public StatEntry(String cacheId, long addedCount, long removedCount, long clearedCount, long size) {
-            set(cacheId, addedCount, removedCount, clearedCount, size);
-        }
-
-        public void set(String cacheId, long addedCount, long removedCount, long clearedCount, long size) {
-            this.cacheId = cacheId;
-            this.addedCount = addedCount;
-            this.removedCount = removedCount;
-            this.clearedCount = clearedCount;
-            this.size = size;
-        }
-
-        public String cacheId() {
-            return cacheId;
-        }
-
-        public long addedCount() {
-            return addedCount;
-        }
-
-        public long removedCount() {
-            return removedCount;
-        }
-
-        public long clearedCount() {
-            return clearedCount;
-        }
-
-        public long size() {
-            return size;
-        }
-    }
-
-    /**
-     * A single pending TTL removal timer, decoupled from the cluster domain types. Mutable so response-side
-     * callers can reuse instances across batches; see {@link StatEntry}.
-     */
-    public static final class TimerEntry {
-        private String timerType;
-        private String cacheId;
-        private String key;
-        private long deadline;
-
-        public TimerEntry() {
-        }
-
-        public TimerEntry(String timerType, String cacheId, String key, long deadline) {
-            set(timerType, cacheId, key, deadline);
-        }
-
-        public void set(String timerType, String cacheId, String key, long deadline) {
-            this.timerType = timerType;
-            this.cacheId = cacheId;
-            this.key = key;
-            this.deadline = deadline;
-        }
-
-        public String timerType() {
-            return timerType;
-        }
-
-        public String cacheId() {
-            return cacheId;
-        }
-
-        public String key() {
-            return key;
-        }
-
-        public long deadline() {
-            return deadline;
-        }
-    }
-
-    /**
-     * A single bulk operation result, decoupled from the cluster domain types. Mutable so response-side
-     * callers can reuse instances across batches; see {@link StatEntry}.
-     */
-    public static final class BulkOpResultEntry {
-        private CacheOperationStatus status;
-        private String requestId;
-        private String cacheId;
-        private String key;
-        private String value;
-
-        public BulkOpResultEntry() {
-        }
-
-        public BulkOpResultEntry(CacheOperationStatus status, String requestId, String cacheId, String key, String value) {
-            set(status, requestId, cacheId, key, value);
-        }
-
-        public void set(CacheOperationStatus status, String requestId, String cacheId, String key, String value) {
-            this.status = status;
-            this.requestId = requestId;
-            this.cacheId = cacheId;
-            this.key = key;
-            this.value = value;
-        }
-
-        public CacheOperationStatus status() {
-            return status;
-        }
-
-        public String requestId() {
-            return requestId;
-        }
-
-        public String cacheId() {
-            return cacheId;
-        }
-
-        public String key() {
-            return key;
-        }
-
-        public String value() {
-            return value;
-        }
-    }
 
     /**
      * Encode and publish a command response frame.

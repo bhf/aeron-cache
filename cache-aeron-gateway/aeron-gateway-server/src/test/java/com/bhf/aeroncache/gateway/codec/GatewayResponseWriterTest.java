@@ -8,6 +8,7 @@ import com.bhf.aeroncache.gateway.messages.GatewayStatsDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
+import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import io.aeron.Publication;
 import org.agrona.DirectBuffer;
@@ -196,9 +197,9 @@ class GatewayResponseWriterTest {
     @DisplayName("Should encode a stats group and correlation id that round-trip through the decoder")
     void shouldEncodeStatsGroupAndCorrelationId() {
         // Arrange
-        List<GatewayResponseWriter.StatEntry> stats = List.of(
-                new GatewayResponseWriter.StatEntry("cacheA", 10L, 2L, 1L, 8L),
-                new GatewayResponseWriter.StatEntry("cacheB", 5L, 0L, 0L, 5L));
+        List<StatEntry> stats = List.of(
+                new StatEntry("cacheA", 10L, 2L, 1L, 8L),
+                new StatEntry("cacheB", 5L, 0L, 0L, 5L));
 
         // Act
         writer.writeStats(publication, "corr-stats", CacheOperationStatus.SUCCESS, stats, true);

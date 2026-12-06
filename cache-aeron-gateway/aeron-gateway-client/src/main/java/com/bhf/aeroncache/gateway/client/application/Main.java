@@ -1,8 +1,5 @@
 package com.bhf.aeroncache.gateway.client.application;
 
-import com.bhf.aeroncache.gateway.client.model.GatewayStat;
-import com.bhf.aeroncache.gateway.messages.OperationStatus;
-import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import io.aeron.Aeron;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
@@ -12,8 +9,6 @@ import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.SleepingMillisIdleStrategy;
 
 import java.nio.file.Files;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -120,36 +115,5 @@ public final class Main {
             return fromEnv;
         }
         return defaultValue;
-    }
-
-    /**
-     * Logs every response, streamed batch and error received from the gateway.
-     */
-    private static final class LoggingListener implements GatewayClientListener {
-
-        @Override
-        public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
-            log.info("Response [{}] status={} cacheId={} key={} value={}", correlationId, status, cacheId, key, value);
-        }
-
-        @Override
-        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
-            log.info("Entries [{}] status={} cacheId={} items={} endOfBatch={}", correlationId, status, cacheId, items, endOfBatch);
-        }
-
-        @Override
-        public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
-            log.info("Stats [{}] status={} stats={} endOfBatch={}", correlationId, status, stats, endOfBatch);
-        }
-
-        @Override
-        public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
-            log.info("Stream update [{}] type={} cacheId={} key={} value={}", correlationId, eventType, cacheId, key, value);
-        }
-
-        @Override
-        public void onError(String correlationId, OperationStatus status, String message) {
-            log.warn("Error [{}] status={} message={}", correlationId, status, message);
-        }
     }
 }

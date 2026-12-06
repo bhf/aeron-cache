@@ -48,30 +48,11 @@ public class AeronCounterGatewayMetrics implements GatewayMetrics {
      */
     private final Map<String, SubscriptionGauges> subscriptionGauges = new ConcurrentHashMap<>();
 
-    private record SubscriptionGauges(Counter whole, Counter keyed, Counter subscribers) {
-    }
-
     /**
      * Per-domain near cache gauges, registered lazily on the first {@link #setNearCache} call for a domain.
      * One set of counters (warm caches, whole-cache subscribers, keyed subscribers) per cache domain.
      */
     private final Map<String, NearCacheGauges> nearCacheGauges = new ConcurrentHashMap<>();
-
-    /**
-     * Per-domain near cache counters. {@code warmCaches} / {@code wholeSubscribers} / {@code keyedSubscribers}
-     * / {@code patchSubscribers} are gauges set via {@link #setNearCache}; {@code wholeHydrations} /
-     * {@code keyedHydrations} are monotonic hit counters incremented via {@link #onNearCacheHydrationServed};
-     * {@code wholeSubscriptionsServed} / {@code keyedSubscriptionsServed} are monotonic counters for
-     * non-hydrating subscriptions that rode a warm cache, incremented via {@link #onNearSubscriptionServed};
-     * {@code patches} holds the synthetic patch counters indexed by {@link NearPatchOutcome#ordinal()},
-     * incremented via {@link #onNearPatch}. All are registered together so the counters are allocated at
-     * startup on the main thread, not lazily from the egress thread.
-     */
-    private record NearCacheGauges(Counter warmCaches, Counter wholeSubscribers, Counter keyedSubscribers,
-                                   Counter patchSubscribers, Counter wholeHydrations, Counter keyedHydrations,
-                                   Counter wholeSubscriptionsServed, Counter keyedSubscriptionsServed,
-                                   Counter[] patches) {
-    }
 
     /**
      * @param aeron  client connected to the media driver the counters are registered with.
