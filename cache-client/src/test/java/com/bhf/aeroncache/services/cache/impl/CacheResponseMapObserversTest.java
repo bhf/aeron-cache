@@ -26,6 +26,28 @@ class CacheResponseMapObserversTest {
     }
 
     @Test
+    @DisplayName("Non-concurrent store should still correlate and remove a one-shot get observer")
+    @HappyPath
+    void nonConcurrentStoreShouldCorrelateOneShotObserver() {
+        // Arrange
+        var nonConcurrent = new CacheResponseMapObservers(false);
+        var requestId = UUID.randomUUID().toString();
+        var resultConsumer = Mockito.mock(Consumer.class);
+        nonConcurrent.getCacheEntry(requestId, "cacheId", "key", resultConsumer);
+
+        var result = Mockito.mock(GetCacheEntryResult.class);
+        when(result.getRequestId()).thenReturn(requestId);
+
+        // Act
+        nonConcurrent.handleCacheEntryResult(result);
+        nonConcurrent.handleCacheEntryResult(result);
+
+        // Assert - resolved exactly once and the one-shot observer was removed after the first resolve
+        verify(resultConsumer, times(1)).accept(any(GetCacheEntryResult.class));
+        assertFalse(nonConcurrent.getCacheEntryObservers.containsKey(requestId));
+    }
+
+    @Test
     @DisplayName("Should call existing observer for cache entry result")
     @HappyPath
     void shouldCallExistingObserversForCacheEntryResult() {

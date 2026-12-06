@@ -9,7 +9,6 @@ import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.CacheResponseHandler;
 import com.bhf.aeroncache.services.cache.ConsumingResponseHandler;
 import com.bhf.aeroncache.types.ReusableString;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.List;
@@ -18,14 +17,27 @@ import java.util.function.Consumer;
 /**
  * A simple observer that delegates methods which don't pass in a {@link Consumer}.
  * <p>
+ * The observer store is injectable: by default a {@link CacheResponseMapObservers} backed by concurrent maps
+ * (registration and resolution happen on different threads), but the queued cache client agent passes a plain
+ * (non-concurrent) store, since it owns both registration and resolution on its single thread.
  */
-@RequiredArgsConstructor
 @Log4j2
 public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusable, V extends Reusable, BI, BK, BV> implements CacheRequestPublisher<BI, BK, BV>, CacheRequestConsumingPublisher<I,K,V, BI, BK, BV>, CacheResponseHandler<I,K,V> {
 
     private final CacheRequestPublisher<BI, BK, BV> rbPublisher;
-    private final ConsumingResponseHandler<I,K,V, BI, BK, BV> cacheResponseObservers = new CacheResponseMapObservers<>();
-    private final CacheResponseCallbackHandler<I,K,V> cacheResponseHandler = new CacheResponseCallbackHandler<>(cacheResponseObservers);
+    private final ConsumingResponseHandler<I,K,V, BI, BK, BV> cacheResponseObservers;
+    private final CacheResponseCallbackHandler<I,K,V> cacheResponseHandler;
+
+    public ObservingCacheRequestPublisher(CacheRequestPublisher<BI, BK, BV> rbPublisher) {
+        this(rbPublisher, new CacheResponseMapObservers<>());
+    }
+
+    public ObservingCacheRequestPublisher(CacheRequestPublisher<BI, BK, BV> rbPublisher,
+                                          ConsumingResponseHandler<I, K, V, BI, BK, BV> cacheResponseObservers) {
+        this.rbPublisher = rbPublisher;
+        this.cacheResponseObservers = cacheResponseObservers;
+        this.cacheResponseHandler = new CacheResponseCallbackHandler<>(cacheResponseObservers);
+    }
 
     public ObservingCacheRequestPublisher<I,K,V, BI, BK, BV> onCreateCache(Consumer<CreateCacheResult<I>> c) {
         cacheResponseObservers.setCreateCacheConsumer(c);

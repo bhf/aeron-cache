@@ -41,6 +41,7 @@ import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.GroupedResponseHandler;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseMapObservers;
 import com.bhf.aeroncache.services.cache.impl.EnqueuingCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import io.aeron.cluster.client.EgressListener;
@@ -375,8 +376,12 @@ public class HttpApplication {
                 // call the enqueuing facade, which hands each request to the agent as a command. Both the
                 // observer registration (here, on the agent thread) and its later resolution (when the agent
                 // decodes the response) therefore run on the one thread.
-                var observingCachePublisher = new ObservingCacheRequestPublisher(cacheProtocolPublisher);
-                var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher);
+                // Non-concurrent observer stores: the queued agent is the only thread that registers and
+                // resolves these one-shot observers, so plain HashMaps avoid the ConcurrentHashMap overhead.
+                var observingCachePublisher = new ObservingCacheRequestPublisher(cacheProtocolPublisher,
+                        new CacheResponseMapObservers<>(false));
+                var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher,
+                        new CacheResponseMapObservers<>(false));
                 client.setCacheResultsCallbacks(observingCachePublisher);
                 client.setCountersResultsCallbacks(observingCountersPublisher);
                 cacheRequestPublisher = new EnqueuingCacheRequestPublisher<>(cacheClientExecutor, observingCachePublisher);
