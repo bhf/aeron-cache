@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.integration.soak.common;
 
-import com.bhf.aeroncache.gateway.client.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import io.aeron.Aeron;
 

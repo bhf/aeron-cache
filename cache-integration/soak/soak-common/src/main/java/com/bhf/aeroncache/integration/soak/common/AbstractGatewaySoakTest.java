@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.integration.soak.common;
 
-import com.bhf.aeroncache.gateway.client.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.utils.ClusterUtils;
 import io.aeron.Aeron;
 import io.aeron.driver.MediaDriver;

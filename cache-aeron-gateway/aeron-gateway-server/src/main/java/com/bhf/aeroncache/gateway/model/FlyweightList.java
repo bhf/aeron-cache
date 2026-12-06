@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.model;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,20 +18,20 @@ import java.util.function.Supplier;
  *
  * @param <T> the flyweight element type.
  */
-class FlyweightList<T> {
+public class FlyweightList<T> {
 
     private final Supplier<T> factory;
     private final List<T> store = new ArrayList<>();
     private final List<T> view = new ArrayList<>();
 
-    FlyweightList(Supplier<T> factory) {
+    public FlyweightList(Supplier<T> factory) {
         this.factory = factory;
     }
 
     /**
      * Begin a new batch, emptying the view while retaining the pooled element instances.
      */
-    void reset() {
+    public void reset() {
         view.clear();
     }
 
@@ -39,7 +39,7 @@ class FlyweightList<T> {
      * Return the next element for the current batch, reusing a retained instance where possible and
      * appending it to the {@link #view()}. Callers populate the returned instance in place.
      */
-    T next() {
+    public T next() {
         final int index = view.size();
         final T element;
         if (index < store.size()) {
@@ -55,7 +55,7 @@ class FlyweightList<T> {
     /**
      * The elements populated since the last {@link #reset()}, in order, for handing to the encoder.
      */
-    List<T> view() {
+    public List<T> view() {
         return view;
     }
 }

@@ -1,7 +1,10 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.near;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.gateway.metrics.NearPatchOutcome;
+import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
+
+import com.bhf.aeroncache.gateway.model.KeyFilteredConsumer;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.patch.MergePatchComputer;
 
@@ -12,7 +15,7 @@ import java.util.function.Consumer;
  * Turns whole-value updates into merge-patch deltas for patch-generating subscribers, diffed against the warm local
  * copy's previous value. The merge-patch computer is resolved from the SPI on the runtime classpath.
  */
-final class NearCachePatchEmitter {
+public final class NearCachePatchEmitter {
 
     private static final MergePatchComputer MERGE_PATCH_COMPUTER = ServiceLoader.load(MergePatchComputer.class)
             .findFirst()
@@ -21,7 +24,7 @@ final class NearCachePatchEmitter {
     private final NearCacheManager<Object> nearCacheManager;
     private final Consumer<NearPatchOutcome> onOutcome;
 
-    NearCachePatchEmitter(NearCacheManager<Object> nearCacheManager, Consumer<NearPatchOutcome> onOutcome) {
+    public NearCachePatchEmitter(NearCacheManager<Object> nearCacheManager, Consumer<NearPatchOutcome> onOutcome) {
         this.nearCacheManager = nearCacheManager;
         this.onOutcome = onOutcome;
     }
@@ -30,7 +33,7 @@ final class NearCachePatchEmitter {
      * The warm copy's current JSON for a key, to diff an update against. Must be read before the near cache session
      * overwrites it with the new value. {@code null} for a cluster patch, no near cache, or no JSON held for the key.
      */
-    String baseline(boolean fromClusterPatch, String cacheId, String key) {
+    public String baseline(boolean fromClusterPatch, String cacheId, String key) {
         if (fromClusterPatch || nearCacheManager == null) {
             return null;
         }
@@ -43,8 +46,8 @@ final class NearCachePatchEmitter {
      * (baseline) or no valid patch can be built (fallback). An empty delta is suppressed. {@code carrier} must be
      * the update flyweight owned by the calling thread.
      */
-    void emit(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, String cacheId, String key,
-              String previousJson, String newJson, String requestId) {
+    public void emit(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, String cacheId, String key,
+                     String previousJson, String newJson, String requestId) {
         if (previousJson == null) {
             send(subscriber, carrier, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
                     NearPatchOutcome.BASELINE);

@@ -1,6 +1,7 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services;
 
 import com.bhf.aeroncache.AeronCache;
+import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 
 import java.util.List;

@@ -1,6 +1,8 @@
 package com.bhf.aeroncache.gateway.application;
 
 import com.bhf.aeroncache.AeronCache;
+import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
+import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;

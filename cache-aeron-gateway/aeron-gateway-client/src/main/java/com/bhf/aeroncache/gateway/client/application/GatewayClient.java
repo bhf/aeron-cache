@@ -1,5 +1,10 @@
-package com.bhf.aeroncache.gateway.client;
+package com.bhf.aeroncache.gateway.client.application;
 
+import com.bhf.aeroncache.gateway.client.codec.GatewayRequestWriter;
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOp;
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOpResult;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.GatewayBulkResponseDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandResponseDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayEntriesDecoder;

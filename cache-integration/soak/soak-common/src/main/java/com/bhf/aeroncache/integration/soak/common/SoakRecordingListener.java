@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.integration.soak.common;
 
-import com.bhf.aeroncache.gateway.client.GatewayClientListener;
-import com.bhf.aeroncache.gateway.client.GatewayStat;
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 

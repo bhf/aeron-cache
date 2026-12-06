@@ -4,7 +4,7 @@ import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.clustertools.counters.AeronCountersPrometheusFormatter;
 import com.bhf.aeroncache.clustertools.counters.AeronCountersReader;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
-import com.bhf.aeroncache.gateway.client.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.integration.soak.common.AbstractGatewaySoakTest;
 import com.bhf.aeroncache.integration.soak.common.BinarySoakStreamSubscriberFactory;
 import com.bhf.aeroncache.integration.soak.common.HttpNearCacheAdmin;
@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  * Streaming soak test: a long-running, single-writer driver that verifies the gateway's
  * subscription/streaming behaviour over the binary Aeron transport. The matrix engine is the shared
  * {@link StreamingSoakWorkload}; this class stands up the backend and wires the binary subscriber factory (the
- * subscription is observed on the same {@link com.bhf.aeroncache.gateway.client.GatewayClient} the mutations
+ * subscription is observed on the same {@link com.bhf.aeroncache.gateway.client.application.GatewayClient} the mutations
  * flow over).
  */
 @DisplayName("Streaming soak (embedded clustered)")

@@ -1,4 +1,6 @@
-package com.bhf.aeroncache.gateway.client;
+package com.bhf.aeroncache.gateway.client.model;
+
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 
 /**
  * A single cache stats record delivered to a {@link GatewayClientListener}.

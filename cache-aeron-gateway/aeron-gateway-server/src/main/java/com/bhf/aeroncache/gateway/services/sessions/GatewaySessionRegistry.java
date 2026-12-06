@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.sessions;
 
 import com.bhf.aeroncache.transport.TransportMedia;
 import io.aeron.Aeron;
