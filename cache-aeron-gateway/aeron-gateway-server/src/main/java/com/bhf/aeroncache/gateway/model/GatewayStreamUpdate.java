@@ -1,7 +1,8 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 
 /**
  * A reusable, gateway-local carrier for a single streaming cache update, replacing the immutable

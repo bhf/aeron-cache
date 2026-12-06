@@ -1,9 +1,14 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.gateway.services.near.GatewayNearCacheCoordinator;
+import com.bhf.aeroncache.gateway.services.near.NearCachePriming;
 import com.bhf.aeroncache.gateway.metrics.GatewayMetrics;
 import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
+import com.bhf.aeroncache.gateway.model.*;
+import com.bhf.aeroncache.gateway.services.near.NearCacheSubscriptions;
+import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
@@ -12,13 +17,7 @@ import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import lombok.extern.log4j.Log4j2;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;

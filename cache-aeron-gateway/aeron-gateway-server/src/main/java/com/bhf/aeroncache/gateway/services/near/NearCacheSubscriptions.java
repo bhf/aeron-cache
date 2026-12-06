@@ -1,9 +1,11 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.near;
+
+import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
 
 import java.util.function.Consumer;
 
 /** The subscription operations a {@link GatewayNearCacheCoordinator} drives on its owning publisher. */
-interface NearCacheSubscriptions {
+public interface NearCacheSubscriptions {
 
     /**
      * Subscribe a session to a whole cache (FULL mode) at the cluster.

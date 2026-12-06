@@ -1,4 +1,8 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.near;
+
+
+
+import com.bhf.aeroncache.gateway.model.DeferredHydration;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -8,16 +12,16 @@ import java.util.List;
  * does. Deferring (ingress thread) and marking ready (egress thread) share the monitor, so a subscriber is
  * either queued before the drain or sees the cache ready and hydrates itself.
  */
-final class NearCachePriming {
+public final class NearCachePriming {
     private volatile boolean ready;
     private final List<DeferredHydration> pending = new ArrayList<>();
 
-    boolean isReady() {
+    public boolean isReady() {
         return ready;
     }
 
     /** Queue a subscriber for hydration when the prime lands; returns false, without queueing, if it has. */
-    synchronized boolean deferUnlessReady(DeferredHydration deferred) {
+    public synchronized boolean deferUnlessReady(DeferredHydration deferred) {
         if (ready) {
             return false;
         }
@@ -25,12 +29,12 @@ final class NearCachePriming {
         return true;
     }
 
-    synchronized List<DeferredHydration> markReady() {
+    public synchronized List<DeferredHydration> markReady() {
         ready = true;
         return drainPending();
     }
 
-    synchronized List<DeferredHydration> drainPending() {
+    public synchronized List<DeferredHydration> drainPending() {
         var drained = List.copyOf(pending);
         pending.clear();
         return drained;

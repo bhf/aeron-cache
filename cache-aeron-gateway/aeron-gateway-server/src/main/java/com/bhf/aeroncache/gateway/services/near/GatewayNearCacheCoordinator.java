@@ -1,9 +1,14 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.near;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+
+import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import com.bhf.aeroncache.gateway.metrics.GatewayMetrics;
 import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
+import com.bhf.aeroncache.gateway.model.CachesByPrimeState;
+import com.bhf.aeroncache.gateway.model.DeferredHydration;
+import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import lombok.extern.log4j.Log4j2;
@@ -49,8 +54,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * @param nearCacheManager the local near cache to warm and hydrate from, or {@code null} to disable.
      * @param sessionId        the internal near cache session id (required when {@code nearCacheManager} is non-null).
      */
-    GatewayNearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
-                                NearCacheSubscriptions subscriptions) {
+    public GatewayNearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
+                                       NearCacheSubscriptions subscriptions) {
         this.nearCacheManager = nearCacheManager;
         this.sessionId = sessionId;
         this.subscriptions = subscriptions;
@@ -58,7 +63,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
                 outcome -> metrics.onNearPatch(metricsDomain, outcome));
     }
 
-    void setMetrics(GatewayMetrics metrics, String domain) {
+    public void setMetrics(GatewayMetrics metrics, String domain) {
         this.metrics = metrics;
         this.metricsDomain = domain;
     }
@@ -137,22 +142,22 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         subscriptions.clear();
     }
 
-    boolean isInternalSession(String candidateSessionId) {
+    public boolean isInternalSession(String candidateSessionId) {
         return Objects.equals(candidateSessionId, sessionId);
     }
 
-    int warmCacheCount() {
+    public int warmCacheCount() {
         return warmCaches.size();
     }
 
     /** Whether the near cache holds a local copy of every one of the caches (never true for no caches). */
-    boolean allWarm(List<String> cacheIds) {
+    public boolean allWarm(List<String> cacheIds) {
         return isNearCacheEnabled() && !cacheIds.isEmpty()
                 && new LinkedHashSet<>(cacheIds).stream().allMatch(nearCacheManager::contains);
     }
 
     /** Whether a cache's prime has landed, so its local copy is complete enough to hydrate a subscriber from. */
-    boolean isPrimed(String cacheId) {
+    public boolean isPrimed(String cacheId) {
         var priming = primingCaches.get(cacheId);
         return priming != null && priming.isReady();
     }
@@ -161,7 +166,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * Split caches by prime state. Claiming a cold cache is an atomic {@code putIfAbsent}, so of several concurrent
      * subscribers exactly one becomes its primer and the rest wait for that prime.
      */
-    CachesByPrimeState classifyByPrimeState(Set<String> cacheIds) {
+    public CachesByPrimeState classifyByPrimeState(Set<String> cacheIds) {
         var caches = new CachesByPrimeState(new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>());
         for (var cacheId : cacheIds) {
             var priming = primingCaches.get(cacheId);
@@ -180,8 +185,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     /** Hydrate a subscriber from a cache's local copy, limited to {@code keys} if any. Called on the ingress thread. */
-    void hydrateOnIngress(String cacheId, Set<String> keys, String requestId, boolean keyed,
-                          Consumer<GatewayStreamUpdate> updates) {
+    public void hydrateOnIngress(String cacheId, Set<String> keys, String requestId, boolean keyed,
+                                 Consumer<GatewayStreamUpdate> updates) {
         replay(cacheId, keys, requestId, ingressReplayUpdate, updates);
         metrics.onNearCacheHydrationServed(metricsDomain, keyed);
     }
@@ -190,14 +195,14 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * Queue a subscriber to be hydrated when a priming cache's prime lands. A prime that lands first can't drop the
      * subscriber: it is hydrated straight away instead, on the ingress thread.
      */
-    void deferOrHydrate(NearCachePriming priming, DeferredHydration deferred, Consumer<GatewayStreamUpdate> ingressUpdates) {
+    public void deferOrHydrate(NearCachePriming priming, DeferredHydration deferred, Consumer<GatewayStreamUpdate> ingressUpdates) {
         if (!priming.deferUnlessReady(deferred)) {
             hydrateOnIngress(deferred.cacheId(), null, deferred.requestId(), false, ingressUpdates);
         }
     }
 
     /** Write each update into the near cache before passing it on, to warm the local copy from a primer's snapshot. */
-    Consumer<GatewayStreamUpdate> tee(Consumer<GatewayStreamUpdate> updates) {
+    public Consumer<GatewayStreamUpdate> tee(Consumer<GatewayStreamUpdate> updates) {
         return update -> {
             writeToNearCache(update);
             updates.accept(update);
@@ -208,7 +213,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * Register the near cache session on newly warmed caches with no snapshot of its own (the primer's teed snapshot
      * warms the copy), so the cluster subscription and local copy outlive the client that primed them.
      */
-    void pinPrimedCaches(List<String> cacheIds) {
+    public void pinPrimedCaches(List<String> cacheIds) {
         var warmedAny = false;
         for (var cacheId : cacheIds) {
             if (warmCaches.add(cacheId)) {
@@ -223,7 +228,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     /** Settle a prime once its snapshot ends: mark the cache primed if the snapshot landed, otherwise roll it back. */
-    void settlePrime(String cacheId, boolean succeeded) {
+    public void settlePrime(String cacheId, boolean succeeded) {
         if (succeeded) {
             markPrimedAndHydrateDeferred(cacheId);
         } else {
@@ -232,14 +237,14 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     /** A deleted cache is no longer warm. Its local copy is dropped by the near cache session's delete event. */
-    void onCacheDeleted(String cacheId) {
+    public void onCacheDeleted(String cacheId) {
         primingCaches.remove(cacheId);
         if (warmCaches.remove(cacheId)) {
             subscriptions.warmCachesChanged();
         }
     }
 
-    NearCachePatchEmitter patchEmitter() {
+    public NearCachePatchEmitter patchEmitter() {
         return patchEmitter;
     }
 

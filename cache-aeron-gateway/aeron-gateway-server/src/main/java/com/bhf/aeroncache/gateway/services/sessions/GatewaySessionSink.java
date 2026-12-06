@@ -1,4 +1,7 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.services.sessions;
+
+import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
+import com.bhf.aeroncache.gateway.services.GatewaySubscriptions;
 
 import java.util.function.Consumer;
 

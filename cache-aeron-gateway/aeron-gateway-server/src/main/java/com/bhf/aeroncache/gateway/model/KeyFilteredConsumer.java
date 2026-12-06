@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.models.consumer.IdentifiableConsumer;
 
@@ -10,7 +10,7 @@ import java.util.function.Consumer;
  * whole cache). A patch-generating subscriber rides the warm copy and is sent merge-patch deltas computed
  * locally rather than whole values.
  */
-record KeyFilteredConsumer(String sessionId, Set<String> keys, boolean generatesPatch,
+public record KeyFilteredConsumer(String sessionId, Set<String> keys, boolean generatesPatch,
                            Consumer<GatewayStreamUpdate> delegate)
         implements IdentifiableConsumer<String, GatewayStreamUpdate> {
 
@@ -24,11 +24,11 @@ record KeyFilteredConsumer(String sessionId, Set<String> keys, boolean generates
         delegate.accept(update);
     }
 
-    boolean isKeyed() {
+    public boolean isKeyed() {
         return keys != null && !keys.isEmpty();
     }
 
-    boolean matches(String key) {
+    public boolean matches(String key) {
         return !isKeyed() || (key != null && keys.contains(key));
     }
 }

@@ -1,6 +1,7 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.annotations.Flyweight;
+import com.bhf.aeroncache.gateway.application.GatewayIngressAgent;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
 import com.bhf.aeroncache.models.bulk.requests.CacheOperation;
 

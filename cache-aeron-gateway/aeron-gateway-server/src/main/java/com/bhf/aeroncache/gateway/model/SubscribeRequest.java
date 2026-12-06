@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.application;
+package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 
@@ -7,26 +7,26 @@ import java.util.List;
 import java.util.Set;
 
 /** What a session asked to subscribe to; {@code keys} is parallel to {@code cacheIds}, or {@code null}. */
-record SubscribeRequest(List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
+public record SubscribeRequest(List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                         String requestId) {
 
-    boolean isKeyed() {
+    public boolean isKeyed() {
         return keys != null;
     }
 
-    boolean isWholeCacheFull() {
+    public boolean isWholeCacheFull() {
         return keys == null && mode == SubscriptionMode.FULL;
     }
 
-    boolean generatesPatch() {
+    public boolean generatesPatch() {
         return mode == SubscriptionMode.PATCH;
     }
 
-    Set<String> distinctCaches() {
+    public Set<String> distinctCaches() {
         return new LinkedHashSet<>(cacheIds);
     }
 
-    SubscribeRequest wholeCacheFull(List<String> caches) {
+    public SubscribeRequest wholeCacheFull(List<String> caches) {
         return new SubscribeRequest(caches, null, SubscriptionMode.FULL, sessionId, requestId);
     }
 }
