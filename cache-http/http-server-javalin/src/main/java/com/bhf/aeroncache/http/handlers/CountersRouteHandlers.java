@@ -11,7 +11,7 @@ import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.results.*;
-import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.javalin.http.Context;
@@ -28,7 +28,7 @@ import static com.bhf.aeroncache.http.handlers.CacheRouteHandlers.specialCharact
 @Log4j2
 public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, Long> {
 
-    public CountersRouteHandlers(ObservingCacheRequestPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher) {
+    public CountersRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher) {
         super(countersPublisher);
     }
 

@@ -7,7 +7,7 @@ import com.bhf.aeroncache.http.responses.CacheStats;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.results.*;
-import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.javalin.http.Context;
@@ -23,9 +23,9 @@ import java.util.function.Consumer;
 @Log4j2
 public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
-    protected final ObservingCacheRequestPublisher<ReusableString, ReusableString, V, String, String, BV> publisher;
+    protected final CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher;
 
-    protected AbstractRouteHandlers(ObservingCacheRequestPublisher<ReusableString, ReusableString, V, String, String, BV> publisher) {
+    protected AbstractRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher) {
         this.publisher = publisher;
     }
 

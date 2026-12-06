@@ -8,39 +8,45 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
- * Use multiple {@link ConcurrentHashMap} instances to store {@link Consumer} callbacks.
+ * Use multiple per-request {@link Map} instances to store one-shot {@link Consumer} callbacks.
  * See the JMH test: CacheResponseMapObserversJMH vs CacheResponseObserversJMH - illustrates
  * that copy on write activity becomes dominant under heavy write loads due to the nature of
  * one shot request-response vs. "initialized once long-lived observers".
+ * <p>
+ * By default the maps are {@link ConcurrentHashMap}s, since the observing publisher registers on web gateway
+ * worker threads while the agent resolves. When the queued cache client agent owns both registration and
+ * resolution on its single thread, a plain {@link HashMap} variant is used instead (see the {@code concurrent}
+ * constructor), dropping the concurrency overhead.
  */
 @Getter
 @Setter
 @Log4j2
 public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V extends Reusable, BI, BK, BV> implements ConsumingResponseHandler<I,K,V, BI, BK, BV> {
 
-    final Map<String, Consumer<CreateCacheResult<I>>> createCacheObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<AddCacheEntryResult<I, K>>> addCacheEntryObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<GetCacheEntryResult<I, K, V>>> getCacheEntryObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<DeleteCacheResult<I>>> deleteCacheObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<RemoveCacheEntryResult<I, K>>> removeCacheEntryObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<CancelItemRemovalResult<I, K>>> itemRemovalCancelledObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<PatchValueResult<I, K, V>>> patchValueObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<ClearCacheResult<I>>> clearCacheObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<GetAllCacheEntriesResult<I, K, V>>> getCacheEntriesObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<CacheStatsResult<I>>> allCacheStatsObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<AllTimersResult<I, K>>> allTimersObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<CacheSubscriptionResult<I,K,V>>> cacheSubscribeObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<CacheUnsubscribeResult<I>>> cacheUnsubscribeObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<BulkCacheOpsResult<I,K,V>>> bulkOpsObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<IncrementCounterResult<I, K>>> incrementCounterObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<DecrementCounterResult<I, K>>> decrementCounterObservers = new ConcurrentHashMap<>();
-    final Map<String, Consumer<SetCounterResult<I, K>>> setCounterObservers = new ConcurrentHashMap<>();
+    final Map<String, Consumer<CreateCacheResult<I>>> createCacheObservers;
+    final Map<String, Consumer<AddCacheEntryResult<I, K>>> addCacheEntryObservers;
+    final Map<String, Consumer<GetCacheEntryResult<I, K, V>>> getCacheEntryObservers;
+    final Map<String, Consumer<DeleteCacheResult<I>>> deleteCacheObservers;
+    final Map<String, Consumer<RemoveCacheEntryResult<I, K>>> removeCacheEntryObservers;
+    final Map<String, Consumer<CancelItemRemovalResult<I, K>>> itemRemovalCancelledObservers;
+    final Map<String, Consumer<PatchValueResult<I, K, V>>> patchValueObservers;
+    final Map<String, Consumer<ClearCacheResult<I>>> clearCacheObservers;
+    final Map<String, Consumer<GetAllCacheEntriesResult<I, K, V>>> getCacheEntriesObservers;
+    final Map<String, Consumer<CacheStatsResult<I>>> allCacheStatsObservers;
+    final Map<String, Consumer<AllTimersResult<I, K>>> allTimersObservers;
+    final Map<String, Consumer<CacheSubscriptionResult<I,K,V>>> cacheSubscribeObservers;
+    final Map<String, Consumer<CacheUnsubscribeResult<I>>> cacheUnsubscribeObservers;
+    final Map<String, Consumer<BulkCacheOpsResult<I,K,V>>> bulkOpsObservers;
+    final Map<String, Consumer<IncrementCounterResult<I, K>>> incrementCounterObservers;
+    final Map<String, Consumer<DecrementCounterResult<I, K>>> decrementCounterObservers;
+    final Map<String, Consumer<SetCounterResult<I, K>>> setCounterObservers;
 
     Consumer<CreateCacheResult<I>> createCacheConsumer;
     Consumer<AddCacheEntryResult<I, K>> addCacheEntryConsumer;
@@ -51,7 +57,41 @@ public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V
     Consumer<GetCacheEntryResult<I, K, V>> getCacheEntryConsumer;
     Consumer<GetAllCacheEntriesResult<I, K, V>> getCacheEntriesConsumer;
 
+    /**
+     * Create observers backed by {@link ConcurrentHashMap}s, for the request path where registration and
+     * resolution happen on different threads.
+     */
     public CacheResponseMapObservers() {
+        this(true);
+    }
+
+    /**
+     * @param concurrent {@code true} to back the observer maps with {@link ConcurrentHashMap} (registration and
+     *                   resolution on different threads); {@code false} to use plain {@link HashMap}s, valid only
+     *                   when a single thread (the queued cache client agent) owns both.
+     */
+    public CacheResponseMapObservers(boolean concurrent) {
+        createCacheObservers = newMap(concurrent);
+        addCacheEntryObservers = newMap(concurrent);
+        getCacheEntryObservers = newMap(concurrent);
+        deleteCacheObservers = newMap(concurrent);
+        removeCacheEntryObservers = newMap(concurrent);
+        itemRemovalCancelledObservers = newMap(concurrent);
+        patchValueObservers = newMap(concurrent);
+        clearCacheObservers = newMap(concurrent);
+        getCacheEntriesObservers = newMap(concurrent);
+        allCacheStatsObservers = newMap(concurrent);
+        allTimersObservers = newMap(concurrent);
+        cacheSubscribeObservers = newMap(concurrent);
+        cacheUnsubscribeObservers = newMap(concurrent);
+        bulkOpsObservers = newMap(concurrent);
+        incrementCounterObservers = newMap(concurrent);
+        decrementCounterObservers = newMap(concurrent);
+        setCounterObservers = newMap(concurrent);
+    }
+
+    private static <K2, V2> Map<K2, V2> newMap(boolean concurrent) {
+        return concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
     }
 
     @Override

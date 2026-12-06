@@ -67,10 +67,19 @@ public abstract class AbstractClientAgent implements Agent {
         if (pollEgressEnabled) {
             cluster.pollEgress();
         }
+        processResponses();
         idleStrategy.idle();
     }
 
     public abstract void processInboundMessages(InboundCacheRequestSource inboundRequestSource);
+
+    /**
+     * Process any responses from the cluster that are not decoded inline during egress polling. The default
+     * is a no-op (variants whose egress listener decodes inline need nothing here); the queued variant uses
+     * this to drain and decode the egress response ring buffer on the agent thread.
+     */
+    protected void processResponses() {
+    }
 
     private void handleKeepAlive(AeronCache cluster) {
         long now = HighResolutionClock.epochMillis();
