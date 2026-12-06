@@ -1,5 +1,7 @@
-package com.bhf.aeroncache.gateway.client;
+package com.bhf.aeroncache.gateway.client.codec;
 
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOp;
 import com.bhf.aeroncache.gateway.messages.BooleanType;
 import com.bhf.aeroncache.gateway.messages.GatewayBulkRequestEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandEncoder;
@@ -18,7 +20,7 @@ import java.util.List;
  * serialised. {@link GatewayClient} holds one instance per calling thread (thread-local) so each
  * writer is only ever touched by a single thread.
  */
-class GatewayRequestWriter {
+public class GatewayRequestWriter {
 
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final GatewayCommandEncoder commandEncoder = new GatewayCommandEncoder();
@@ -31,8 +33,8 @@ class GatewayRequestWriter {
      *
      * @return the encoded length in bytes.
      */
-    int encodeCommand(MutableDirectBuffer buffer, int msgType, long ttl, long counterValue,
-                      String correlationId, String cacheId, String key, String value) {
+    public int encodeCommand(MutableDirectBuffer buffer, int msgType, long ttl, long counterValue,
+                             String correlationId, String cacheId, String key, String value) {
         commandEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .msgType(msgType)
                 .ttl(ttl)
@@ -49,8 +51,8 @@ class GatewayRequestWriter {
      *
      * @return the encoded length in bytes.
      */
-    int encodeSubscribe(MutableDirectBuffer buffer, String correlationId, List<String> cacheIds,
-                        boolean sendSnapshot, boolean counters) {
+    public int encodeSubscribe(MutableDirectBuffer buffer, String correlationId, List<String> cacheIds,
+                               boolean sendSnapshot, boolean counters) {
         return encodeSubscribe(buffer, correlationId, cacheIds, null, false, sendSnapshot, counters);
     }
 
@@ -62,8 +64,8 @@ class GatewayRequestWriter {
      * @param patch {@code true} to subscribe in patch mode, {@code false} for full mode.
      * @return the encoded length in bytes.
      */
-    int encodeSubscribe(MutableDirectBuffer buffer, String correlationId, List<String> cacheIds, List<String> keys,
-                        boolean patch, boolean sendSnapshot, boolean counters) {
+    public int encodeSubscribe(MutableDirectBuffer buffer, String correlationId, List<String> cacheIds, List<String> keys,
+                               boolean patch, boolean sendSnapshot, boolean counters) {
         final var sbeMode = patch ? SubscriptionMode.PATCH : SubscriptionMode.FULL;
         var subscribeEnc = subscribeEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .sendSnapshot(mapBoolean(sendSnapshot))
@@ -86,7 +88,7 @@ class GatewayRequestWriter {
      * @param operations the operations to batch, in the order they should be applied.
      * @return the encoded length in bytes.
      */
-    int encodeBulkRequest(MutableDirectBuffer buffer, String correlationId, List<GatewayBulkOp> operations) {
+    public int encodeBulkRequest(MutableDirectBuffer buffer, String correlationId, List<GatewayBulkOp> operations) {
         var bulkEnc = bulkRequestEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
         var group = bulkEnc.operationsCount(operations.size());
         for (GatewayBulkOp op : operations) {
@@ -108,7 +110,7 @@ class GatewayRequestWriter {
      *
      * @return the encoded length in bytes.
      */
-    int encodeUnsubscribe(MutableDirectBuffer buffer, String correlationId, String cacheId, boolean counters) {
+    public int encodeUnsubscribe(MutableDirectBuffer buffer, String correlationId, String cacheId, boolean counters) {
         unsubscribeEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .counters(mapBoolean(counters))
                 .correlationId(nullSafe(correlationId))

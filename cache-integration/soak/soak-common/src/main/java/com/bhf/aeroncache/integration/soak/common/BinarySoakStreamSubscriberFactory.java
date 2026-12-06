@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.integration.soak.common;
 
-import com.bhf.aeroncache.gateway.client.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 
 /**
  * Opens {@link BinarySoakStreamSubscriber}s over the binary Aeron transport, so the binary streaming soak drives

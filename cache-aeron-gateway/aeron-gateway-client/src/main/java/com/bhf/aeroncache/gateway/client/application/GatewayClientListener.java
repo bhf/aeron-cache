@@ -1,5 +1,8 @@
-package com.bhf.aeroncache.gateway.client;
+package com.bhf.aeroncache.gateway.client.application;
 
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOpResult;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 

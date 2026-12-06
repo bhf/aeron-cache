@@ -2,9 +2,9 @@ package com.bhf.aeroncache.integration.gateway;
 
 import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
-import com.bhf.aeroncache.gateway.client.GatewayClient;
-import com.bhf.aeroncache.gateway.client.GatewayClientListener;
-import com.bhf.aeroncache.gateway.client.GatewayStat;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import io.aeron.Aeron;

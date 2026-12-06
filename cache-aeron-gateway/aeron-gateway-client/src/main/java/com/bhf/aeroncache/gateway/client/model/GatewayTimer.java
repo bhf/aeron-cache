@@ -1,4 +1,6 @@
-package com.bhf.aeroncache.gateway.client;
+package com.bhf.aeroncache.gateway.client.model;
+
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 
 /**
  * A single pending TTL removal timer delivered to a {@link GatewayClientListener}.

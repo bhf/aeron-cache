@@ -2,6 +2,7 @@ package com.bhf.aeroncache.integration.gateway;
 
 import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import org.junit.jupiter.api.DisplayName;
 
 /**
@@ -9,7 +10,7 @@ import org.junit.jupiter.api.DisplayName;
  * <p>
  * Mirrors the in-process wiring of {@code cache-monolith}'s {@code Main.java}: an embedded media
  * driver, a real in-process RAFT cluster ({@link ClusterLauncher#launchTestCluster}), and the real
- * {@link GatewayApplication} server edge, driven by a real {@link com.bhf.aeroncache.gateway.client.GatewayClient}.
+ * {@link GatewayApplication} server edge, driven by a real {@link GatewayClient}.
  * <p>
  * The entire streaming/subscription/CRUD command suite lives in {@link AbstractGatewayEndToEndTest} and
  * runs identically against both this clustered backend and the ephemeral backend

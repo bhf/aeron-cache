@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.gateway.client;
 
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.messages.BooleanType;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandResponseEncoder;

@@ -2,7 +2,7 @@ package com.bhf.aeroncache.integration.soak.sse;
 
 import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
-import com.bhf.aeroncache.gateway.client.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.integration.soak.common.AbstractGatewaySoakTest;
 import com.bhf.aeroncache.integration.soak.common.HttpNearCacheAdmin;
 import com.bhf.aeroncache.integration.soak.common.SoakRecordingListener;
