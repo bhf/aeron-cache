@@ -220,17 +220,18 @@ public class HttpApplication {
             // subscription publishers below. Priming, stopping and the warm-cache listing are then served
             // by the publisher's near cache coordinator (primeNearCache / stopNearCaching / warmNearCaches),
             // keeping the HTTP gateway's near cache behaviour consistent with the ws/sse/gateway interfaces.
-            if (nearCacheEnabled) {
-                nearCacheManager = newNearCacheManager();
-                countersNearCacheManager = newNearCacheManager();
-            }
-
-            // Queued cache client agent path (non-near, non-pre-encode for now): inbound requests are handed
-            // to the agent as command objects via an executor, and egress responses are copied onto a ring
-            // buffer that the agent decodes, so the agent is the single thread touching the observers. The
-            // observing publishers and the enqueuing facade the route handlers call need the live cluster
-            // connection to publish into, so they are wired after the connection is up (see below).
+            // Queued cache client agent path (non-pre-encode): inbound requests are handed to the agent as command
+            // objects via an executor, and egress responses are copied onto a ring buffer that the agent decodes,
+            // so the single agent thread is the only one touching the observers and the near cache. Its near stores
+            // (and the subscription services below) therefore drop to non-concurrent structures. The observing
+            // publishers and the enqueuing facade the route handlers call need the live cluster connection to
+            // publish into, so they are wired after the connection is up (see below).
             final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
+
+            if (nearCacheEnabled) {
+                nearCacheManager = newNearCacheManager(!queuedAgent);
+                countersNearCacheManager = newNearCacheManager(!queuedAgent);
+            }
 
             if (queuedAgent) {
                 cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
@@ -388,9 +389,9 @@ public class HttpApplication {
                     // is re-submitted to the agent in bounded chunks (setTaskRunner) so one large replay cannot
                     // monopolise the thread and head-of-line-block decode or dispatch.
                     subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher,
-                            nearCacheManager, NEAR_CACHE_SESSION_ID);
+                            nearCacheManager, NEAR_CACHE_SESSION_ID, false);
                     countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher,
-                            countersNearCacheManager, NEAR_COUNTERS_SESSION_ID);
+                            countersNearCacheManager, NEAR_COUNTERS_SESSION_ID, false);
                     subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
                     countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
                     subscriptionService.registerMetrics(metrics.registry(), "cache");
@@ -451,11 +452,11 @@ public class HttpApplication {
         return httpPort;
     }
 
-    private static <V> NearCacheManager<V> newNearCacheManager() {
+    private static <V> NearCacheManager<V> newNearCacheManager(boolean concurrent) {
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager();
+                .createNearCacheManager(concurrent);
     }
 
     private static CacheClientFactory getCacheClientFactory() {

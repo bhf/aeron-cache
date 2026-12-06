@@ -8,6 +8,7 @@ import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,20 +63,31 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
      */
     @Setter
     private AgentTaskRunner taskRunner;
-    private final Set<String> warmCaches = ConcurrentHashMap.newKeySet();
-    private final NearCachePrimingTable primingTable = new NearCachePrimingTable();
+    private final Set<String> warmCaches;
+    private final NearCachePrimingTable primingTable;
     private final NearCachePatchEmitter patchEmitter;
+
+    /**
+     * Warm-cache count maintained on each change to {@link #warmCaches} and sampled by the warm-caches gauge on the
+     * Prometheus scrape thread, so that thread never iterates the (possibly non-concurrent) warm set directly.
+     */
+    private volatile int warmCount;
 
     /**
      * @param nearCacheManager the local near cache to warm and hydrate from, or {@code null} to disable.
      * @param sessionId        the internal near cache session id (required when {@code nearCacheManager} is non-null).
+     * @param concurrent       {@code true} to back the warm set and priming table with concurrent structures;
+     *                         {@code false} for plain structures, valid only when a single thread (the queued cache
+     *                         client agent) owns every near-cache access.
      */
     NearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
-                         InternalSubscriptions subscriptions, SubscriptionMetrics metrics) {
+                         InternalSubscriptions subscriptions, SubscriptionMetrics metrics, boolean concurrent) {
         this.nearCacheManager = nearCacheManager;
         this.sessionId = sessionId;
         this.subscriptions = subscriptions;
         this.metrics = metrics;
+        this.warmCaches = concurrent ? ConcurrentHashMap.newKeySet() : new HashSet<>();
+        this.primingTable = new NearCachePrimingTable(concurrent);
         this.patchEmitter = new NearCachePatchEmitter(nearCacheManager, metrics);
     }
 
@@ -113,6 +125,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         if (!warmCaches.add(cacheId)) {
             return false;
         }
+        refreshWarmCount();
         primingTable.startPriming(cacheId);
         log.info("Priming near cache for cacheId {}", cacheId);
         subscriptions.subscribe(cluster, sessionId, cacheId, true, nearCacheConsumer(),
@@ -130,6 +143,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
             onComplete.run();
             return true;
         }
+        refreshWarmCount();
         primingTable.startPriming(cacheId);
         log.info("Re-priming near cache for cacheId {} after reconnect", cacheId);
         subscriptions.subscribe(cluster, sessionId, cacheId, true, nearCacheConsumer(),
@@ -148,6 +162,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
      */
     public boolean stopNearCaching(AeronCache cluster, String cacheId) {
         warmCaches.remove(cacheId);
+        refreshWarmCount();
         primingTable.remove(cacheId);
         subscriptions.unsubscribe(cluster, sessionId, cacheId);
         return nearCacheManager != null && nearCacheManager.remove(cacheId);
@@ -161,6 +176,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
             }
         }
         warmCaches.clear();
+        refreshWarmCount();
         primingTable.clear();
         subscriptions.clear();
     }
@@ -171,7 +187,12 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     }
 
     int warmCacheCount() {
-        return warmCaches.size();
+        return warmCount;
+    }
+
+    /** Republish the warm-cache count snapshot after mutating {@link #warmCaches}, on the mutating thread. */
+    private void refreshWarmCount() {
+        warmCount = warmCaches.size();
     }
 
     /** Whether every given cache holds a warm local copy. An empty list is not warm. */
@@ -217,6 +238,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     void pinPrimedCaches(AeronCache cluster, List<String> cacheIds) {
         for (var cacheId : cacheIds) {
             if (warmCaches.add(cacheId)) {
+                refreshWarmCount();
                 log.info("Registering near cache session for cacheId {}", cacheId);
                 subscriptions.subscribe(cluster, sessionId, cacheId, false, nearCacheConsumer(), succeeded -> {});
             }
@@ -236,6 +258,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
             primingTable.rollback(cacheId,
                     () -> {
                         warmCaches.remove(cacheId);
+                        refreshWarmCount();
                         if (nearCacheManager != null) {
                             nearCacheManager.remove(cacheId);
                         }
@@ -251,6 +274,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     /** A deleted cache is no longer warm; its local copy is dropped by the near cache session's update stream. */
     void onCacheDeleted(String cacheId) {
         warmCaches.remove(cacheId);
+        refreshWarmCount();
         primingTable.remove(cacheId);
     }
 

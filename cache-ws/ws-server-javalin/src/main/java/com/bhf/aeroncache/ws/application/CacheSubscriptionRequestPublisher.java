@@ -31,6 +31,17 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
     }
 
+    /**
+     * @param rbPublisher      the request publisher.
+     * @param nearCacheManager the local near cache to warm and hydrate from, or {@code null} to disable.
+     * @param concurrent       {@code false} when the queued cache client agent owns every access (single-threaded),
+     *                         so the subscription, observer and near-cache structures drop to non-concurrent ones.
+     */
+    public CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
+                                             boolean concurrent) {
+        super(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID, concurrent);
+    }
+
     @Override
     public void handleWsError(AeronCache cluster, String requestId, String wsSessionId) {
         removeSession(cluster, requestId, wsSessionId);

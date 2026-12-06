@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,7 +27,16 @@ final class NearCachePrimingTable {
     /** A cache's classification, with the handle to defer against when it is {@link State#PRIMING}. */
     record Classification(State state, Priming priming) {}
 
-    private final Map<String, Priming> byCacheId = new ConcurrentHashMap<>();
+    private final Map<String, Priming> byCacheId;
+
+    /**
+     * @param concurrent {@code true} to back the priming table with a {@link ConcurrentHashMap} (classification and
+     *                   prime completion run on different threads); {@code false} for a plain {@link HashMap}, valid
+     *                   only when a single thread (the queued cache client agent) owns every access.
+     */
+    NearCachePrimingTable(boolean concurrent) {
+        this.byCacheId = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+    }
 
     /**
      * Classify a cache and, for a cold one, atomically claim it as the caller's to prime. Discovering an in-flight

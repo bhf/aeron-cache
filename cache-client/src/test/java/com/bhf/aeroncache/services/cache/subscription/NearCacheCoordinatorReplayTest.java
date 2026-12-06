@@ -31,7 +31,7 @@ class NearCacheCoordinatorReplayTest {
     NearCacheCoordinator.InternalSubscriptions subscriptions;
 
     private NearCacheCoordinator newCoordinator() {
-        return new NearCacheCoordinator(nearCacheManager, "near-session", subscriptions, new SubscriptionMetrics());
+        return new NearCacheCoordinator(nearCacheManager, "near-session", subscriptions, new SubscriptionMetrics(), true);
     }
 
     private Map<String, Object> snapshotOf(int entries) {
