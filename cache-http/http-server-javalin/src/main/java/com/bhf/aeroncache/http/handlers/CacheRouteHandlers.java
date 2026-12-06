@@ -8,7 +8,7 @@ import com.bhf.aeroncache.http.requests.PutTimedItemRequest;
 import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.results.*;
-import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.javalin.http.Context;
@@ -25,7 +25,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     static final Pattern specialCharacters = Pattern.compile("[$&+,:;=\\\\?@#|/'<>.^*()%!]");
     static final Set<String> invalidCacheNames = Set.of("bulkops", "timed");
 
-    public CacheRouteHandlers(ObservingCacheRequestPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher) {
+    public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher) {
         super(cachePublisher);
     }
 

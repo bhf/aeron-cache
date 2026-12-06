@@ -29,12 +29,21 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
+import com.bhf.aeroncache.handlers.NoOpClusterSessionEventHandler;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
+import com.bhf.aeroncache.services.cache.CacheClientExecutor;
+import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
+import com.bhf.aeroncache.services.cache.QueueInboundCacheRequestSource;
+import com.bhf.aeroncache.services.cache.QueuedCacheClientAgent;
+import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
+import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.GroupedResponseHandler;
+import com.bhf.aeroncache.services.cache.impl.EnqueuingCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import io.aeron.cluster.client.EgressListener;
 import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
@@ -71,7 +80,6 @@ import io.micrometer.core.instrument.binder.system.ProcessorMetrics;
 import io.micrometer.core.instrument.binder.system.UptimeMetrics;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
-import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.AgentRunner;
@@ -121,12 +129,29 @@ public class HttpApplication {
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
     private static final boolean PRE_ENCODE_CACHE_REQUESTS = false;
+    /**
+     * Opt in to the queued cache client agent: inbound requests are handed to the agent as command objects and
+     * egress responses are drained from a ring buffer, so the agent is the only thread touching the observers.
+     * Currently wired for the non-near, non-pre-encode request path; near cache and streaming offer marshalling
+     * follow in a later step.
+     */
+    private static final boolean USE_QUEUED_CLIENT_AGENT =
+            Boolean.parseBoolean(System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "false"));
+    private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
+    private static final int MAX_COMMANDS_PER_CYCLE = 256;
+    private static final int MAX_RESPONSES_PER_CYCLE = 256;
     private static final long MAX_REQUEST_SIZE_BYTES = 16L * 1024 * 1024;
 
     private static AeronCacheClusterListener<ReusableString, ReusableString, ReusableString> client;
-    @Getter
+    /** The egress listener the cluster connection polls into: the decoder directly, or the raw-copy listener feeding the response ring buffer. */
+    private static EgressListener egressListener;
+    private static CacheClientExecutor cacheClientExecutor;
+    private static ResponseRingBufferSource responseRingBufferSource;
     private static ObservingCacheRequestPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher;
     private static ObservingCacheRequestPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher;
+    /** The request publisher the route handlers call: the observing publisher directly, or the enqueuing facade in front of it. */
+    private static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cacheRequestPublisher;
+    private static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersRequestPublisher;
     private static CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableString> subscriptionService;
     private static CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableLong> countersSubscriptionService;
     private static NearCacheManager<Object> nearCacheManager;
@@ -196,57 +221,82 @@ public class HttpApplication {
                 countersNearCacheManager = newNearCacheManager();
             }
 
-            if (PRE_ENCODE_CACHE_REQUESTS) {
-                // We encode the SBE messages before dropping them onto an Agrona RB for
-                // sending directly to the cluster
-                CacheRequestPublisher<String, String, String> cacheRequestPublisher = new RBClusterMessagePublisher(cache, rb,
-                        HttpIdleStrategies.clusterMessagePublisherIdleStrategy.get(), cacheRequestEncoder);
+            // Queued cache client agent path (non-near, non-pre-encode for now): inbound requests are handed
+            // to the agent as command objects via an executor, and egress responses are copied onto a ring
+            // buffer that the agent decodes, so the agent is the single thread touching the observers. The
+            // observing publishers and the enqueuing facade the route handlers call need the live cluster
+            // connection to publish into, so they are wired after the connection is up (see below).
+            final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS && !nearCacheEnabled;
 
-                BlockingClusterRequestPublisher blockingRequestPublisher = new ClusterMessagePublisher(cache,
-                        HttpIdleStrategies.blockingPublisherIdleStrategy.get(), clientFactory.getCacheRequestEncoder());
-                cachePublisher = new ObservingClusterRequestPublisher(cacheRequestPublisher,
-                        blockingRequestPublisher);
+            if (queuedAgent) {
+                cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
+                final ManyToOneRingBuffer responseRb = RingBufferUtils.buildRingbuffer(
+                        ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
 
-                if (nearCacheEnabled) {
-                    subscriptionService = new CacheSubscriptionRequestPublisher(cacheRequestPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
-                }
+                // The connection polls raw egress messages into the ring buffer; the decoder below runs on the
+                // agent thread when it drains that ring buffer.
+                egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
+                        responseRb, HttpIdleStrategies.clusterClientAgentIdleStrategy.get());
+
+                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
+                client.setCountersCacheResponseDecoder(countersResponseDecoder);
+                responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
             } else {
-                // Drop normalised cache requests onto an Agrona RB for encoding
-                // to SBE on the Agent thread
-                CacheRequestPublisher<String, String, String> rbPublisher = new RBCacheRequestPublisher(rb);
-                cachePublisher = new ObservingCacheRequestPublisher(rbPublisher);
+                if (PRE_ENCODE_CACHE_REQUESTS) {
+                    // We encode the SBE messages before dropping them onto an Agrona RB for
+                    // sending directly to the cluster
+                    CacheRequestPublisher<String, String, String> cacheRequestPublisher = new RBClusterMessagePublisher(cache, rb,
+                            HttpIdleStrategies.clusterMessagePublisherIdleStrategy.get(), cacheRequestEncoder);
 
-                CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
-                countersPublisher = new ObservingCacheRequestPublisher<>(countersRbPublisher);
+                    BlockingClusterRequestPublisher blockingRequestPublisher = new ClusterMessagePublisher(cache,
+                            HttpIdleStrategies.blockingPublisherIdleStrategy.get(), clientFactory.getCacheRequestEncoder());
+                    cachePublisher = new ObservingClusterRequestPublisher(cacheRequestPublisher,
+                            blockingRequestPublisher);
 
-                if (nearCacheEnabled) {
-                    subscriptionService = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
-                    countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersRbPublisher, countersNearCacheManager, NEAR_COUNTERS_SESSION_ID);
+                    if (nearCacheEnabled) {
+                        subscriptionService = new CacheSubscriptionRequestPublisher(cacheRequestPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
+                    }
+                } else {
+                    // Drop normalised cache requests onto an Agrona RB for encoding
+                    // to SBE on the Agent thread
+                    CacheRequestPublisher<String, String, String> rbPublisher = new RBCacheRequestPublisher(rb);
+                    cachePublisher = new ObservingCacheRequestPublisher(rbPublisher);
+
+                    CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
+                    countersPublisher = new ObservingCacheRequestPublisher<>(countersRbPublisher);
+
+                    if (nearCacheEnabled) {
+                        subscriptionService = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
+                        countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersRbPublisher, countersNearCacheManager, NEAR_COUNTERS_SESSION_ID);
+                    }
                 }
-            }
 
-            client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-            if (nearCacheEnabled) {
-                // Route cluster cache callbacks through both the request/response correlator and the
-                // near cache subscription service, so subscription update events keep the local near
-                // cache warm alongside the normal observing publisher.
-                // Register the subscription publishers' near-cache gauges (warm cache count etc.) on the
-                // Prometheus registry, so the warm-caches metric is backed by the same warm-set that serves
-                // the warm cache listing - keeping the HTTP gateway consistent with ws/sse/gateway. The HTTP
-                // near cache is request/response, so its near-subscriber gauges simply read zero.
-                subscriptionService.registerMetrics(metrics.registry(), "cache");
-                countersSubscriptionService.registerMetrics(metrics.registry(), "counters");
-                nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager,
-                        subscriptionService.nearCache(), HttpApplication::getCache);
-                countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager,
-                        countersSubscriptionService.nearCache(), HttpApplication::getCache);
-                client.setCacheResultsCallbacks(new GroupedResponseHandler(List.of(cachePublisher, subscriptionService)));
-                client.setCountersResultsCallbacks(new GroupedResponseHandler(List.of(countersPublisher, countersSubscriptionService)));
-            } else {
-                client.setCacheResultsCallbacks(cachePublisher);
-                client.setCountersResultsCallbacks(countersPublisher);
+                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
+                if (nearCacheEnabled) {
+                    // Route cluster cache callbacks through both the request/response correlator and the
+                    // near cache subscription service, so subscription update events keep the local near
+                    // cache warm alongside the normal observing publisher.
+                    // Register the subscription publishers' near-cache gauges (warm cache count etc.) on the
+                    // Prometheus registry, so the warm-caches metric is backed by the same warm-set that serves
+                    // the warm cache listing - keeping the HTTP gateway consistent with ws/sse/gateway. The HTTP
+                    // near cache is request/response, so its near-subscriber gauges simply read zero.
+                    subscriptionService.registerMetrics(metrics.registry(), "cache");
+                    countersSubscriptionService.registerMetrics(metrics.registry(), "counters");
+                    nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager,
+                            subscriptionService.nearCache(), HttpApplication::getCache);
+                    countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager,
+                            countersSubscriptionService.nearCache(), HttpApplication::getCache);
+                    client.setCacheResultsCallbacks(new GroupedResponseHandler(List.of(cachePublisher, subscriptionService)));
+                    client.setCountersResultsCallbacks(new GroupedResponseHandler(List.of(countersPublisher, countersSubscriptionService)));
+                } else {
+                    client.setCacheResultsCallbacks(cachePublisher);
+                    client.setCountersResultsCallbacks(countersPublisher);
+                }
+                client.setCountersCacheResponseDecoder(countersResponseDecoder);
+                cacheRequestPublisher = cachePublisher;
+                countersRequestPublisher = countersPublisher;
+                egressListener = client;
             }
-            client.setCountersCacheResponseDecoder(countersResponseDecoder);
 
             // Clears the near caches on backend loss and re-primes them on reconnect, holding the gateway
             // not-ready until re-hydration completes.
@@ -260,8 +310,12 @@ public class HttpApplication {
             coordinator = new NearCacheReconnectCoordinator(reprimers, clusterConnected::set,
                     NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
-            setupCacheRouteHandlers(app);
-            setupCacheCountersRouteHandlers(app);
+            // The queued agent wires its publishers (and therefore its route handlers) after the cluster
+            // connection is established, since they publish directly to the cluster.
+            if (!queuedAgent) {
+                setupCacheRouteHandlers(app);
+                setupCacheCountersRouteHandlers(app);
+            }
             if (nearCacheEnabled) {
                 setupNearCacheManagementRoutes(app);
                 setupNearCountersManagementRoutes(app);
@@ -315,11 +369,32 @@ public class HttpApplication {
 
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
 
-            var agent = PRE_ENCODE_CACHE_REQUESTS ?
-                    new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
-                            clusterClientAgentIdleStrategy, "AeronCache-ClusterClient-Agent", true, true) :
-                    new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
-                            clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
+            final org.agrona.concurrent.Agent agent;
+            if (queuedAgent) {
+                // Observing publishers publish directly to the cluster on the agent thread; the route handlers
+                // call the enqueuing facade, which hands each request to the agent as a command. Both the
+                // observer registration (here, on the agent thread) and its later resolution (when the agent
+                // decodes the response) therefore run on the one thread.
+                var observingCachePublisher = new ObservingCacheRequestPublisher(cacheProtocolPublisher);
+                var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher);
+                client.setCacheResultsCallbacks(observingCachePublisher);
+                client.setCountersResultsCallbacks(observingCountersPublisher);
+                cacheRequestPublisher = new EnqueuingCacheRequestPublisher<>(cacheClientExecutor, observingCachePublisher);
+                countersRequestPublisher = new EnqueuingCacheRequestPublisher<>(cacheClientExecutor, observingCountersPublisher);
+                setupCacheRouteHandlers(app);
+                setupCacheCountersRouteHandlers(app);
+
+                agent = new QueuedCacheClientAgent(cache,
+                        new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
+                        responseRingBufferSource, clusterClientAgentIdleStrategy,
+                        "AeronCache-QueuedCacheClient-Agent", true, true);
+            } else {
+                agent = PRE_ENCODE_CACHE_REQUESTS ?
+                        new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
+                                clusterClientAgentIdleStrategy, "AeronCache-ClusterClient-Agent", true, true) :
+                        new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
+                                clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
+            }
 
             var errorHandler = new RethrowingErrorHandler();
             var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;
@@ -355,7 +430,6 @@ public class HttpApplication {
     }
 
     private static void buildUnclusteredConnection(Aeron aeron) {
-        final AeronCacheClusterListener egressListener = client;
         final FragmentHandler egressFragmentHandler = (buffer, offset, length, header)
                 -> egressListener.onMessage(header.sessionId(),
                 System.currentTimeMillis(),
@@ -395,7 +469,7 @@ public class HttpApplication {
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
-        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "HTTPClient",
+        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, egressListener, "HTTPClient",
                 aeronDirectory, HttpApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
@@ -443,7 +517,7 @@ public class HttpApplication {
     }
 
     private static void setupCacheCountersRouteHandlers(Javalin app) {
-        var countersHandlers = new CountersRouteHandlers(countersPublisher);
+        var countersHandlers = new CountersRouteHandlers(countersRequestPublisher);
         Handler getItem = nearCacheEnabled ? countersNearCacheHandlers::handleGetItemRequest : countersHandlers::handleGetItemRequest;
         Handler getCache = nearCacheEnabled ? countersNearCacheHandlers::handleGetCacheRequest : countersHandlers::handleGetCacheRequest;
         app.put(COUNTERS_API_PREFIX + "<cacheId>", counted("createCounterCache", countersHandlers::handleCreateCacheRequest))
@@ -478,7 +552,7 @@ public class HttpApplication {
     }
 
     private static void setupCacheRouteHandlers(Javalin app) {
-        var handlers = new CacheRouteHandlers(cachePublisher);
+        var handlers = new CacheRouteHandlers(cacheRequestPublisher);
         Handler getItem = nearCacheEnabled ? nearCacheHandlers::handleGetItemRequest : handlers::handleGetItemRequest;
         Handler getCache = nearCacheEnabled ? nearCacheHandlers::handleGetCacheRequest : handlers::handleGetCacheRequest;
         app.put(CACHE_API_PREFIX + "<cacheId>", counted("createCache", handlers::handleCreateCacheRequest))
@@ -515,6 +589,16 @@ public class HttpApplication {
      */
     public static AeronCache getCache() {
         return cache;
+    }
+
+    /**
+     * The request publisher the route handlers use (the enqueuing facade when the queued agent is active,
+     * otherwise the observing publisher directly).
+     *
+     * @return the cache request publisher.
+     */
+    public static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> getCachePublisher() {
+        return cacheRequestPublisher;
     }
 
     /**
