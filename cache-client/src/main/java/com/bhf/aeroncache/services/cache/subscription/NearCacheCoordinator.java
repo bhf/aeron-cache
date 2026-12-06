@@ -3,11 +3,15 @@ package com.bhf.aeroncache.services.cache.subscription;
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.cache.AgentTaskRunner;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
+import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,10 +47,21 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         void clear();
     }
 
+    /** How many entries a single replay chunk emits before yielding the agent thread, when running on it. */
+    static final int REPLAY_CHUNK = 256;
+
     private final NearCacheManager<Object> nearCacheManager;
     private final String sessionId;
     private final InternalSubscriptions subscriptions;
     private final SubscriptionMetrics metrics;
+
+    /**
+     * When set (queued cache client agent), a large hydration replay is split into bounded chunks re-submitted to
+     * the agent thread so it cannot head-of-line-block live dispatch or response decoding. When {@code null}, replay
+     * runs to completion inline (the historical behaviour, used when replay is not on the single agent thread).
+     */
+    @Setter
+    private AgentTaskRunner taskRunner;
     private final Set<String> warmCaches = ConcurrentHashMap.newKeySet();
     private final NearCachePrimingTable primingTable = new NearCachePrimingTable();
     private final NearCachePatchEmitter patchEmitter;
@@ -249,11 +264,31 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
             return;
         }
         var allKeys = (keys == null || keys.isEmpty());
-        nearCache.snapshot().forEach((key, value) -> {
-            if (allKeys || keys.contains(key)) {
-                consumer.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId));
+        // Iterate a point-in-time snapshot, so the iteration is stable across chunks even as live updates mutate
+        // the near cache.
+        var iterator = nearCache.snapshot().entrySet().iterator();
+        replayChunk(cacheId, allKeys, keys, requestId, consumer, iterator);
+    }
+
+    /**
+     * Emit a bounded number of replay entries. When a {@link #taskRunner} is set and entries remain, the rest are
+     * re-submitted to the agent thread rather than drained in one go, so one large hydration cannot monopolise the
+     * thread; with no runner the whole snapshot is emitted inline.
+     */
+    private void replayChunk(String cacheId, boolean allKeys, Set<String> keys, String requestId,
+                             Consumer<CacheUpdateEvent> consumer, Iterator<Map.Entry<String, Object>> iterator) {
+        int processed = 0;
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            if (allKeys || keys.contains(entry.getKey())) {
+                consumer.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM,
+                        entry.getKey(), entry.getValue(), requestId));
             }
-        });
+            if (taskRunner != null && ++processed >= REPLAY_CHUNK && iterator.hasNext()) {
+                taskRunner.submit(() -> replayChunk(cacheId, allKeys, keys, requestId, consumer, iterator));
+                return;
+            }
+        }
     }
 
     NearCachePatchEmitter patchEmitter() {

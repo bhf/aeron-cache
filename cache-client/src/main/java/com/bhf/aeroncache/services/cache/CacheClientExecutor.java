@@ -10,7 +10,7 @@ import org.agrona.concurrent.ManyToOneConcurrentArrayQueue;
  * executes them on its own thread. This is the inbound half of the queued cache client: pairing it with a
  * response ring buffer lets the agent own the observers and near cache single threaded.
  */
-public class CacheClientExecutor {
+public class CacheClientExecutor implements AgentTaskRunner {
 
     private final ManyToOneConcurrentArrayQueue<CacheClientCommand> commands;
 
@@ -27,6 +27,7 @@ public class CacheClientExecutor {
      *
      * @param command the command to hand off to the agent thread.
      */
+    @Override
     public void submit(CacheClientCommand command) {
         while (!commands.offer(command)) {
             // Multiple producer threads may be here at once, so spin locally rather than share a stateful
