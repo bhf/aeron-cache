@@ -15,8 +15,14 @@ import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.subscription.NearCacheCoordinator;
+import com.bhf.aeroncache.handlers.NoOpClusterSessionEventHandler;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.CacheClientAgent;
+import com.bhf.aeroncache.services.cache.CacheClientExecutor;
+import com.bhf.aeroncache.services.cache.QueueInboundCacheRequestSource;
+import com.bhf.aeroncache.services.cache.QueuedCacheClientAgent;
+import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
+import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
@@ -36,6 +42,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.aeron.Aeron;
+import io.aeron.cluster.client.EgressListener;
 import io.aeron.RethrowingErrorHandler;
 import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
@@ -61,6 +68,8 @@ import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,7 +91,22 @@ public class SSEApplication extends Jooby {
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
     private static final boolean PRE_ENCODE_CACHE_REQUESTS = false;
+    // Queued cache client agent: inbound SSE subscription work (subscribe/teardown and near cache
+    // prime/stop/reads) is handed to the single agent thread as command objects via an executor, and egress
+    // responses are decoded on that same thread off a ring buffer, so the subscription services, their
+    // observers and the near cache are all touched by one thread and need no cross-thread synchronisation.
+    // TODO(queued-cache-client-agent): default true so the existing SSE integration tests exercise the queued
+    // path; revisit before merge whether production should default on (HTTP already does).
+    private static final boolean USE_QUEUED_CLIENT_AGENT =
+            Boolean.parseBoolean(System.getProperty("USE_QUEUED_CLIENT_AGENT",
+                    System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "true")));
+    private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
+    private static final int MAX_COMMANDS_PER_CYCLE = 256;
+    private static final int MAX_RESPONSES_PER_CYCLE = 256;
     public static final int TERM_SIZE_MULTIPLE = 4;
+    private static EgressListener egressListener;
+    private static CacheClientExecutor cacheClientExecutor;
+    private static ResponseRingBufferSource responseRingBufferSource;
     private static AeronCacheClusterListener client;
     private static CacheSubscriptionRequestPublisher subscriptionService;
     private static CacheSubscriptionRequestPublisher countersSubscriptionService;
@@ -163,12 +187,12 @@ public class SSEApplication extends Jooby {
         });
 
         if (nearCacheEnabled) {
-            get(NEAR_CACHES_API, ctx -> handleGetNearCaches(ctx, subscriptionService.nearCache()));
-            post(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, subscriptionService.nearCache()));
-            delete(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, subscriptionService.nearCache()));
-            get(NEAR_COUNTERS_CACHES_API, ctx -> handleGetNearCaches(ctx, countersSubscriptionService.nearCache()));
-            post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, countersSubscriptionService.nearCache()));
-            delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, countersSubscriptionService.nearCache()));
+            get(NEAR_CACHES_API, ctx -> onAgentThreadBlocking(() -> handleGetNearCaches(ctx, subscriptionService.nearCache())));
+            post(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> onAgentThreadBlocking(() -> handlePrimeNearCache(ctx, subscriptionService.nearCache())));
+            delete(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> onAgentThreadBlocking(() -> handleStopNearCache(ctx, subscriptionService.nearCache())));
+            get(NEAR_COUNTERS_CACHES_API, ctx -> onAgentThreadBlocking(() -> handleGetNearCaches(ctx, countersSubscriptionService.nearCache())));
+            post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> onAgentThreadBlocking(() -> handlePrimeNearCache(ctx, countersSubscriptionService.nearCache())));
+            delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> onAgentThreadBlocking(() -> handleStopNearCache(ctx, countersSubscriptionService.nearCache())));
         }
     }
 
@@ -255,7 +279,79 @@ public class SSEApplication extends Jooby {
      * @param connected whether the backend cluster connection is now up.
      */
     private static void onRawConnectionChanged(boolean connected) {
+        if (cacheClientExecutor != null) {
+            // Queued agent: the near cache clear/re-prime and the ready-flag flip must run on the single agent
+            // thread. This callback can fire on the bootstrap thread (initial connect), the agent thread
+            // (reconnect during pollEgress/keepAlive) or an Aeron conductor thread (error-driven disconnect),
+            // so marshal it onto the agent. The initial connect's command simply queues and runs on the agent's
+            // first cycle, by which point the coordinator and cache are wired.
+            cacheClientExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
+            return;
+        }
         coordinator.onConnectionChanged(cache, connected);
+    }
+
+    /**
+     * Run inbound SSE work on the single cache client agent thread when the queued agent is active, so the
+     * subscription services and near cache are only ever touched there. The work is fire-and-forget: any
+     * cluster response (including the hydration replay) is delivered asynchronously to the SSE emitter from the
+     * agent thread, so the request thread does not block. Without the queued agent the work runs inline.
+     *
+     * @param task the inbound work to marshal onto the agent thread.
+     */
+    private static void onAgentThread(Runnable task) {
+        if (cacheClientExecutor != null) {
+            cacheClientExecutor.submit(task::run);
+        } else {
+            task.run();
+        }
+    }
+
+    /**
+     * Run a near cache management request on the agent thread and block the calling request thread until it
+     * completes, so the synchronous HTTP response is produced on the agent thread (where the near cache lives).
+     * Without the queued agent the work runs inline. Mirrors the HTTP gateway's near cache route marshalling.
+     *
+     * @param task the near cache management work to run on the agent thread.
+     * @return the task's result.
+     */
+    private static Object onAgentThreadBlocking(java.util.function.Supplier<Object> task) {
+        if (cacheClientExecutor == null) {
+            return task.get();
+        }
+        var result = new CompletableFuture<Object>();
+        cacheClientExecutor.submit(() -> {
+            try {
+                result.complete(task.get());
+            } catch (Throwable t) {
+                result.completeExceptionally(t);
+            }
+        });
+        try {
+            return result.join();
+        } catch (CompletionException e) {
+            var cause = e.getCause();
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * The near cache reprimers for this gateway (cache and counters), used to seed the reconnect coordinator.
+     *
+     * @return the near cache reprimers.
+     */
+    private static List<NearCacheReprimer> nearCacheReprimers() {
+        List<NearCacheReprimer> reprimers = new ArrayList<>();
+        if (subscriptionService != null) {
+            reprimers.add(subscriptionService.nearCache());
+        }
+        if (countersSubscriptionService != null) {
+            reprimers.add(countersSubscriptionService.nearCache());
+        }
+        return reprimers;
     }
 
     /**
@@ -389,7 +485,7 @@ public class SSEApplication extends Jooby {
             serverSentEmitter.onClose(() -> {
                 log.warn("Closed on " + serverSentEmitter.getId());
                 if (CLUSTERED_MODE) {
-                    subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
+                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
                 }
                 deregisterEmitter(serverSentEmitter);
             });
@@ -409,8 +505,8 @@ public class SSEApplication extends Jooby {
             };
 
             var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), true);
-            subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, false, consumer);
+            onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                    serverSentEmitter.getId(), requestId, false, consumer));
         } catch (TypeMismatchException e) {
             log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
         }
@@ -427,7 +523,7 @@ public class SSEApplication extends Jooby {
             serverSentEmitter.onClose(() -> {
                 log.warn("Closed on " + serverSentEmitter.getId());
                 if (CLUSTERED_MODE) {
-                    subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
+                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
                 }
                 deregisterEmitter(serverSentEmitter);
             });
@@ -447,8 +543,8 @@ public class SSEApplication extends Jooby {
             };
 
             var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), false);
-            countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, false, consumer);
+            onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                    serverSentEmitter.getId(), requestId, false, consumer));
         } catch (TypeMismatchException e) {
             log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
         }
@@ -465,7 +561,7 @@ public class SSEApplication extends Jooby {
             serverSentEmitter.onClose(() -> {
                 log.warn("Closed on " + serverSentEmitter.getId());
                 if (CLUSTERED_MODE) {
-                    subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
+                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
                 }
                 deregisterEmitter(serverSentEmitter);
             });
@@ -485,8 +581,8 @@ public class SSEApplication extends Jooby {
             };
 
             var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), true);
-            subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, true, consumer);
+            onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                    serverSentEmitter.getId(), requestId, true, consumer));
         } catch (TypeMismatchException e) {
             log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
         }
@@ -503,7 +599,7 @@ public class SSEApplication extends Jooby {
             serverSentEmitter.onClose(() -> {
                 log.warn("Closed on " + serverSentEmitter.getId());
                 if (CLUSTERED_MODE) {
-                    countersSubscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId());
+                    onAgentThread(() -> countersSubscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
                 }
                 deregisterEmitter(serverSentEmitter);
             });
@@ -523,8 +619,8 @@ public class SSEApplication extends Jooby {
             };
 
             var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), false);
-            countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, true, consumer);
+            onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                    serverSentEmitter.getId(), requestId, true, consumer));
         } catch (TypeMismatchException e) {
             log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
         }
@@ -554,8 +650,8 @@ public class SSEApplication extends Jooby {
         };
 
         var params = expandSubscription(serverSentEmitter.getContext(), caches, true);
-        subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, false, consumer);
+        onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                serverSentEmitter.getId(), requestId, false, consumer));
     }
 
     private static void handleMultiCountersCacheSSE(ServerSentEmitter serverSentEmitter) {
@@ -581,8 +677,8 @@ public class SSEApplication extends Jooby {
         };
 
         var params = expandSubscription(serverSentEmitter.getContext(), caches, false);
-        countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, false, consumer);
+        onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                serverSentEmitter.getId(), requestId, false, consumer));
     }
 
     private static void handleMultiCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
@@ -608,8 +704,8 @@ public class SSEApplication extends Jooby {
         };
 
         var params = expandSubscription(serverSentEmitter.getContext(), caches, true);
-        subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, true, consumer);
+        onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                serverSentEmitter.getId(), requestId, true, consumer));
     }
 
     private static void handleMultiCountersCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
@@ -635,14 +731,14 @@ public class SSEApplication extends Jooby {
         };
 
         var params = expandSubscription(serverSentEmitter.getContext(), caches, false);
-        countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, true, consumer);
+        onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
+                serverSentEmitter.getId(), requestId, true, consumer));
     }
 
     private static void buildUnclusteredConnection(Aeron aeron) {
-        final AeronCacheClusterListener egressListener = client;
+        final EgressListener egressFragmentListener = egressListener;
         final FragmentHandler egressFragmentHandler = (buffer, offset, length, header)
-                -> egressListener.onMessage(header.sessionId(),
+                -> egressFragmentListener.onMessage(header.sessionId(),
                 System.currentTimeMillis(),
                 buffer, offset, length, header);
 
@@ -660,7 +756,7 @@ public class SSEApplication extends Jooby {
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
-        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client, "SSEClient",
+        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, egressListener, "SSEClient",
                 aeronDirectory, SSEApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
@@ -681,39 +777,52 @@ public class SSEApplication extends Jooby {
             var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
 
-            if (PRE_ENCODE_CACHE_REQUESTS) {
-                // We encode the SBE messages before dropping them onto an Agrona RB for
-                // sending directly to the cluster
-                var requestPublisher = new RBClusterMessagePublisher(cache, rb,
-                        SSEIdleStrategies.clusterMessagePublisherIdleStrategy.get(), cacheRequestEncoder);
-                subscriptionService = new CacheSubscriptionRequestPublisher(requestPublisher, nearCacheManager);
+            final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
+
+            if (queuedAgent) {
+                // Inbound SSE work is handed to the agent as command objects via the executor; egress responses
+                // are copied onto a ring buffer the agent decodes. The subscription services publish directly to
+                // the cluster on the agent thread, so they (and the coordinator) are wired after the connection
+                // is up (see the queued agent block below).
+                cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
+                final ManyToOneRingBuffer responseRb = RingBufferUtils.buildRingbuffer(
+                        ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
+                egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
+                        responseRb, SSEIdleStrategies.clusterClientAgentIdleStrategy.get());
+                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
+                client.setCountersCacheResponseDecoder(countersResponseDecoder);
+                responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
             } else {
-                // Drop normalised cache requests onto an Agrona RB for encoding
-                // to SBE on the Agent thread
-                CacheRequestPublisher rbPublisher = new RBCacheRequestPublisher(rb);
-                subscriptionService = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager);
+                if (PRE_ENCODE_CACHE_REQUESTS) {
+                    // We encode the SBE messages before dropping them onto an Agrona RB for
+                    // sending directly to the cluster
+                    var requestPublisher = new RBClusterMessagePublisher(cache, rb,
+                            SSEIdleStrategies.clusterMessagePublisherIdleStrategy.get(), cacheRequestEncoder);
+                    subscriptionService = new CacheSubscriptionRequestPublisher(requestPublisher, nearCacheManager);
+                } else {
+                    // Drop normalised cache requests onto an Agrona RB for encoding
+                    // to SBE on the Agent thread
+                    CacheRequestPublisher rbPublisher = new RBCacheRequestPublisher(rb);
+                    subscriptionService = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager);
 
-                CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
-                countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersRbPublisher, countersNearCacheManager);
+                    CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
+                    countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersRbPublisher, countersNearCacheManager);
+                }
+
+                subscriptionService.registerMetrics(metricsRegistry, "cache");
+                if (countersSubscriptionService != null) {
+                    countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
+                }
+
+                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), SSEApplication::onReadyChanged,
+                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+
+                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
+                client.setCacheResultsCallbacks(subscriptionService);
+                client.setCountersResultsCallbacks(countersSubscriptionService);
+                client.setCountersCacheResponseDecoder(countersResponseDecoder);
+                egressListener = client;
             }
-
-            subscriptionService.registerMetrics(metricsRegistry, "cache");
-            if (countersSubscriptionService != null) {
-                countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
-            }
-
-            List<NearCacheReprimer> reprimers = new ArrayList<>();
-            reprimers.add(subscriptionService.nearCache());
-            if (countersSubscriptionService != null) {
-                reprimers.add(countersSubscriptionService.nearCache());
-            }
-            coordinator = new NearCacheReconnectCoordinator(reprimers, SSEApplication::onReadyChanged,
-                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
-
-            client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-            client.setCacheResultsCallbacks(subscriptionService);
-            client.setCountersResultsCallbacks(countersSubscriptionService);
-            client.setCountersCacheResponseDecoder(countersResponseDecoder);
 
             var allHosts = System.getenv("CLUSTER_ADDRESSES");
             System.out.println("CLUSTER_ADDRESSES=" + allHosts);
@@ -763,11 +872,38 @@ public class SSEApplication extends Jooby {
             var cacheProtocolPublisher = new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder);
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
 
-            var agent = PRE_ENCODE_CACHE_REQUESTS ?
-                    new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
-                            clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true) :
-                    new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
-                            clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
+            final org.agrona.concurrent.Agent agent;
+            if (queuedAgent) {
+                // The subscription services publish directly to the cluster on the agent thread. Every inbound
+                // SSE operation (subscribe/teardown and near prime/stop/reads) is marshalled onto the agent via
+                // the executor (see onAgentThread), and the near-cache update stream is decoded on the agent, so
+                // the subscription services, their observers and the near cache are single-threaded. Hydration
+                // replay is re-submitted to the agent in bounded chunks (setTaskRunner) so one large replay
+                // cannot head-of-line-block live dispatch or decode.
+                subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager);
+                countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager);
+                subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+                countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+                client.setCacheResultsCallbacks(subscriptionService);
+                client.setCountersResultsCallbacks(countersSubscriptionService);
+                subscriptionService.registerMetrics(metricsRegistry, "cache");
+                countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
+
+                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), SSEApplication::onReadyChanged,
+                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+
+                log.info("Using queued cache client agent for SSE service: single-threaded subscription services over an inbound command queue and a response ring buffer");
+                agent = new QueuedCacheClientAgent(cache,
+                        new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
+                        responseRingBufferSource, clusterClientAgentIdleStrategy,
+                        "AeronCache-QueuedCacheClient-Agent", true, true);
+            } else {
+                agent = PRE_ENCODE_CACHE_REQUESTS ?
+                        new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
+                                clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true) :
+                        new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
+                                clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
+            }
 
             var errorHandler = new RethrowingErrorHandler();
             var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;

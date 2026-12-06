@@ -147,9 +147,13 @@ public abstract class AbstractWsRouteHandlers {
             });
         };
 
-        subscriptionService.subscribeToCache(WebsocketApplication.getCache(), subscriptionFailureHandler,
+        // Marshal the subscription registration and its hydration replay onto the single agent thread (when the
+        // queued agent is active) so the subscription services and near cache stay single-threaded. The
+        // requestId is computed above, on this Jetty thread, so the tracing span is still in context.
+        final var cluster = WebsocketApplication.getCache();
+        WebsocketApplication.onAgentThread(() -> subscriptionService.subscribeToCache(cluster, subscriptionFailureHandler,
                 subscriptionAckHandler, params.cacheIds(), params.keys(), params.mode(),
-                ctx.sessionId(), requestId, hydrate, asyncSend);
+                ctx.sessionId(), requestId, hydrate, asyncSend));
     }
 
     private void onParseError(WsConnectContext ctx) {
@@ -164,16 +168,18 @@ public abstract class AbstractWsRouteHandlers {
 
     private void onWsError(WsErrorContext ctx) {
         log.warn("Got websocket error: {}", ctx);
-        subscriptionService.handleWsError(WebsocketApplication.getCache(),
-                getRequestId(ctx.getUpgradeCtx$javalin()), ctx.sessionId());
+        final var cluster = WebsocketApplication.getCache();
+        final var requestId = getRequestId(ctx.getUpgradeCtx$javalin());
+        WebsocketApplication.onAgentThread(() -> subscriptionService.handleWsError(cluster, requestId, ctx.sessionId()));
     }
 
     private void onWsClose(WsCloseContext ctx) {
         log.info("Websocket closed for sessionId: {}", ctx.sessionId());
 
         if (WebsocketApplication.isClusteredMode()) {
-            subscriptionService.handleWsClosed(WebsocketApplication.getCache(),
-                    getRequestId(ctx.getUpgradeCtx$javalin()), ctx.sessionId());
+            final var cluster = WebsocketApplication.getCache();
+            final var requestId = getRequestId(ctx.getUpgradeCtx$javalin());
+            WebsocketApplication.onAgentThread(() -> subscriptionService.handleWsClosed(cluster, requestId, ctx.sessionId()));
         }
     }
 

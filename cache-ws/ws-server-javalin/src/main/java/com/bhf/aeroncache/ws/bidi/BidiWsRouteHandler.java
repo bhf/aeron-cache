@@ -146,29 +146,36 @@ public class BidiWsRouteHandler {
             return;
         }
 
-        try {
-            switch (message) {
-                case BidiCommand command -> {
-                    metrics.recordOperation(command.op().name());
-                    handleCommand(session, command);
+        // Marshal command dispatch onto the single agent thread (when the queued agent is active) so the
+        // subscription services and near cache stay single-threaded. Per-session frame order is preserved: the
+        // executor is FIFO and Jetty delivers a session's frames in order. Responses are sent back to the
+        // session asynchronously from the agent thread, so the Jetty worker does not block here.
+        final BidiClientMessage dispatchMessage = message;
+        WebsocketApplication.onAgentThread(() -> {
+            try {
+                switch (dispatchMessage) {
+                    case BidiCommand command -> {
+                        metrics.recordOperation(command.op().name());
+                        handleCommand(session, command);
+                    }
+                    case BidiSubscribe subscribe -> {
+                        metrics.recordOperation("subscribe");
+                        handleSubscribe(session, subscribe);
+                    }
+                    case BidiUnsubscribe unsubscribe -> {
+                        metrics.recordOperation("unsubscribe");
+                        handleUnsubscribe(session, unsubscribe);
+                    }
+                    case BidiBulk bulk -> {
+                        metrics.recordOperation("bulkOps");
+                        handleBulk(session, bulk);
+                    }
                 }
-                case BidiSubscribe subscribe -> {
-                    metrics.recordOperation("subscribe");
-                    handleSubscribe(session, subscribe);
-                }
-                case BidiUnsubscribe unsubscribe -> {
-                    metrics.recordOperation("unsubscribe");
-                    handleUnsubscribe(session, unsubscribe);
-                }
-                case BidiBulk bulk -> {
-                    metrics.recordOperation("bulkOps");
-                    handleBulk(session, bulk);
-                }
+            } catch (Exception e) {
+                log.warn("Error handling BIDI frame on sessionId {}", session.sessionId(), e);
+                session.send(codec.write(BidiError.of(dispatchMessage.correlationId(), CacheOperationStatus.ERROR, e.getMessage())));
             }
-        } catch (Exception e) {
-            log.warn("Error handling BIDI frame on sessionId {}", ctx.sessionId(), e);
-            session.send(codec.write(BidiError.of(message.correlationId(), CacheOperationStatus.ERROR, e.getMessage())));
-        }
+        });
     }
 
     private void onClose(WsCloseContext ctx) {
@@ -176,10 +183,15 @@ public class BidiWsRouteHandler {
         sessions.remove(ctx.sessionId());
         WebsocketApplication.deregisterSession(ctx.sessionId());
         // Mirror AbstractWsRouteHandlers: subscription teardown to the cluster only applies in clustered mode.
+        // Marshal it onto the agent thread so the subscription services stay single-threaded.
         if (WebsocketApplication.isClusteredMode()) {
             var requestId = UUID.randomUUID().toString();
-            cacheSubs.handleWsClosed(WebsocketApplication.getCache(), requestId, ctx.sessionId());
-            countersSubs.handleWsClosed(WebsocketApplication.getCache(), requestId, ctx.sessionId());
+            var cluster = WebsocketApplication.getCache();
+            var sessionId = ctx.sessionId();
+            WebsocketApplication.onAgentThread(() -> {
+                cacheSubs.handleWsClosed(cluster, requestId, sessionId);
+                countersSubs.handleWsClosed(cluster, requestId, sessionId);
+            });
         }
     }
 
@@ -188,8 +200,12 @@ public class BidiWsRouteHandler {
         sessions.remove(ctx.sessionId());
         WebsocketApplication.deregisterSession(ctx.sessionId());
         var requestId = UUID.randomUUID().toString();
-        cacheSubs.handleWsError(WebsocketApplication.getCache(), requestId, ctx.sessionId());
-        countersSubs.handleWsError(WebsocketApplication.getCache(), requestId, ctx.sessionId());
+        var cluster = WebsocketApplication.getCache();
+        var sessionId = ctx.sessionId();
+        WebsocketApplication.onAgentThread(() -> {
+            cacheSubs.handleWsError(cluster, requestId, sessionId);
+            countersSubs.handleWsError(cluster, requestId, sessionId);
+        });
     }
 
     // ------------------------------------------------------------------ commands
