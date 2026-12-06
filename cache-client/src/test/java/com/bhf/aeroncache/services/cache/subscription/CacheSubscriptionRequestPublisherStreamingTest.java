@@ -227,4 +227,23 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         verify(rbPublisher).sendCacheUnsubscribe(anyString(), eq(CACHE));
         assertEquals(0d, sut.subscriberSessionCount(), "no sessions remain after the last unsubscribe");
     }
+
+    @Test
+    @DisplayName("Non-concurrent (queued-agent) publisher removes a multi-cache session and resets its gauges")
+    void shouldRemoveMultiCacheSessionOnNonConcurrentPublisher() {
+        // Arrange - a non-concurrent publisher backs its subscription maps with plain HashMaps, as the single
+        // queued agent thread owns every mutation. Removing a whole session drops each cache's last subscriber,
+        // which structurally modifies the map while removeSession iterates it - safe only via the key snapshot.
+        var nonConcurrent = new CacheSubscriptionRequestPublisher(rbPublisher, null, null, false);
+        nonConcurrent.subscribeToCache(cluster, failureHandler, () -> { }, List.of("cache-a", "cache-b"), null,
+                SubscriptionMode.FULL, SESSION, "req-sub", false, consumer);
+        assertEquals(2d, nonConcurrent.subscriptionCount(false), "two whole-cache subscriptions registered");
+
+        // Act
+        nonConcurrent.removeSession(cluster, "req-close", SESSION);
+
+        // Assert
+        assertEquals(0d, nonConcurrent.subscriberSessionCount(), "no sessions remain after session removal");
+        assertEquals(0d, nonConcurrent.subscriptionCount(false), "no subscriptions remain after session removal");
+    }
 }

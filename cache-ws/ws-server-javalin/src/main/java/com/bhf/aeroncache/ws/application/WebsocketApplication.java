@@ -100,6 +100,8 @@ public class WebsocketApplication {
     private static final boolean USE_QUEUED_CLIENT_AGENT =
             Boolean.parseBoolean(System.getProperty("USE_QUEUED_CLIENT_AGENT",
                     System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "true")));
+    /** The queued cache client agent is active, so a single thread owns every observer and near-cache access. */
+    private static final boolean QUEUED_AGENT = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
     private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
     private static final int MAX_COMMANDS_PER_CYCLE = 256;
     private static final int MAX_RESPONSES_PER_CYCLE = 256;
@@ -138,8 +140,8 @@ public class WebsocketApplication {
         nearCacheEnabled = Boolean.parseBoolean(System.getProperty("NEAR_CACHE_ENABLED",
                 System.getenv().getOrDefault("NEAR_CACHE_ENABLED", "false")));
         System.out.println("Near cache hydration enabled: " + nearCacheEnabled);
-        nearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
-        countersNearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
+        nearCacheManager = nearCacheEnabled ? newNearCacheManager(!QUEUED_AGENT) : null;
+        countersNearCacheManager = nearCacheEnabled ? newNearCacheManager(!QUEUED_AGENT) : null;
 
         var app = startHTTPServer(port);
 
@@ -157,7 +159,7 @@ public class WebsocketApplication {
             var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
 
-            final boolean queuedAgent = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
+            final boolean queuedAgent = QUEUED_AGENT;
 
             if (queuedAgent) {
                 // Inbound websocket work is handed to the agent as command objects via the executor; egress
@@ -268,8 +270,8 @@ public class WebsocketApplication {
                 // stream is decoded on the agent, so the subscription services, their observers and the near
                 // cache are single-threaded. Hydration replay is re-submitted to the agent in bounded chunks
                 // (setTaskRunner) so one large replay cannot head-of-line-block live dispatch or decode.
-                subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager);
-                countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager);
+                subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, false);
+                countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, false);
                 subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
                 countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
                 client.setCacheResultsCallbacks(subscriptionService);
@@ -312,11 +314,11 @@ public class WebsocketApplication {
         return app.port();
     }
 
-    private static <V> NearCacheManager<V> newNearCacheManager() {
+    private static <V> NearCacheManager<V> newNearCacheManager(boolean concurrent) {
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager();
+                .createNearCacheManager(concurrent);
     }
 
     private static CacheClientFactory getCacheClientFactory() {

@@ -1,21 +1,31 @@
 package com.bhf.aeroncache.services.near;
 
 import com.bhf.aeroncache.near.NearCache;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 
-@RequiredArgsConstructor
 @Log4j2
 public class NearCacheInstance<K, V> implements NearCache<K, V> {
 
     private final String cacheName;
 
-    private final ConcurrentHashMap<K, V> localCache = new ConcurrentHashMap<>();
+    private final Map<K, V> localCache;
+
+    /**
+     * @param cacheName  the near cache name (for logging).
+     * @param concurrent {@code true} to back the local store with a {@link ConcurrentHashMap} (the near cache is
+     *                   read/written from more than one thread); {@code false} for a plain {@link HashMap}, valid
+     *                   only when a single thread (the queued cache client agent) owns every access.
+     */
+    public NearCacheInstance(String cacheName, boolean concurrent) {
+        this.cacheName = cacheName;
+        this.localCache = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+    }
 
     @Override
     public boolean containsKey(K key) {

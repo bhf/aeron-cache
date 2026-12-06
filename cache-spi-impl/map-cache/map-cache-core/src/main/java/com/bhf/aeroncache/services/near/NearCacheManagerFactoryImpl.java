@@ -6,7 +6,7 @@ import com.bhf.aeroncache.near.NearCacheManagerFactory;
 public class NearCacheManagerFactoryImpl implements NearCacheManagerFactory {
 
     @Override
-    public <V> NearCacheManager<V> createNearCacheManager() {
-        return new ConcurrentNearCacheManager<>();
+    public <V> NearCacheManager<V> createNearCacheManager(boolean concurrent) {
+        return new ConcurrentNearCacheManager<>(concurrent);
     }
 }

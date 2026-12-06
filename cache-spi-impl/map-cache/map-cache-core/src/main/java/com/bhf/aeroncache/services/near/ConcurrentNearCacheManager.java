@@ -6,18 +6,40 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.patch.JsonMergePatch;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
+/**
+ * Map-backed {@link NearCacheManager}. By default every store is a {@link ConcurrentHashMap}, since the near
+ * cache is written by the egress thread while HTTP worker threads read and prime it. When the queued cache
+ * client agent owns every near-cache access on its single thread, the {@code concurrent=false} variant backs
+ * the stores with plain {@link HashMap}s, dropping the concurrency overhead.
+ */
 @Log4j2
 public class ConcurrentNearCacheManager<V> implements NearCacheManager<V> {
 
-    private final ConcurrentMap<String, NearCacheInstance<String, V>> nearCacheMap = new ConcurrentHashMap<>();
+    private final boolean concurrent;
+    private final Map<String, NearCacheInstance<String, V>> nearCacheMap;
+
+    public ConcurrentNearCacheManager() {
+        this(true);
+    }
+
+    /**
+     * @param concurrent {@code true} to back the cache stores with {@link ConcurrentHashMap}s (accessed from more
+     *                   than one thread); {@code false} for plain {@link HashMap}s, valid only when a single thread
+     *                   (the queued cache client agent) owns every access.
+     */
+    public ConcurrentNearCacheManager(boolean concurrent) {
+        this.concurrent = concurrent;
+        this.nearCacheMap = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+    }
 
     @Override
     public void put(String cacheId, String key, V value) {
-        nearCacheMap.computeIfAbsent(cacheId, id -> new NearCacheInstance<>(id)).put(key, value);
+        nearCacheMap.computeIfAbsent(cacheId, id -> new NearCacheInstance<>(id, concurrent)).put(key, value);
     }
 
     @Override
@@ -69,7 +91,7 @@ public class ConcurrentNearCacheManager<V> implements NearCacheManager<V> {
      */
     @SuppressWarnings("unchecked")
     private void applyPatch(String cacheId, String itemKey, V patch) {
-        var instance = nearCacheMap.computeIfAbsent(cacheId, id -> new NearCacheInstance<>(id));
+        var instance = nearCacheMap.computeIfAbsent(cacheId, id -> new NearCacheInstance<>(id, concurrent));
         // Merge atomically against whatever value is held for the key at apply time. A plain get-then-put
         // would let a concurrent put (e.g. an HTTP worker thread priming the key from the source cache) land
         // between the read of the baseline and the write of the merged result, losing that update or merging
