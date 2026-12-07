@@ -13,25 +13,17 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.handlers.NoOpClusterSessionEventHandler;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
-import com.bhf.aeroncache.services.cache.CacheClientAgent;
 import com.bhf.aeroncache.services.cache.CacheClientExecutor;
 import com.bhf.aeroncache.services.cache.QueueInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cache.QueuedCacheClientAgent;
 import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
 import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
-import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
-import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import com.bhf.aeroncache.services.cache.subscription.NearCacheCoordinator;
-import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
-import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
-import com.bhf.aeroncache.services.cluster.ClusterClientAgent;
-import com.bhf.aeroncache.services.cluster.PreEncodedRingBufferInboundCacheRequestSource;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
-import com.bhf.aeroncache.services.cluster.impl.RBClusterMessagePublisher;
 import com.bhf.aeroncache.utils.*;
 import com.bhf.aeroncache.ws.config.WsIdleStrategies;
 import com.bhf.aeroncache.ws.bidi.BidiWsRouteHandler;
@@ -90,18 +82,10 @@ public class WebsocketApplication {
     private static final String NEAR_COUNTERS_API_PREFIX = "/api/v1/near/counters/";
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
-    private static final boolean PRE_ENCODE_CACHE_REQUESTS = false;
     // Queued cache client agent: inbound websocket work (subscribe/unsubscribe/commands/teardown and near
     // cache prime/stop/reads) is handed to the single agent thread as command objects via an executor, and
     // egress responses are decoded on that same thread off a ring buffer, so the subscription services, their
     // observers and the near cache are all touched by one thread and need no cross-thread synchronisation.
-    // TODO(queued-cache-client-agent): default true so the existing WS/bidi integration tests exercise the
-    // queued path; revisit before merge whether production should default on (HTTP already does).
-    private static final boolean USE_QUEUED_CLIENT_AGENT =
-            Boolean.parseBoolean(System.getProperty("USE_QUEUED_CLIENT_AGENT",
-                    System.getenv().getOrDefault("USE_QUEUED_CLIENT_AGENT", "true")));
-    /** The queued cache client agent is active, so a single thread owns every observer and near-cache access. */
-    private static final boolean QUEUED_AGENT = USE_QUEUED_CLIENT_AGENT && !PRE_ENCODE_CACHE_REQUESTS;
     private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
     private static final int MAX_COMMANDS_PER_CYCLE = 256;
     private static final int MAX_RESPONSES_PER_CYCLE = 256;
@@ -140,13 +124,12 @@ public class WebsocketApplication {
         nearCacheEnabled = Boolean.parseBoolean(System.getProperty("NEAR_CACHE_ENABLED",
                 System.getenv().getOrDefault("NEAR_CACHE_ENABLED", "false")));
         System.out.println("Near cache hydration enabled: " + nearCacheEnabled);
-        nearCacheManager = nearCacheEnabled ? newNearCacheManager(!QUEUED_AGENT) : null;
-        countersNearCacheManager = nearCacheEnabled ? newNearCacheManager(!QUEUED_AGENT) : null;
+        nearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
+        countersNearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
 
         var app = startHTTPServer(port);
 
         try {
-            ManyToOneRingBuffer rb = RingBufferUtils.buildRingbuffer(ClusterUtils.getConfiguredTermLength(16777216* TERM_SIZE_MULTIPLE));
             System.out.println("Starting AeronCache Cluster Interface");
 
             CacheClientFactory clientFactory = getCacheClientFactory();
@@ -159,59 +142,18 @@ public class WebsocketApplication {
             var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
 
-            final boolean queuedAgent = QUEUED_AGENT;
-
-            if (queuedAgent) {
-                // Inbound websocket work is handed to the agent as command objects via the executor; egress
-                // responses are copied onto a ring buffer the agent decodes. The subscription services publish
-                // directly to the cluster on the agent thread, so they (and the coordinator and routes) are
-                // wired after the connection is up (see the queued agent block below).
-                cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
-                final ManyToOneRingBuffer responseRb = RingBufferUtils.buildRingbuffer(
-                        ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
-                egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
-                        responseRb, WsIdleStrategies.clusterClientAgentIdleStrategy.get());
-                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-                client.setCountersCacheResponseDecoder(countersResponseDecoder);
-                responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
-            } else {
-                if (PRE_ENCODE_CACHE_REQUESTS) {
-                    // We encode the SBE messages before dropping them onto an Agrona RB for
-                    // sending directly to the cluster
-                    var requestPublisher = new RBClusterMessagePublisher(cache, rb,
-                            WsIdleStrategies.clusterMessagePublisherIdleStrategy.get(), cacheRequestEncoder);
-                    subscriptionService = new CacheSubscriptionRequestPublisher(requestPublisher, nearCacheManager);
-                } else {
-                    // Drop normalised cache requests onto an Agrona RB for encoding
-                    // to SBE on the Agent thread
-                    CacheRequestPublisher rbPublisher = new RBCacheRequestPublisher(rb);
-                    subscriptionService = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager);
-
-                    CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
-                    countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersRbPublisher, countersNearCacheManager);
-                }
-
-                client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-                client.setCacheResultsCallbacks(subscriptionService);
-                client.setCountersResultsCallbacks(countersSubscriptionService);
-                client.setCountersCacheResponseDecoder(countersResponseDecoder);
-                egressListener = client;
-
-                subscriptionService.registerMetrics(metricsRegistry, "cache");
-                if (countersSubscriptionService != null) {
-                    countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
-                }
-
-                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), WebsocketApplication::onReadyChanged,
-                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
-
-                setupCacheWsRouteHandlers(app);
-                setupCountersWsRouteHandlers(app);
-                setupBidiWsRouteHandler(app);
-                if (nearCacheEnabled) {
-                    setupNearCacheManagementRoutes(app);
-                }
-            }
+            // Inbound websocket work is handed to the agent as command objects via the executor; egress
+            // responses are copied onto a ring buffer the agent decodes. The subscription services publish
+            // directly to the cluster on the agent thread, so they (and the coordinator and routes) are
+            // wired after the connection is up (see the queued agent block below).
+            cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
+            final ManyToOneRingBuffer responseRb = RingBufferUtils.buildRingbuffer(
+                    ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
+            egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
+                    responseRb, WsIdleStrategies.clusterClientAgentIdleStrategy.get());
+            client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
+            client.setCountersCacheResponseDecoder(countersResponseDecoder);
+            responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
 
             var allHosts = System.getenv("CLUSTER_ADDRESSES");
             System.out.println("CLUSTER_ADDRESSES=" + allHosts);
@@ -262,45 +204,36 @@ public class WebsocketApplication {
             var cacheProtocolPublisher = new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder);
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
 
-            final org.agrona.concurrent.Agent agent;
-            if (queuedAgent) {
-                // The subscription services publish directly to the cluster on the agent thread. Every inbound
-                // websocket operation (subscribe/unsubscribe/commands/teardown and near prime/stop/reads) is
-                // marshalled onto the agent via the executor (see onAgentThread), and the near-cache update
-                // stream is decoded on the agent, so the subscription services, their observers and the near
-                // cache are single-threaded. Hydration replay is re-submitted to the agent in bounded chunks
-                // (setTaskRunner) so one large replay cannot head-of-line-block live dispatch or decode.
-                subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, false);
-                countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, false);
-                subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
-                countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
-                client.setCacheResultsCallbacks(subscriptionService);
-                client.setCountersResultsCallbacks(countersSubscriptionService);
-                subscriptionService.registerMetrics(metricsRegistry, "cache");
-                countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
+            // The subscription services publish directly to the cluster on the agent thread. Every inbound
+            // websocket operation (subscribe/unsubscribe/commands/teardown and near prime/stop/reads) is
+            // marshalled onto the agent via the executor (see onAgentThread), and the near-cache update
+            // stream is decoded on the agent, so the subscription services, their observers and the near
+            // cache are single-threaded. Hydration replay is re-submitted to the agent in bounded chunks
+            // (setTaskRunner) so one large replay cannot head-of-line-block live dispatch or decode.
+            subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, false);
+            countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, false);
+            subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+            countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+            client.setCacheResultsCallbacks(subscriptionService);
+            client.setCountersResultsCallbacks(countersSubscriptionService);
+            subscriptionService.registerMetrics(metricsRegistry, "cache");
+            countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
 
-                coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), WebsocketApplication::onReadyChanged,
-                        NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+            coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), WebsocketApplication::onReadyChanged,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
-                setupCacheWsRouteHandlers(app);
-                setupCountersWsRouteHandlers(app);
-                setupBidiWsRouteHandler(app);
-                if (nearCacheEnabled) {
-                    setupNearCacheManagementRoutes(app);
-                }
-
-                log.info("Using queued cache client agent for websocket service: single-threaded subscription services over an inbound command queue and a response ring buffer");
-                agent = new QueuedCacheClientAgent(cache,
-                        new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
-                        responseRingBufferSource, clusterClientAgentIdleStrategy,
-                        "AeronCache-QueuedCacheClient-Agent", true, true);
-            } else {
-                agent = PRE_ENCODE_CACHE_REQUESTS ?
-                        new ClusterClientAgent(cache, new PreEncodedRingBufferInboundCacheRequestSource(rb, cache),
-                                clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true) :
-                        new CacheClientAgent(cache, new RingBufferInboundCacheRequestSource(rb, cacheProtocolPublisher, countersProtocolPublisher),
-                                clusterClientAgentIdleStrategy, "AeronCache-CacheClient-Agent", true, true);
+            setupCacheWsRouteHandlers(app);
+            setupCountersWsRouteHandlers(app);
+            setupBidiWsRouteHandler(app);
+            if (nearCacheEnabled) {
+                setupNearCacheManagementRoutes(app);
             }
+
+            log.info("Using queued cache client agent for websocket service: single-threaded subscription services over an inbound command queue and a response ring buffer");
+            final org.agrona.concurrent.Agent agent = new QueuedCacheClientAgent(cache,
+                    new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
+                    responseRingBufferSource, clusterClientAgentIdleStrategy,
+                    "AeronCache-QueuedCacheClient-Agent", true, true);
 
             var errorHandler = new RethrowingErrorHandler();
             var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;
@@ -314,11 +247,13 @@ public class WebsocketApplication {
         return app.port();
     }
 
-    private static <V> NearCacheManager<V> newNearCacheManager(boolean concurrent) {
+    private static <V> NearCacheManager<V> newNearCacheManager() {
+        // The queued cache client agent is the only thread that touches the near cache, so it is always
+        // created non-concurrent.
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager(concurrent);
+                .createNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {
@@ -379,46 +314,33 @@ public class WebsocketApplication {
      * @param connected whether the backend cache connection is up.
      */
     private static void onRawConnectionChanged(boolean connected) {
-        if (cacheClientExecutor != null) {
-            // Queued agent: the near cache clear/re-prime and the ready-flag flip must run on the single agent
-            // thread. This callback can fire on the bootstrap thread (initial connect), the agent thread
-            // (reconnect during pollEgress/keepAlive) or an Aeron conductor thread (error-driven disconnect),
-            // so marshal it onto the agent. The initial connect's command simply queues and runs on the agent's
-            // first cycle, by which point the coordinator and cache are wired.
-            cacheClientExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
-            return;
-        }
-        coordinator.onConnectionChanged(cache, connected);
+        // The near cache clear/re-prime and the ready-flag flip must run on the single agent thread. This
+        // callback can fire on the bootstrap thread (initial connect), the agent thread (reconnect during
+        // pollEgress/keepAlive) or an Aeron conductor thread (error-driven disconnect), so marshal it onto the
+        // agent. The initial connect's command simply queues and runs on the agent's first cycle, by which
+        // point the coordinator and cache are wired.
+        cacheClientExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
     }
 
     /**
-     * Run inbound websocket work on the single cache client agent thread when the queued agent is active, so
-     * the subscription services and near cache are only ever touched there. The work is fire-and-forget: any
-     * response is sent back asynchronously to the websocket session from the agent thread, so the Jetty worker
-     * does not block. Without the queued agent the work runs inline on the calling thread.
+     * Run inbound websocket work on the single cache client agent thread, so the subscription services and
+     * near cache are only ever touched there. The work is fire-and-forget: any response is sent back
+     * asynchronously to the websocket session from the agent thread, so the Jetty worker does not block.
      *
      * @param task the inbound work to marshal onto the agent thread.
      */
     public static void onAgentThread(Runnable task) {
-        if (cacheClientExecutor != null) {
-            cacheClientExecutor.submit(task::run);
-        } else {
-            task.run();
-        }
+        cacheClientExecutor.submit(task::run);
     }
 
     /**
      * Run a near cache management request on the agent thread and block the calling Jetty worker until it
      * completes, so the synchronous HTTP response is produced on the agent thread (where the near cache lives).
-     * Without the queued agent the work runs inline. Mirrors the HTTP gateway's near cache route marshalling.
+     * Mirrors the HTTP gateway's near cache route marshalling.
      *
      * @param task the near cache management work to run on the agent thread.
      */
     private static void onAgentThreadBlocking(Runnable task) {
-        if (cacheClientExecutor == null) {
-            task.run();
-            return;
-        }
         var done = new CompletableFuture<Void>();
         cacheClientExecutor.submit(() -> {
             try {
