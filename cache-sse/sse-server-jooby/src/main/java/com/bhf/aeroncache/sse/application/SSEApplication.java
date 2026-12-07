@@ -56,8 +56,6 @@ import io.opentelemetry.api.trace.Span;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.IdleStrategy;
-import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -122,8 +120,6 @@ public class SSEApplication extends Jooby {
         tracingServiceName = System.getenv("OTEL_SERVICE_NAME");
         nearCacheEnabled = Boolean.parseBoolean(System.getenv().getOrDefault("NEAR_CACHE_ENABLED", "false"));
         System.out.println("Near cache hydration enabled: " + nearCacheEnabled);
-        nearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
-        countersNearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
 
         var boundPort = startHTTPServer(args, port);
         setupCacheConnection();
@@ -265,11 +261,8 @@ public class SSEApplication extends Jooby {
      * @param connected whether the backend cluster connection is now up.
      */
     private static void onRawConnectionChanged(boolean connected) {
-        // The near cache clear/re-prime and the ready-flag flip must run on the single agent thread. This
-        // callback can fire on the bootstrap thread (initial connect), the agent thread (reconnect during
-        // pollEgress/keepAlive) or an Aeron conductor thread (error-driven disconnect), so marshal it onto the
-        // agent. The initial connect's command simply queues and runs on the agent's first cycle, by which
-        // point the coordinator and cache are wired.
+        // Marshal onto the agent thread (this can fire from the bootstrap, agent or Aeron conductor thread) so
+        // the near cache clear/re-prime and the ready-flag flip stay single-threaded.
         cacheClientExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
     }
 
@@ -739,116 +732,130 @@ public class SSEApplication extends Jooby {
 
     private static void setupCacheConnection() {
         try {
-            System.out.println("Starting AeronCache Cluster Interface");
-
-            CacheClientFactory clientFactory = getCacheClientFactory();
-            var cacheRequestEncoder = clientFactory.getCacheRequestEncoder();
-            var responseDecoder = clientFactory.getCacheResponseDecoder();
-            var schemaDetailsProvider = clientFactory.getSchemaDetails();
-            var indexSupplier = clientFactory.getIndexSupplier();
-            var keySupplier = clientFactory.getKeySupplier();
-            var valueSupplier = clientFactory.getValueSupplier();
-            var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
-            var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
-
-            // Inbound SSE work is handed to the agent as command objects via the executor; egress responses
-            // are copied onto a ring buffer the agent decodes. The subscription services publish directly to
-            // the cluster on the agent thread, so they (and the coordinator) are wired after the connection
-            // is up (see the queued agent block below).
-            cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
-            final ManyToOneRingBuffer responseRb = RingBufferUtils.buildRingbuffer(
-                    ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
-            egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
-                    responseRb, SSEIdleStrategies.clusterClientAgentIdleStrategy.get());
-            client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-            client.setCountersCacheResponseDecoder(countersResponseDecoder);
-            responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
-
-            var allHosts = System.getenv("CLUSTER_ADDRESSES");
-            System.out.println("CLUSTER_ADDRESSES=" + allHosts);
-
-            var egressIP = DNSUtils.getThisHostName();
-            var hostArray = allHosts!=null ? List.of(allHosts.split(",")) : List.of("localhost");
-            var ingressEndpoints = ClusterUtils.ingressEndpoints(hostArray);
-
-            System.out.println("Awaiting DNS Resolution");
-            for (int i = 0; i < hostArray.size(); i++) {
-                DNSUtils.awaitDnsResolution(hostArray, i);
-            }
-
-            System.out.println("DNS Resolution Complete. Building cluster connection now.");
-            var launchEmbeddedStr = System.getenv("LAUNCH_EMBEDDED");
-            boolean launchEmbedded = launchEmbeddedStr == null || Boolean.parseBoolean(launchEmbeddedStr);
-            if (launchEmbedded) {
-                mediaDriver = ClusterUtils.launchEmbeddedMediaDriver();
-            }
-
-            final Aeron.Context aeronCtx = new Aeron.Context();
-            if (launchEmbedded) {
-                aeronCtx.aeronDirectoryName(mediaDriver.aeronDirectoryName());
-            } else {
-                String externalAeronDir = System.getenv("AERON_DIR");
-                if (externalAeronDir != null) {
-                    aeronCtx.aeronDirectoryName(externalAeronDir);
-                }
-            }
-
-            var cacheMode = System.getenv("CACHE_MODE");
-            CLUSTERED_MODE = cacheMode == null || cacheMode.toUpperCase().equals("RAFT");
-
-            System.out.println("Cache mode: " + cacheMode + ", using clustered mode: " + CLUSTERED_MODE);
-
-            if (CLUSTERED_MODE) {
-                buildClusterConnection(egressIP, ingressEndpoints, aeronCtx.aeronDirectoryName());
-            } else {
-                final Aeron aeron = Aeron.connect(aeronCtx);
-                buildUnclusteredConnection(aeron);
-            }
-
-            System.out.println("Building cluster agent for SSE service");
-            var clusterClientAgentIdleStrategy = SSEIdleStrategies.clusterClientAgentIdleStrategy.get();
-            var clusterMessagePublisherIdleStrategy = SSEIdleStrategies.clusterMessagePublisherIdleStrategy.get();
-
-            var cacheProtocolPublisher = new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder);
-            var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
-
-            // The subscription services publish directly to the cluster on the agent thread. Every inbound
-            // SSE operation (subscribe/teardown and near prime/stop/reads) is marshalled onto the agent via
-            // the executor (see onAgentThread), and the near-cache update stream is decoded on the agent, so
-            // the subscription services, their observers and the near cache are single-threaded. Hydration
-            // replay is re-submitted to the agent in bounded chunks (setTaskRunner) so one large replay
-            // cannot head-of-line-block live dispatch or decode.
-            subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, false);
-            countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, false);
-            subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
-            countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
-            client.setCacheResultsCallbacks(subscriptionService);
-            client.setCountersResultsCallbacks(countersSubscriptionService);
-            subscriptionService.registerMetrics(metricsRegistry, "cache");
-            countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
-
-            coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), SSEApplication::onReadyChanged,
-                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
-
-            log.info("Using queued cache client agent for SSE service: single-threaded subscription services over an inbound command queue and a response ring buffer");
-            final org.agrona.concurrent.Agent agent = new QueuedCacheClientAgent(cache,
-                    new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE),
-                    responseRingBufferSource, clusterClientAgentIdleStrategy,
-                    "AeronCache-QueuedCacheClient-Agent", true, true);
-
-            var errorHandler = new RethrowingErrorHandler();
-            var errorCounter = (org.agrona.concurrent.status.AtomicCounter) null;
-            final IdleStrategy agentRunnerIdleStrategy = SSEIdleStrategies.agentRunnerIdleStrategy.get();
-            agentRunner = new AgentRunner(agentRunnerIdleStrategy, errorHandler, errorCounter, agent);
-            AgentRunner.startOnThread(agentRunner);
+            var clientFactory = getCacheClientFactory();
+            buildQueuedCacheClient(clientFactory);
+            connectToCluster();
+            wireSubscriptionServices(clientFactory);
+            startQueuedAgent();
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
     }
 
+    /**
+     * Build the queued cache client: the inbound command executor, the response ring buffer the agent decodes
+     * off its own thread, and the egress listener that copies raw cluster messages onto it. The near cache
+     * stores are created here too (when enabled), ready to be wired in once the connection is up.
+     */
+    private static void buildQueuedCacheClient(CacheClientFactory clientFactory) {
+        if (nearCacheEnabled) {
+            nearCacheManager = newNearCacheManager();
+            countersNearCacheManager = newNearCacheManager();
+        }
+
+        cacheClientExecutor = new CacheClientExecutor(CACHE_CLIENT_QUEUE_CAPACITY);
+        var responseRingBuffer = RingBufferUtils.buildRingbuffer(
+                ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
+        egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
+                responseRingBuffer, SSEIdleStrategies.clusterClientAgentIdleStrategy.get());
+        client = new AeronCacheClusterListener(clientFactory.getCacheResponseDecoder(), clientFactory.getSchemaDetails(),
+                clientFactory.getIndexSupplier(), clientFactory.getKeySupplier(), clientFactory.getValueSupplier());
+        client.setCountersCacheResponseDecoder(clientFactory.getCountersResponseDecoder());
+        responseRingBufferSource = new ResponseRingBufferSource(responseRingBuffer, client, MAX_RESPONSES_PER_CYCLE);
+    }
+
+    /**
+     * Resolve the cluster endpoints, await DNS, decide clustered vs unclustered mode and open the backend
+     * connection, leaving the live connection in {@link #cache}.
+     */
+    private static void connectToCluster() {
+        var allHosts = System.getenv("CLUSTER_ADDRESSES");
+        System.out.println("CLUSTER_ADDRESSES=" + allHosts);
+
+        var egressIP = DNSUtils.getThisHostName();
+        var hostArray = allHosts != null ? List.of(allHosts.split(",")) : List.of("localhost");
+        var ingressEndpoints = ClusterUtils.ingressEndpoints(hostArray);
+
+        System.out.println("Awaiting DNS Resolution");
+        for (int i = 0; i < hostArray.size(); i++) {
+            DNSUtils.awaitDnsResolution(hostArray, i);
+        }
+        System.out.println("DNS Resolution Complete. Building cluster connection now.");
+
+        var cacheMode = System.getenv("CACHE_MODE");
+        CLUSTERED_MODE = cacheMode == null || cacheMode.toUpperCase().equals("RAFT");
+        System.out.println("Cache mode: " + cacheMode + ", using clustered mode: " + CLUSTERED_MODE);
+
+        var aeronContext = resolveAeronContext();
+        if (CLUSTERED_MODE) {
+            buildClusterConnection(egressIP, ingressEndpoints, aeronContext.aeronDirectoryName());
+        } else {
+            buildUnclusteredConnection(Aeron.connect(aeronContext));
+        }
+    }
+
+    /**
+     * Build the Aeron context, launching the embedded media driver unless an external Aeron directory is
+     * configured via {@code AERON_DIR}.
+     */
+    private static Aeron.Context resolveAeronContext() {
+        var launchEmbeddedStr = System.getenv("LAUNCH_EMBEDDED");
+        var launchEmbedded = launchEmbeddedStr == null || Boolean.parseBoolean(launchEmbeddedStr);
+        if (launchEmbedded) {
+            mediaDriver = ClusterUtils.launchEmbeddedMediaDriver();
+        }
+
+        var aeronContext = new Aeron.Context();
+        if (launchEmbedded) {
+            aeronContext.aeronDirectoryName(mediaDriver.aeronDirectoryName());
+        } else {
+            var externalAeronDir = System.getenv("AERON_DIR");
+            if (externalAeronDir != null) {
+                aeronContext.aeronDirectoryName(externalAeronDir);
+            }
+        }
+        return aeronContext;
+    }
+
+    /**
+     * Wire the subscription services that run on the agent thread (cache and counters) and their reconnect
+     * coordinator. The SSE routes themselves are registered in the Jooby instance initializer.
+     */
+    private static void wireSubscriptionServices(CacheClientFactory clientFactory) {
+        var publisherIdleStrategy = SSEIdleStrategies.clusterMessagePublisherIdleStrategy.get();
+        var cacheProtocolPublisher = new ClusterMessagePublisher(cache, publisherIdleStrategy, clientFactory.getCacheRequestEncoder());
+        var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, publisherIdleStrategy, clientFactory.getCountersRequestEncoder());
+
+        subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, false);
+        countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, false);
+        subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+        countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
+        client.setCacheResultsCallbacks(subscriptionService);
+        client.setCountersResultsCallbacks(countersSubscriptionService);
+        subscriptionService.registerMetrics(metricsRegistry, "cache");
+        countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
+
+        coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), SSEApplication::onReadyChanged,
+                NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * Start the single queued cache client agent on its own thread. It drains inbound commands from the
+     * executor queue and decodes egress responses off the ring buffer, so one thread owns the subscription
+     * services and the near cache.
+     */
+    private static void startQueuedAgent() {
+        var inboundSource = new QueueInboundCacheRequestSource(cacheClientExecutor, MAX_COMMANDS_PER_CYCLE);
+        var agent = new QueuedCacheClientAgent(cache, inboundSource, responseRingBufferSource,
+                SSEIdleStrategies.clusterClientAgentIdleStrategy.get(), "AeronCache-QueuedCacheClient-Agent", true, true);
+
+        log.info("Using queued cache client agent for SSE service: single-threaded subscription services over an inbound command queue and a response ring buffer");
+        agentRunner = new AgentRunner(SSEIdleStrategies.agentRunnerIdleStrategy.get(), new RethrowingErrorHandler(), null, agent);
+        AgentRunner.startOnThread(agentRunner);
+    }
+
     private static <V> NearCacheManager<V> newNearCacheManager() {
-        // The queued cache client agent is the only thread that touches the near cache, so it is always
-        // created non-concurrent.
+        // One agent thread owns the near cache, so it is created non-concurrent.
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
