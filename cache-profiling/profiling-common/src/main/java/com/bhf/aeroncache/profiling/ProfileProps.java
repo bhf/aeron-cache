@@ -30,4 +30,9 @@ public final class ProfileProps {
         var raw = System.getProperty(name);
         return (raw == null || raw.isBlank()) ? dflt : Boolean.parseBoolean(raw.trim());
     }
+
+    public static double doubleProp(String name, double dflt) {
+        var raw = System.getProperty(name);
+        return (raw == null || raw.isBlank()) ? dflt : Double.parseDouble(raw.trim());
+    }
 }
