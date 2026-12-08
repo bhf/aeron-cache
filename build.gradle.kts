@@ -107,9 +107,17 @@ subprojects {
             }
         }
 
+        if (project.path.startsWith(":cache-profiling:")) {
+            // Gateway-profiling suites stand up a backend, media driver and a forked gateway just like the
+            // integration suites, so they are off unless -PskipIntegrationTests=false (the "Gateway Profiling"
+            // workflow sets it); the default push/PR unit-test run skips them.
+            enabled = !skipIntegrationTests
+        }
+
         if (project.path.startsWith(":cache-integration:clustered:") ||
             project.path.startsWith(":cache-integration:ephemeral:") ||
             project.path.startsWith(":cache-integration:soak:") ||
+            project.path.startsWith(":cache-profiling:") ||
             project.path == ":cache-integration:gateway-integration-tests") {
             maxParallelForks = 1
             usesService(testLock)
