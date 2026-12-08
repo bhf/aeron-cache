@@ -1,0 +1,184 @@
+package com.bhf.aeroncache.profiling.aerongw;
+
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.messages.OperationStatus;
+import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import io.aeron.Aeron;
+import org.agrona.CloseHelper;
+import org.agrona.concurrent.AgentRunner;
+import org.agrona.concurrent.SleepingMillisIdleStrategy;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+
+/**
+ * A lean, profiling-tuned binary Aeron load driver for the transport gateway. It is a pure {@link GatewayClient}
+ * (SBE over Aeron, the same path the soaks use) that connects to the gateway child JVM over the shared external
+ * media driver, creates caches, then drives a steady, rate-paced mix of writes ({@code addEntry} with a changing
+ * value) and reads ({@code getEntry}) so the gateway continuously exercises its ingress decode, backend
+ * round-trips and near-cache reads. Unlike {@link com.bhf.aeroncache.profiling.MutationGateway} it does NOT host
+ * the gateway: the gateway under profile is a separate process, so nothing here lands in its profile.
+ */
+final class AeronGatewayLoadDriver implements AutoCloseable {
+
+    private static final Logger log = LogManager.getLogger(AeronGatewayLoadDriver.class);
+
+    private static final String REQUEST_ENDPOINT = "localhost:7075";
+    private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
+    private static final int REQUEST_STREAM_ID = 100;
+    private static final int RESPONSE_STREAM_ID = 101;
+
+    private final CommandResponseListener listener = new CommandResponseListener();
+    private final AtomicLong correlation = new AtomicLong();
+    private final AtomicLong completed = new AtomicLong();
+
+    private Aeron aeron;
+    private GatewayClient client;
+    private AgentRunner runner;
+
+    /** Connect the binary client to the gateway over the shared media driver at {@code aeronDir}. */
+    AeronGatewayLoadDriver connect(String aeronDir, long connectTimeoutSeconds) {
+        aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
+        client = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
+                RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listener);
+        runner = new AgentRunner(new SleepingMillisIdleStrategy(1), Throwable::printStackTrace, null, client);
+        AgentRunner.startOnThread(runner);
+
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(connectTimeoutSeconds);
+        while (!client.isConnected()) {
+            client.getStats(next());
+            LockSupport.parkNanos(100_000_000L);
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("Load driver client not connected within "
+                        + connectTimeoutSeconds + "s");
+            }
+        }
+        log.info("Aeron gateway load driver connected");
+        return this;
+    }
+
+    /** Create {@code cacheCount} caches, blocking on each acknowledgement so the drive phase has real caches. */
+    void setupCaches(int cacheCount, long timeoutSeconds) {
+        for (int i = 0; i < cacheCount; i++) {
+            var corr = next();
+            client.createCache(corr, cacheId(i));
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            while (listener.responses.remove(corr) == null) {
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("Timed out creating cache " + cacheId(i));
+                }
+                LockSupport.parkNanos(5_000_000L);
+            }
+        }
+        // Stop retaining command responses so the steady write load does not accumulate them.
+        listener.capture = false;
+        listener.responses.clear();
+    }
+
+    /**
+     * Drive a rate-paced read/write mix for {@code seconds}. {@code readRatio} is the fraction of requests that
+     * are reads ({@code getEntry}); the rest are writes ({@code addEntry}) of a changing value so overwrites are
+     * real changes. Returns the number of requests issued.
+     */
+    long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond, double readRatio) {
+        var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
+        var start = System.nanoTime();
+        var deadline = start + TimeUnit.SECONDS.toNanos(seconds);
+        var completedAtStart = completed.get();
+        long next = start;
+        long issued = 0;
+        while (System.nanoTime() < deadline) {
+            var cacheId = cacheId((int) (issued % cacheCount));
+            var key = "k" + (issued % keySpace);
+            if (ThreadLocalRandom.current().nextDouble() < readRatio) {
+                offer(() -> client.getEntry(next(), cacheId, key));
+            } else {
+                var value = value(valueSizeBytes, issued);
+                offer(() -> client.addEntry(next(), cacheId, key, value, 0L));
+            }
+            issued++;
+            if (intervalNanos > 0) {
+                next += intervalNanos;
+                var sleep = next - System.nanoTime();
+                if (sleep > 0) {
+                    LockSupport.parkNanos(sleep);
+                }
+            }
+        }
+        log.info("Issued {} requests in {}s ({}/s target, readRatio {}); {} responses observed",
+                issued, seconds, ratePerSecond, readRatio, completed.get() - completedAtStart);
+        return issued;
+    }
+
+    /** Best-effort offer: a few retries absorb transient backpressure without blocking the target rate. */
+    private void offer(java.util.function.LongSupplier op) {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            if (op.getAsLong() >= 0) {
+                return;
+            }
+            LockSupport.parkNanos(1_000_000L);
+        }
+    }
+
+    private static String value(int valueSizeBytes, long sequence) {
+        if (valueSizeBytes <= 0) {
+            return "{\"v\":" + sequence + "}";
+        }
+        return "{\"v\":\"" + "x".repeat(valueSizeBytes) + "\",\"n\":" + sequence + "}";
+    }
+
+    private String next() {
+        return "l" + correlation.incrementAndGet();
+    }
+
+    private static String cacheId(int i) {
+        return "profaeron-" + i;
+    }
+
+    @Override
+    public void close() {
+        CloseHelper.quietClose(runner);
+        CloseHelper.quietClose(aeron);
+    }
+
+    /** Captures command-response statuses by correlation id during the create phase; counts responses as observed work. */
+    private final class CommandResponseListener implements GatewayClientListener {
+
+        private final Map<String, OperationStatus> responses = new ConcurrentHashMap<>();
+        private volatile boolean capture = true;
+
+        @Override
+        public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
+            completed.incrementAndGet();
+            if (capture && correlationId != null) {
+                responses.put(correlationId, status);
+            }
+        }
+
+        @Override
+        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+            completed.incrementAndGet();
+        }
+
+        @Override
+        public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
+        }
+
+        @Override
+        public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+        }
+
+        @Override
+        public void onError(String correlationId, OperationStatus status, String message) {
+        }
+    }
+}
