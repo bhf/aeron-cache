@@ -114,7 +114,6 @@ public abstract class AbstractStreamingGatewayProfileTest {
             }
             CloseHelper.quietClose(mutation);
             CloseHelper.quietClose(backend);
-            CloseHelper.quietClose(mediaDriver);
         }
     }
 
