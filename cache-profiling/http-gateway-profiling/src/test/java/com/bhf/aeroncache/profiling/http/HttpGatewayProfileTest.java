@@ -94,7 +94,8 @@ class HttpGatewayProfileTest {
                 gateway.close();
             }
             CloseHelper.quietClose(backend);
-            CloseHelper.quietClose(mediaDriver);
+            // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown); closing it here races
+            // still-live Aeron client conductors, whose default error handler calls System.exit(255).
         }
     }
 }
