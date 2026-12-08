@@ -14,13 +14,13 @@ import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseMapObservers;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -44,8 +44,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         extends ObservingCacheRequestPublisher<I, K, V, String, String, String>
         implements GatewayStatusHandler, GatewaySubscriptions {
 
-    private final Map<String, List<KeyFilteredConsumer>> cacheSubscriptions = new ConcurrentHashMap<>();
-    private final Set<String> clusterSubscriptionKeys = ConcurrentHashMap.newKeySet();
+    private final boolean concurrent;
+    private final Map<String, List<KeyFilteredConsumer>> cacheSubscriptions;
+    private final Set<String> clusterSubscriptionKeys;
     private final GatewayStreamUpdate streamUpdate = new GatewayStreamUpdate();
     private final GatewayNearCacheCoordinator nearCache;
 
@@ -62,9 +63,29 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      */
     public GatewaySubscriptionPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
                                         String nearCacheSessionId) {
-        super(rbPublisher);
+        this(rbPublisher, nearCacheManager, nearCacheSessionId, true);
+    }
+
+    /**
+     * @param nearCacheManager   the local near cache to warm and hydrate from, or {@code null} to disable.
+     * @param nearCacheSessionId the near cache session id (required when {@code nearCacheManager} is non-null).
+     * @param concurrent         {@code true} for thread-safe subscription/observer bookkeeping (registration and
+     *                           resolution on different threads); {@code false} when a single agent thread owns
+     *                           every access, which drops the concurrency overhead.
+     */
+    public GatewaySubscriptionPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
+                                        String nearCacheSessionId, boolean concurrent) {
+        super(rbPublisher, new CacheResponseMapObservers<>(concurrent));
+        this.concurrent = concurrent;
+        this.cacheSubscriptions = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+        this.clusterSubscriptionKeys = concurrent ? ConcurrentHashMap.newKeySet() : new HashSet<>();
         this.nearCache = new GatewayNearCacheCoordinator(nearCacheManager, nearCacheSessionId,
-                nearCacheSubscriptions());
+                nearCacheSubscriptions(), concurrent);
+    }
+
+    /** A new, empty subscriber list for a cache: lock-free when shared across threads, plain otherwise. */
+    private List<KeyFilteredConsumer> newSubscriberList() {
+        return concurrent ? new CopyOnWriteArrayList<>() : new ArrayList<>();
     }
 
     public GatewayNearCacheCoordinator nearCache() {
@@ -265,9 +286,11 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     }
 
     private static Runnable runOnce(Runnable delegate) {
-        var done = new AtomicBoolean(false);
+        // A once guard, not a concurrency primitive: created and run only on the single gateway agent thread.
+        var done = new boolean[1];
         return () -> {
-            if (done.compareAndSet(false, true)) {
+            if (!done[0]) {
+                done[0] = true;
                 delegate.run();
             }
         };
@@ -314,7 +337,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             var subscriber = new KeyFilteredConsumer(request.sessionId(), keys.isEmpty() ? null : keys,
                     generatePatch, updates);
             cacheSubscriptions.compute(cacheId, (id, subscribers) -> {
-                var current = (subscribers == null) ? new CopyOnWriteArrayList<KeyFilteredConsumer>() : subscribers;
+                var current = (subscribers == null) ? newSubscriberList() : subscribers;
                 onRegistered.accept(id, keys);
                 current.add(subscriber);
                 return current;
@@ -356,8 +379,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                                               GatewaySessionSink egress, Consumer<Boolean> onSnapshotComplete) {
         log.info("Sending request to cluster to subscribe to caches {}, keys {}, modes {}",
                 batch.cacheIds(), batch.keys(), batch.modes());
-        var acked = new AtomicBoolean(false);
-        var completed = new AtomicBoolean(false);
+        // Once guards for the single result callback, which fires per result batch on the agent thread only.
+        var acked = new boolean[1];
+        var completed = new boolean[1];
         sendCacheSubscribe(requestId, batch.cacheIds(), batch.keys(), batch.modes(), sendSnapshot, result -> {
             var status = result.getStatus();
             var confirmed = (status == CacheOperationStatus.SUCCESS
@@ -368,12 +392,14 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             } else if (status == CacheOperationStatus.DUPLICATE_SUBSCRIPTION) {
                 log.warn("Duplicate subscription to caches {}", batch.cacheIds());
             }
-            if (confirmed && acked.compareAndSet(false, true)) {
+            if (confirmed && !acked[0]) {
+                acked[0] = true;
                 egress.ack().run();
             }
             streamSnapshotEntries(result, requestId, egress.updates());
             var isLastResult = (status != CacheOperationStatus.SUCCESS) || result.isEob();
-            if (isLastResult && completed.compareAndSet(false, true)) {
+            if (isLastResult && !completed[0]) {
+                completed[0] = true;
                 onSnapshotComplete.accept(status == CacheOperationStatus.SUCCESS);
             }
         });
@@ -407,7 +433,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
     @Override
     public void handleClosed(AeronCache cluster, String requestId, String sessionId) {
-        for (var cacheId : cacheSubscriptions.keySet()) {
+        // Copy the key set: removeSubscriber drops a cache's entry via computeIfPresent when its last subscriber
+        // goes, which would be a ConcurrentModificationException while iterating a plain (non-concurrent) map.
+        for (var cacheId : new ArrayList<>(cacheSubscriptions.keySet())) {
             removeSubscriber(requestId, sessionId, cacheId);
         }
         publishSubscriptionMetrics();
@@ -429,12 +457,12 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      * @return true if the session was subscribed to the cache.
      */
     private boolean removeSubscriber(String requestId, String sessionId, String cacheId) {
-        var removed = new AtomicBoolean(false);
+        var removed = new boolean[1];
         cacheSubscriptions.computeIfPresent(cacheId, (id, subscribers) -> {
             if (!subscribers.removeIf(subscriber -> subscriber.getId().equals(sessionId))) {
                 return subscribers;
             }
-            removed.set(true);
+            removed[0] = true;
             log.info("Removed gateway session {} subscription to cacheId {}", sessionId, id);
             if (!subscribers.isEmpty()) {
                 return subscribers;
@@ -444,7 +472,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             sendCacheUnsubscribeRequest(requestId, id);
             return null;
         });
-        return removed.get();
+        return removed[0];
     }
 
     private void forgetClusterSubscriptions(String cacheId) {
