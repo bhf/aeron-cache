@@ -17,6 +17,11 @@ dependencies {
 
     api(project(":cache-common"))
     api(project(":cache-cluster"))
+
+    // Streaming gateways are read-only: their mutation path is the binary Aeron GatewayClient driving an SBE
+    // GatewayApplication, both hosted (unprofiled) in the orchestrator. Needed by MutationGateway.
+    api(project(":cache-aeron-gateway:aeron-gateway-client"))
+    api(project(":cache-aeron-gateway:aeron-gateway-server"))
 }
 
 tasks.withType<JavaCompile>().configureEach {

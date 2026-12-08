@@ -64,3 +64,5 @@ include("cache-integration:microbenchmarks")
 
 include("cache-profiling:profiling-common")
 include("cache-profiling:bidi-ws-gateway-profiling")
+include("cache-profiling:streaming-ws-gateway-profiling")
+include("cache-profiling:sse-gateway-profiling")
