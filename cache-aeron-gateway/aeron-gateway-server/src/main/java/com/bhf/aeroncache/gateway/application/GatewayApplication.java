@@ -4,12 +4,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.bhf.aeroncache.gateway.services.near.GatewayNearCacheCoordinator;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.gateway.codec.GatewayResponseWriter;
@@ -24,13 +25,12 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.ReconnectingAeronCache;
 import com.bhf.aeroncache.services.near.NearCacheReconnectCoordinator;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
+import com.bhf.aeroncache.handlers.NoOpClusterSessionEventHandler;
 import com.bhf.aeroncache.services.cache.AeronCacheClusterListener;
-import com.bhf.aeroncache.services.cache.CacheClientAgent;
-import com.bhf.aeroncache.services.cache.RingBufferInboundCacheRequestSource;
-import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.CacheClientExecutor;
 import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
-import com.bhf.aeroncache.services.cache.impl.RBCacheRequestPublisher;
-import com.bhf.aeroncache.services.cache.impl.RBCountersRequestPublisher;
+import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
+import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import com.bhf.aeroncache.transport.TransportMedia;
@@ -44,6 +44,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import lombok.extern.log4j.Log4j2;
@@ -57,12 +58,10 @@ import lombok.extern.log4j.Log4j2;
  * and streaming updates over Aeron response channels ({@code control-mode=response}),
  * giving a single low latency, bidirectional endpoint.
  * <p>
- * Two agents run:
- * <ul>
- *     <li>{@link CacheClientAgent} - drains the request ring buffer and talks to the cluster.</li>
- *     <li>{@link GatewayIngressAgent} - the client facing Aeron endpoint.</li>
- * </ul>
- * A small HTTP server exposes liveness/readiness/prometheus for orchestration.
+ * A single {@link GatewayAgent} runs: it polls the client-facing Aeron endpoint ({@link GatewayIngressAgent}),
+ * talks to the backend, and decodes backend responses off a response ring buffer, so one thread owns the near
+ * cache, the response observers and the subscription fan-out map. A small HTTP server exposes
+ * liveness/readiness/prometheus for orchestration.
  */
 @Log4j2
 public class GatewayApplication {
@@ -89,6 +88,10 @@ public class GatewayApplication {
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
     private static NearCacheReconnectCoordinator coordinator;
     public static final int TERM_SIZE_MULTIPLE = 4;
+    /** Most egress response messages decoded off the response ring buffer per duty cycle. */
+    private static final int MAX_RESPONSES_PER_CYCLE = 256;
+    /** Capacity of the control-plane command queue (HTTP near-cache management, reconnect). */
+    private static final int CONTROL_QUEUE_CAPACITY = 64 * 1024;
 
     private static AeronCache cache;
     private static AeronCacheClusterListener client;
@@ -99,8 +102,12 @@ public class GatewayApplication {
     private static boolean nearCacheEnabled;
     private static MediaDriver mediaDriver;
     private static Aeron gatewayAeron;
-    private static AgentRunner clusterAgentRunner;
-    private static AgentRunner ingressAgentRunner;
+    // The single gateway agent: one thread owns ingress decode, backend request/egress and the response ring
+    // buffer decode, so the near cache, observers and subscription maps are single-writer.
+    private static RingBufferAeronCacheClusterListener egressListener;
+    private static ResponseRingBufferSource responseRingBufferSource;
+    private static CacheClientExecutor controlExecutor;
+    private static AgentRunner gatewayAgentRunner;
     private static GatewayIngressAgent ingressAgent;
     private static boolean clusteredMode;
 
@@ -162,8 +169,6 @@ public class GatewayApplication {
         var app = startHTTPServer(httpPort);
 
         try {
-            ManyToOneRingBuffer rb = RingBufferUtils.buildRingbuffer(ClusterUtils.getConfiguredTermLength(16777216* TERM_SIZE_MULTIPLE));
-
             CacheClientFactory clientFactory = getCacheClientFactory();
             var cacheRequestEncoder = clientFactory.getCacheRequestEncoder();
             var responseDecoder = clientFactory.getCacheResponseDecoder();
@@ -174,28 +179,24 @@ public class GatewayApplication {
             var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
 
-            CacheRequestPublisher rbPublisher = new RBCacheRequestPublisher(rb);
-            cacheSubs = new GatewaySubscriptionPublisher(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID);
+            clusteredMode = useClusteredMode;
+            log.info("Clustered mode: {}", clusteredMode);
 
-            CacheRequestPublisher<String, String, Long> countersRbPublisher = new RBCountersRequestPublisher(rb);
-            countersSubs = new GatewaySubscriptionPublisher(countersRbPublisher, countersNearCacheManager, NEAR_COUNTERS_CACHE_SESSION_ID);
+            var clusterMessagePublisherIdleStrategy = clusteredMode ? GatewayIdleStrategies.clusterMessagePublisherIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
+            var egressListenerIdleStrategy = clusteredMode ? GatewayIdleStrategies.clusterClientAgentIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
+
+            // The response ring buffer: raw egress frames are copied in by the egress listener (on this agent's
+            // pollEgress when clustered, on the ephemeral connector's own thread otherwise) and decoded off it on
+            // the single gateway agent thread, so observers and the near cache stay single-writer in both modes.
+            var responseRb = RingBufferUtils.buildRingbuffer(ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
+            egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(), responseRb,
+                    egressListenerIdleStrategy);
 
             client = new AeronCacheClusterListener(responseDecoder, schemaDetailsProvider, indexSupplier, keySupplier, valueSupplier);
-            client.setCacheResultsCallbacks(cacheSubs);
-            client.setCountersResultsCallbacks(countersSubs);
             client.setCountersCacheResponseDecoder(countersResponseDecoder);
+            responseRingBufferSource = new ResponseRingBufferSource(responseRb, client, MAX_RESPONSES_PER_CYCLE);
 
-            coordinator = new NearCacheReconnectCoordinator(
-                    List.<NearCacheReprimer>of(cacheSubs.nearCache(), countersSubs.nearCache()),
-                    GatewayApplication::onReadyChanged,
-                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
-
-            // The near cache management routes need the subscription publishers, which are created after the
-            // HTTP health server is started, so they are registered on the running server here (Javalin
-            // supports adding routes after start), mirroring the WS/SSE interfaces.
-            if (nearCacheEnabled) {
-                setupNearCacheManagementRoutes(app);
-            }
+            controlExecutor = new CacheClientExecutor(CONTROL_QUEUE_CAPACITY);
 
             var allHosts = System.getenv("CLUSTER_ADDRESSES");
             log.info("CLUSTER_ADDRESSES={}", allHosts);
@@ -230,9 +231,6 @@ public class GatewayApplication {
             }
             gatewayAeronDirectoryName = aeronCtx.aeronDirectoryName();
 
-            clusteredMode = useClusteredMode;
-            log.info("Clustered mode: {}", clusteredMode);
-
             if (clusteredMode) {
                 buildClusterConnection(egressIP, ingressEndpoints, aeronCtx.aeronDirectoryName());
             } else {
@@ -240,19 +238,30 @@ public class GatewayApplication {
                 buildUnclusteredConnection(aeron);
             }
 
-            var clusterClientAgentIdleStrategy = clusteredMode ? GatewayIdleStrategies.clusterClientAgentIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
-            var clusterMessagePublisherIdleStrategy = clusteredMode ? GatewayIdleStrategies.clusterMessagePublisherIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
-            var agentRunnerIdleStrategy = clusteredMode ? GatewayIdleStrategies.agentRunnerIdleStrategy.get() : GatewayIdleStrategies.unclusteredIdleStrategy.get();
-
+            // The subscription publishers talk to the backend directly on the agent thread (no request ring
+            // buffer: the agent decodes a request, registers its observer and offers it to the backend all on one
+            // thread), so they are built after the connection and wrap the cluster message publishers. They own a
+            // non-concurrent observer store, subscription map and near cache since one thread owns every access.
+            var cacheProtocolPublisher = new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder);
             var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, clusterMessagePublisherIdleStrategy, countersRequestEncoder);
-            var inboundRequestSource = new RingBufferInboundCacheRequestSource(rb,
-                    new ClusterMessagePublisher(cache, clusterMessagePublisherIdleStrategy, cacheRequestEncoder),
-                    countersProtocolPublisher);
-            var agent = new CacheClientAgent(cache, inboundRequestSource, clusterClientAgentIdleStrategy,
-                    "AeronCache-CacheClient-Agent", true, true);
 
-            clusterAgentRunner = new AgentRunner(agentRunnerIdleStrategy, new RethrowingErrorHandler(), null, agent);
-            AgentRunner.startOnThread(clusterAgentRunner);
+            cacheSubs = new GatewaySubscriptionPublisher(cacheProtocolPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID, false);
+            countersSubs = new GatewaySubscriptionPublisher(countersProtocolPublisher, countersNearCacheManager, NEAR_COUNTERS_CACHE_SESSION_ID, false);
+
+            client.setCacheResultsCallbacks(cacheSubs);
+            client.setCountersResultsCallbacks(countersSubs);
+
+            coordinator = new NearCacheReconnectCoordinator(
+                    List.<NearCacheReprimer>of(cacheSubs.nearCache(), countersSubs.nearCache()),
+                    GatewayApplication::onReadyChanged,
+                    NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
+
+            // The near cache management routes need the subscription publishers, created after the HTTP health
+            // server started, so they are registered on the running server here (Javalin allows adding routes
+            // after start), mirroring the WS/SSE interfaces. Each runs on the agent thread via the control queue.
+            if (nearCacheEnabled) {
+                setupNearCacheManagementRoutes(app);
+            }
 
             startIngress(aeronCtx.aeronDirectoryName());
         } catch (Exception e) {
@@ -274,7 +283,7 @@ public class GatewayApplication {
         var egressWriter = new GatewayResponseWriter();
         var gatewayMetrics = new AeronCounterGatewayMetrics(gatewayAeron, DNSUtils.getThisHostName());
         // Publish the subscription gauges per cache domain; registers and zeroes them on this thread
-        // before the ingress agent starts.
+        // before the gateway agent starts.
         cacheSubs.setMetrics(gatewayMetrics, "cache");
         countersSubs.setMetrics(gatewayMetrics, "counters");
         ingressAgent = new GatewayIngressAgent(gatewayAeron, media, requestEndpoint, responseControlEndpoint,
@@ -290,16 +299,25 @@ public class GatewayApplication {
             log.info("Gateway ingress transport media UDP, request endpoint {}, response control endpoint {}",
                     requestEndpoint, responseControlEndpoint);
         }
-        ingressAgentRunner = new AgentRunner(GatewayIdleStrategies.ingressAgentIdleStrategy.get(),
-                new RethrowingErrorHandler(), null, ingressAgent);
-        AgentRunner.startOnThread(ingressAgentRunner);
+
+        // The single gateway agent owns ingress decode, backend request/egress and response-buffer decode.
+        // Egress is polled here only when clustered (the ephemeral connector's own thread fills the response
+        // ring buffer; its pollEgress and keep-alive are no-ops), so both are gated on clustered mode.
+        var agent = new GatewayAgent(ingressAgent, cache, responseRingBufferSource, controlExecutor,
+                clusteredMode, clusteredMode);
+        var agentRunnerIdleStrategy = clusteredMode
+                ? GatewayIdleStrategies.agentRunnerIdleStrategy.get()
+                : GatewayIdleStrategies.unclusteredIdleStrategy.get();
+        gatewayAgentRunner = new AgentRunner(agentRunnerIdleStrategy, new RethrowingErrorHandler(), null, agent);
+        AgentRunner.startOnThread(gatewayAgentRunner);
     }
 
     private static <V> NearCacheManager<V> newNearCacheManager() {
+        // The single gateway agent thread owns every near cache access, so it is created non-concurrent.
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager();
+                .createNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {
@@ -309,22 +327,26 @@ public class GatewayApplication {
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
-        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, client,
+        // The egress listener copies raw response frames into the response ring buffer; the gateway agent decodes
+        // them off it (via pollEgress on the agent thread), so the near cache is written only on the agent.
+        ReconnectingAeronCache reconnectingCache = new ReconnectingAeronCache(egressIP, ingressEndpoints, egressListener,
                 "GatewayClient", aeronDirectory, GatewayApplication::onRawConnectionChanged);
         reconnectingCache.connect();
         cache = reconnectingCache;
     }
 
     /**
-     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
-     * Routed through the reconnect coordinator, which clears/re-primes the near cache and decides when the
-     * gateway becomes ready again (see {@link #onReadyChanged(boolean)}). On the very first connect, before
-     * {@code cache} is assigned, there is nothing to re-prime so the coordinator marks ready immediately.
+     * Raw backend connectivity callback from the backend connection, which may fire on the cluster egress thread,
+     * the Aeron conductor thread or the bootstrap thread. Marshalled onto the gateway agent thread (the single
+     * near-cache writer) via the control queue, so clearing and re-priming the near cache never races the agent.
+     * The reconnect coordinator decides when the gateway becomes ready again (see {@link #onReadyChanged(boolean)}).
+     * On the first connect there are no warm caches to re-prime, so the coordinator just marks ready; the
+     * {@code coordinator} field is read when the command runs, by when it is assigned.
      *
      * @param connected whether the backend cluster connection is now up.
      */
     private static void onRawConnectionChanged(boolean connected) {
-        coordinator.onConnectionChanged(cache, connected);
+        controlExecutor.submit(() -> coordinator.onConnectionChanged(cache, connected));
     }
 
     /**
@@ -341,7 +363,8 @@ public class GatewayApplication {
     }
 
     private static void buildUnclusteredConnection(Aeron aeron) {
-        final AeronCacheClusterListener egressListener = client;
+        // Copy raw egress frames into the response ring buffer on this connector's own poller thread; the gateway
+        // agent decodes them off the buffer, so near-cache writes land on the agent thread, not here.
         final FragmentHandler egressFragmentHandler = (buffer, offset, length, header)
                 -> egressListener.onMessage(header.sessionId(), System.currentTimeMillis(), buffer, offset, length, header);
 
@@ -388,12 +411,44 @@ public class GatewayApplication {
      * @param app The Javalin health server.
      */
     private static void setupNearCacheManagementRoutes(Javalin app) {
-        app.get(NEAR_CACHES_API, ctx -> handleGetNearCaches(ctx, cacheSubs.nearCache()))
-                .post(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, cacheSubs.nearCache()))
-                .delete(NEAR_CACHE_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, cacheSubs.nearCache()))
-                .get(NEAR_COUNTERS_CACHES_API, ctx -> handleGetNearCaches(ctx, countersSubs.nearCache()))
-                .post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handlePrimeNearCache(ctx, countersSubs.nearCache()))
-                .delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", ctx -> handleStopNearCache(ctx, countersSubs.nearCache()));
+        app.get(NEAR_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, cacheSubs.nearCache())))
+                .post(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, cacheSubs.nearCache())))
+                .delete(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, cacheSubs.nearCache())))
+                .get(NEAR_COUNTERS_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, countersSubs.nearCache())))
+                .post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, countersSubs.nearCache())))
+                .delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, countersSubs.nearCache())));
+    }
+
+    /**
+     * Wrap a near-cache management handler so it runs on the gateway agent thread (the single near-cache writer)
+     * via the control queue, blocking the Javalin worker until it completes. Safe from deadlock: these handlers
+     * only read the local near cache or fire-and-forget backend subscribes/unsubscribes, never awaiting a
+     * backend response.
+     *
+     * @param delegate the near cache handler to marshal onto the agent thread.
+     * @return the wrapped handler.
+     */
+    private static Handler onAgentThread(Handler delegate) {
+        return ctx -> {
+            var done = new CompletableFuture<Void>();
+            controlExecutor.submit(() -> {
+                try {
+                    delegate.handle(ctx);
+                    done.complete(null);
+                } catch (Throwable t) {
+                    done.completeExceptionally(t);
+                }
+            });
+            try {
+                done.join();
+            } catch (CompletionException e) {
+                var cause = e.getCause();
+                if (cause instanceof Exception ex) {
+                    throw ex;
+                }
+                throw e;
+            }
+        };
     }
 
     /**

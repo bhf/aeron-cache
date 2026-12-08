@@ -19,6 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -41,8 +43,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     private final NearCacheManager<Object> nearCacheManager;
     private final String sessionId;
     private final NearCacheSubscriptions subscriptions;
-    private final Set<String> warmCaches = ConcurrentHashMap.newKeySet();
-    private final Map<String, NearCachePriming> primingCaches = new ConcurrentHashMap<>();
+    private final Set<String> warmCaches;
+    private final Map<String, NearCachePriming> primingCaches;
     private final GatewayStreamUpdate ingressReplayUpdate = new GatewayStreamUpdate();
     private final GatewayStreamUpdate egressReplayUpdate = new GatewayStreamUpdate();
     private final NearCachePatchEmitter patchEmitter;
@@ -56,9 +58,23 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      */
     public GatewayNearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
                                        NearCacheSubscriptions subscriptions) {
+        this(nearCacheManager, sessionId, subscriptions, true);
+    }
+
+    /**
+     * @param nearCacheManager the local near cache to warm and hydrate from, or {@code null} to disable.
+     * @param sessionId        the internal near cache session id (required when {@code nearCacheManager} is non-null).
+     * @param concurrent       {@code true} for thread-safe bookkeeping (when more than one thread touches the
+     *                         near cache); {@code false} when a single agent thread owns every access, which
+     *                         drops the concurrency overhead.
+     */
+    public GatewayNearCacheCoordinator(NearCacheManager<Object> nearCacheManager, String sessionId,
+                                       NearCacheSubscriptions subscriptions, boolean concurrent) {
         this.nearCacheManager = nearCacheManager;
         this.sessionId = sessionId;
         this.subscriptions = subscriptions;
+        this.warmCaches = concurrent ? ConcurrentHashMap.newKeySet() : new HashSet<>();
+        this.primingCaches = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
         this.patchEmitter = new NearCachePatchEmitter(nearCacheManager,
                 outcome -> metrics.onNearPatch(metricsDomain, outcome));
     }
