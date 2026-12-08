@@ -25,6 +25,9 @@ public final class GatewayLauncher {
                 "--enable-preview",
                 "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
                 "--add-opens", "java.base/java.util.zip=ALL-UNNAMED",
+                // async-profiler attaches to this child as a dynamically loaded JVM TI agent; permit it
+                // explicitly so the attach keeps working (and without warning) on current and future JDKs.
+                "-XX:+EnableDynamicAgentLoading",
                 "-Xmx" + maxHeap);
 
         log.info("Launching gateway {} on port {} (env {})", mainClass, port, env);
