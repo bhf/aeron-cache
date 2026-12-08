@@ -1,0 +1,92 @@
+name: Gateway Profiling
+
+# Manually triggered CPU + allocation profiling of a gateway under steady load. Each matrix cell runs on its
+# own runner (so the cells cannot contend for cores and the CPU profiles stay honest) and profiles ONE gateway
+# in isolation: the gateway runs as a separate child JVM that async-profiler attaches to, while the backend
+# (1-node RAFT cluster or ephemeral cache), the shared external media driver and the load driver all run in the
+# unprofiled orchestrator JVM. Produces one combined cpu+alloc JFR per cell, uploaded as an artifact.
+#
+# Deliberately NOT part of push/PR CI - it runs only on demand.
+on:
+  workflow_dispatch:
+    inputs:
+      durationSeconds:
+        description: 'Steady-state capture duration (seconds)'
+        type: string
+        default: '120'
+      warmupSeconds:
+        description: 'Warm-up duration before the capture starts (seconds)'
+        type: string
+        default: '30'
+      allocInterval:
+        description: 'Allocation sampling interval (e.g. 512k)'
+        type: string
+        default: '512k'
+      valueSizeBytes:
+        description: 'Value payload size in bytes (0 = tiny single-field value)'
+        type: string
+        default: '0'
+      mutationsPerSecond:
+        description: 'Target write rate driven at the gateway (0 = unbounded)'
+        type: string
+        default: '2000'
+
+env:
+  ASYNC_PROFILER_VERSION: '3.0'
+
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [bidi-ws]
+        backend: [clustered, ephemeral]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Install async-profiler
+        run: |
+          set -euo pipefail
+          dir="async-profiler-${ASYNC_PROFILER_VERSION}-linux-x64"
+          curl -fsSL -o async-profiler.tar.gz \
+            "https://github.com/async-profiler/async-profiler/releases/download/v${ASYNC_PROFILER_VERSION}/${dir}.tar.gz"
+          tar xzf async-profiler.tar.gz
+          echo "ASPROF=$PWD/${dir}/bin/asprof" >> "$GITHUB_ENV"
+
+      - name: Enable profiling kernel access
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=1
+          sudo sysctl -w kernel.kptr_restrict=0
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+
+      - name: Profile ${{ matrix.gateway }} gateway (${{ matrix.backend }})
+        run: >-
+          ./gradlew :cache-profiling:${{ matrix.gateway }}-gateway-profiling:test
+          -PskipIntegrationTests=false
+          -Pprofile.backend=${{ matrix.backend }}
+          -Pprofile.durationSeconds=${{ inputs.durationSeconds }}
+          -Pprofile.warmupSeconds=${{ inputs.warmupSeconds }}
+          -Pprofile.allocInterval=${{ inputs.allocInterval }}
+          -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
+          -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
+          -Pprofile.asprof=$ASPROF
+
+      - name: Upload profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: profile-${{ matrix.gateway }}-${{ matrix.backend }}
+          path: |
+            cache-profiling/${{ matrix.gateway }}-gateway-profiling/build/reports/profiling/
+            cache-profiling/${{ matrix.gateway }}-gateway-profiling/build/reports/tests/
+          if-no-files-found: warn
