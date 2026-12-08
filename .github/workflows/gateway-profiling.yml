@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gateway: [bidi-ws]
+        gateway: [bidi-ws, streaming-ws, sse]
         backend: [clustered, ephemeral]
     runs-on: ubuntu-latest
     timeout-minutes: 30
