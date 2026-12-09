@@ -2,7 +2,11 @@ package com.bhf.aeroncache.sse.application;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.http.gatewayinfo.GatewayInfoFactory;
 import com.bhf.aeroncache.http.responses.CacheDetails;
+import com.bhf.aeroncache.http.responses.GatewayApiInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
@@ -80,6 +84,7 @@ public class SSEApplication extends Jooby {
     private static final String NEAR_COUNTERS_API_PREFIX = "/api/v1/near/counters/";
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
+    private static final String GATEWAY_INFO = "/gatewayInfo";
     // Queued cache client agent: inbound SSE subscription work (subscribe/teardown and near cache
     // prime/stop/reads) is handed to the single agent thread as command objects via an executor, and egress
     // responses are decoded on that same thread off a ring buffer, so the subscription services, their
@@ -107,6 +112,8 @@ public class SSEApplication extends Jooby {
     private static final ObjectWriter writer = new ObjectMapper().writer();
     private static boolean CLUSTERED_MODE;
     public static int BOUND_PORT;
+    /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
+    private static volatile GatewayInfo gatewayInfo;
     private static PrometheusMeterRegistry metricsRegistry;
     private static WebGatewayMetrics metrics;
 
@@ -167,6 +174,7 @@ public class SSEApplication extends Jooby {
             ctx.setResponseType("text/plain; version=0.0.4; charset=utf-8");
             return metricsRegistry.scrape();
         });
+        get(GATEWAY_INFO, ctx -> gatewayInfo());
 
         if (nearCacheEnabled) {
             get(NEAR_CACHES_API, ctx -> onAgentThreadBlocking(() -> handleGetNearCaches(ctx, subscriptionService.nearCache())));
@@ -239,6 +247,31 @@ public class SSEApplication extends Jooby {
     // Service rotation (not-ready) without causing kubelet to restart it.
     private static Object handleGetLiveness(Context ctx) {
         return ctx.send(StatusCode.OK);
+    }
+
+    /**
+     * The static gateway info for this interface, built once from configuration already resolved at startup
+     * and cached. Describes the SSE surface, this gateway's mode and its backend connection. Served as JSON
+     * by Jooby's Jackson module.
+     *
+     * @return the gateway info.
+     */
+    private static GatewayInfo gatewayInfo() {
+        var info = gatewayInfo;
+        if (info == null) {
+            var prefixes = new ArrayList<>(List.of(CACHE_API_PREFIX, CACHE_MULTI_SUB_API_PREFIX,
+                    COUNTERS_API_PREFIX, COUNTERS_MULTI_SUB_API_PREFIX));
+            var capabilities = new ArrayList<>(List.of("hydrate"));
+            if (nearCacheEnabled) {
+                prefixes.add(NEAR_CACHE_API_PREFIX);
+                prefixes.add(NEAR_COUNTERS_API_PREFIX);
+                capabilities.add("nearCache");
+            }
+            var api = GatewayApiInfo.http(GatewayType.SSE.protocol(), BOUND_PORT, List.copyOf(prefixes), List.copyOf(capabilities));
+            info = GatewayInfoFactory.build(GatewayType.SSE, CLUSTERED_MODE, nearCacheEnabled, api);
+            gatewayInfo = info;
+        }
+        return info;
     }
 
     private static boolean rejectIfBackendDown(ServerSentEmitter emitter) {

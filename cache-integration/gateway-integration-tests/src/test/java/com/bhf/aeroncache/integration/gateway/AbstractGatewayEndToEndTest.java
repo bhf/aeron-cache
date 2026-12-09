@@ -8,8 +8,12 @@ import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.BulkOperationType;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.utils.ClusterUtils;
 import io.aeron.Aeron;
+import io.restassured.RestAssured;
+import io.restassured.http.ContentType;
+import org.hamcrest.Matchers;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import org.agrona.CloseHelper;
@@ -74,6 +78,8 @@ abstract class AbstractGatewayEndToEndTest {
      * the shared client harness is stood up.
      */
     protected abstract void startBackend() throws Exception;
+
+    protected abstract String expectedBackendMode();
 
     @BeforeAll
     void startBackendAndClient() throws Exception {
@@ -140,6 +146,29 @@ abstract class AbstractGatewayEndToEndTest {
         // Assert
         assertEquals(OperationStatus.SUCCESS, listener.entriesStatus.get(getCorr));
         assertEquals(Map.of("k1", "v1", "k2", "v2"), listener.entriesAccumulated.get(getCorr));
+    }
+
+    @Test
+    @DisplayName("Should expose static gateway info over the HTTP health server, describing the Aeron transport")
+    void shouldExposeGatewayInfo() {
+        // Act - the Aeron gateway serves /gatewayInfo on its HTTP health server (its client-facing transport
+        // is Aeron, carried in the api.aeron block).
+        RestAssured.given().port(GatewayApplication.BOUND_PORT)
+                .accept(ContentType.JSON)
+                .when().get("/gatewayInfo")
+
+                // Assert - identifies itself as the Aeron gateway and reports the ingress stream ids and media.
+                .then().assertThat()
+                .statusCode(200)
+                .body("gatewayType", Matchers.equalTo("AERON"))
+                .body("mode", Matchers.equalTo(expectedBackendMode()))
+                .body("api.protocol", Matchers.equalTo("AERON"))
+                .body("api.boundPort", Matchers.greaterThan(0))
+                .body("api.aeron.requestStreamId", Matchers.equalTo(REQUEST_STREAM_ID))
+                .body("api.aeron.responseStreamId", Matchers.equalTo(RESPONSE_STREAM_ID))
+                .body("api.aeron.transportMedia", Matchers.equalTo("UDP"))
+                .body("backend.mode", Matchers.equalTo(expectedBackendMode()))
+                .body("observability.prometheus", Matchers.equalTo("/prometheus"));
     }
 
     @Test
