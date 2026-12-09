@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.integration.snapshot;
 
+import com.bhf.aeroncache.integration.coverage.IntegrationCoverage;
 import com.bhf.aeroncache.integration.utils.TestContainersEnvironmentFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -92,6 +93,9 @@ public final class SnapshotClusterHarness {
 
                 client.triggerSnapshot();
                 awaitSnapshotPersisted(recordingLog, entriesBefore, Duration.ofMinutes(1));
+
+                // Dump before the try-with-resources stops the containers (a no-op unless -PcoverageIt).
+                dumpCoverage(http, clustertools);
             }
         } finally {
             node.stop();
@@ -203,6 +207,9 @@ public final class SnapshotClusterHarness {
                 } catch (AssertionError | RuntimeException e) {
                     fixtureStillServed = false;
                 }
+
+                // Dump before the try-with-resources stops the containers (a no-op unless -PcoverageIt).
+                dumpCoverage(http, clustertools);
 
                 return new PurgeOutcome(bytesBefore, bytesAfter, purgeResponse, fixtureStillServed);
             }
@@ -333,6 +340,9 @@ public final class SnapshotClusterHarness {
                     fixtureStillServed = false;
                 }
 
+                // Dump before the try-with-resources stops the containers (a no-op unless -PcoverageIt).
+                dumpCoverage(http, clustertools);
+
                 return new ScheduledCheckOutcome(
                         firedDuringIdle, firedAfterChurn, snapshotCountAfter,
                         idleArchiveBytes, postChurnArchiveBytes, lastPurge, fixtureStillServed);
@@ -391,7 +401,7 @@ public final class SnapshotClusterHarness {
      */
     private static GenericContainer<?> purgeSidecar(GenericContainer<?> node, int retentionCount, String aeronDir) {
         String ref = "container:" + node.getContainerId();
-        GenericContainer<?> sidecar = new GenericContainer<>(
+        GenericContainer<?> sidecar = IntegrationCoverage.instrument(new GenericContainer<>(
                 TestContainersEnvironmentFactory.getImageName("aeroncache-http-clustertools"))
                 .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
                         .withNetworkMode(ref)
@@ -402,7 +412,7 @@ public final class SnapshotClusterHarness {
                 .withEnv("ARCHIVE_DIR", DATA_MOUNT + "/node0/archive")
                 .withEnv("SNAPSHOT_RETENTION_COUNT", Integer.toString(retentionCount))
                 .waitingFor(Wait.forLogMessage(".*Listening on.*", 1)
-                        .withStartupTimeout(Duration.ofMinutes(1)));
+                        .withStartupTimeout(Duration.ofMinutes(1))));
         if (aeronDir != null) {
             sidecar.withEnv("AERON_DIR", aeronDir);
         }
@@ -506,6 +516,8 @@ public final class SnapshotClusterHarness {
 
         @Override
         public void close() {
+            // Dump while the containers are still running (a no-op unless -PcoverageIt).
+            dumpCoverage(http, node);
             http.stop();
             node.stop();
             network.close();
@@ -534,7 +546,9 @@ public final class SnapshotClusterHarness {
         }
 
         Network network = Network.newNetwork();
-        GenericContainer<?> node = clusterNode(network, hostPath);
+        // The restore flow has no co-located sidecar, so node and http sit in separate network
+        // namespaces and both can carry the coverage agent on its fixed port without clashing.
+        GenericContainer<?> node = IntegrationCoverage.instrument(clusterNode(network, hostPath));
         GenericContainer<?> http = httpInterface(network);
         try {
             node.start();
@@ -545,6 +559,7 @@ public final class SnapshotClusterHarness {
             client.awaitReady(Duration.ofMinutes(2));
             return new RestoredCache(client, fixtureVersion, network, node, http, hostPath);
         } catch (RuntimeException e) {
+            dumpCoverage(http, node);
             http.stop();
             node.stop();
             network.close();
@@ -570,7 +585,7 @@ public final class SnapshotClusterHarness {
      */
     private static GenericContainer<?> clustertoolsSidecar(GenericContainer<?> node) {
         String ref = "container:" + node.getContainerId();
-        return new GenericContainer<>(TestContainersEnvironmentFactory.getImageName("aeroncache-http-clustertools"))
+        return IntegrationCoverage.instrument(new GenericContainer<>(TestContainersEnvironmentFactory.getImageName("aeroncache-http-clustertools"))
                 .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
                         .withNetworkMode(ref)
                         .withIpcMode(ref))
@@ -578,11 +593,13 @@ public final class SnapshotClusterHarness {
                 .withEnv("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS)
                 .withEnv("CLUSTER_FOLDER", DATA_MOUNT + "/" + CLUSTER_DIR_IN_DATA)
                 .waitingFor(Wait.forLogMessage(".*Listening on.*", 1)
-                        .withStartupTimeout(Duration.ofMinutes(1)));
+                        .withStartupTimeout(Duration.ofMinutes(1))));
     }
 
     private static GenericContainer<?> httpInterface(Network network) {
-        return TestContainersEnvironmentFactory.getClusteredHTTPContainer(1, network);
+        // The HTTP interface runs in its own network namespace (its own loopback), so the coverage
+        // agent's fixed port never clashes with the node/sidecar pair that share node0's namespace.
+        return IntegrationCoverage.instrument(TestContainersEnvironmentFactory.getClusteredHTTPContainer(1, network));
     }
 
     private static String nodeHostPath(GenericContainer<?> node) {
@@ -591,6 +608,18 @@ public final class SnapshotClusterHarness {
                 .map(b -> b.getPath())
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("node has no " + DATA_MOUNT + " bind"));
+    }
+
+    /**
+     * Dump JaCoCo coverage from each still-running container to {@code build/jacoco-it}. Only
+     * instrumented containers yield data; {@link IntegrationCoverage#dump} is a no-op (and never
+     * throws) when coverage is off or the container is not running, so this is safe to call
+     * unconditionally and must run before the containers are stopped.
+     */
+    private static void dumpCoverage(GenericContainer<?>... containers) {
+        for (GenericContainer<?> container : containers) {
+            IntegrationCoverage.dump(container);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
