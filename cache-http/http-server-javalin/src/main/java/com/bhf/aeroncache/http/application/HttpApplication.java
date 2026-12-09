@@ -9,7 +9,11 @@ import com.bhf.aeroncache.http.handlers.CountersNearCacheRouteHandlers;
 import com.bhf.aeroncache.http.handlers.CountersRouteHandlers;
 import com.bhf.aeroncache.http.handlers.HTTPConsumerUtils;
 import com.bhf.aeroncache.http.handlers.NearCacheRouteHandlers;
+import com.bhf.aeroncache.http.gatewayinfo.GatewayInfoFactory;
 import com.bhf.aeroncache.http.responses.CacheDetails;
+import com.bhf.aeroncache.http.responses.GatewayApiInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.RequestErrorResponse;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.ReusableLong;
@@ -99,6 +103,7 @@ public class HttpApplication {
     private static final String NEAR_COUNTERS_SESSION_ID = "http-near-counters";
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
+    private static final String GATEWAY_INFO = "/gatewayInfo";
     private static final int CACHE_CLIENT_QUEUE_CAPACITY = 64 * 1024;
     private static final int MAX_COMMANDS_PER_CYCLE = 256;
     private static final int MAX_RESPONSES_PER_CYCLE = 256;
@@ -137,6 +142,8 @@ public class HttpApplication {
     private static List<String> hostArray = new ArrayList<>();
     private static volatile boolean clusteredMode = true;
     public static int BOUND_PORT;
+    /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
+    private static volatile GatewayInfo gatewayInfo;
 
     public static void main(String[] args) {
         var cacheMode = System.getenv("CACHE_MODE");
@@ -414,6 +421,7 @@ public class HttpApplication {
                 .get(LIVENESS, HttpApplication::handleGetLiveness)
                 .get(READINESS, HttpApplication::handleGetReadiness)
                 .get("/prometheus", ctx -> ctx.contentType(PROMO_MICROMETER_CONTENT_TYPE).result(registry.scrape()))
+                .get(GATEWAY_INFO, HttpApplication::handleGatewayInfo)
                 .post("baselinePost", HttpApplication::postActionBaseline)
                 .get("baselineGet", HttpApplication::getActionBaseline)
                 .start(port);
@@ -615,8 +623,10 @@ public class HttpApplication {
     private static void checkClusterConnectivity(Context ctx) {
         // Liveness must reflect process health, not backend connectivity, so it is never gated here: a
         // backend outage must not turn the liveness probe into a kubelet-driven pod restart. Readiness and
-        // the cache API routes stay gated, so traffic is still steered away while disconnected.
-        if (LIVENESS.equals(ctx.path())) {
+        // the cache API routes stay gated, so traffic is still steered away while disconnected. Gateway info
+        // is static configuration and stays available during an outage (it is most useful then), so it is
+        // exempt too.
+        if (LIVENESS.equals(ctx.path()) || GATEWAY_INFO.equals(ctx.path())) {
             return;
         }
         if (!isReady()) {
@@ -716,6 +726,39 @@ public class HttpApplication {
     private static void handleGetLiveness(Context ctx) {
         ctx.status(HTTPStatusUtils.SERVICE_LIVE);
         ctx.result("Live");
+    }
+
+    /**
+     * Serve the static gateway info describing this HTTP gateway.
+     *
+     * @param ctx The context.
+     */
+    private static void handleGatewayInfo(Context ctx) {
+        ctx.status(HTTPStatusUtils.OK);
+        ctx.json(gatewayInfo());
+    }
+
+    /**
+     * The static gateway info for this interface, built once from configuration already resolved at startup
+     * and cached. Describes the HTTP REST surface, this gateway's mode and its backend connection.
+     *
+     * @return the gateway info.
+     */
+    private static GatewayInfo gatewayInfo() {
+        var info = gatewayInfo;
+        if (info == null) {
+            var prefixes = new ArrayList<>(List.of(CACHE_API_PREFIX, COUNTERS_API_PREFIX));
+            var capabilities = new ArrayList<>(List.of("bulkOps", "clusterTools"));
+            if (nearCacheEnabled) {
+                prefixes.add(NEAR_CACHE_API_PREFIX);
+                prefixes.add(NEAR_COUNTERS_API_PREFIX);
+                capabilities.add("nearCache");
+            }
+            var api = GatewayApiInfo.http(GatewayType.HTTP.protocol(), BOUND_PORT, List.copyOf(prefixes), List.copyOf(capabilities));
+            info = GatewayInfoFactory.build(GatewayType.HTTP, clusteredMode, nearCacheEnabled, api);
+            gatewayInfo = info;
+        }
+        return info;
     }
 
 

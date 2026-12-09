@@ -1,7 +1,11 @@
 package com.bhf.aeroncache.ws.application;
 
 import com.bhf.aeroncache.AeronCache;
+import com.bhf.aeroncache.http.gatewayinfo.GatewayInfoFactory;
 import com.bhf.aeroncache.http.responses.CacheDetails;
+import com.bhf.aeroncache.http.responses.GatewayApiInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.RequestErrorResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
@@ -81,6 +85,7 @@ public class WebsocketApplication {
     private static final String NEAR_COUNTERS_API_PREFIX = "/api/v1/near/counters/";
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
+    private static final String GATEWAY_INFO = "/gatewayInfo";
     // Queued cache client agent: inbound websocket work (subscribe/unsubscribe/commands/teardown and near
     // cache prime/stop/reads) is handed to the single agent thread as command objects via an executor, and
     // egress responses are decoded on that same thread off a ring buffer, so the subscription services, their
@@ -110,6 +115,8 @@ public class WebsocketApplication {
     private static MediaDriver mediaDriver;
     private static boolean CLUSTERED_MODE;
     public static int BOUND_PORT;
+    /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
+    private static volatile GatewayInfo gatewayInfo;
     private static PrometheusMeterRegistry metricsRegistry;
     private static WebGatewayMetrics metrics;
 
@@ -462,6 +469,7 @@ public class WebsocketApplication {
                 .get(LIVENESS, WebsocketApplication::handleGetLiveness)
                 .get(READINESS, WebsocketApplication::handleGetReadiness)
                 .get("/prometheus", ctx -> ctx.contentType(PROMO_MICROMETER_CONTENT_TYPE).result(registry.scrape()))
+                .get(GATEWAY_INFO, WebsocketApplication::handleGatewayInfo)
                 .start(port);
     }
 
@@ -588,8 +596,10 @@ public class WebsocketApplication {
     private static void checkClusterConnectivity(Context ctx) {
         // Liveness must reflect process health, not backend connectivity, so it is never gated here: a
         // backend outage must not turn the liveness probe into a kubelet-driven pod restart. Readiness and
-        // the cache API routes stay gated, so traffic is still steered away while disconnected.
-        if (LIVENESS.equals(ctx.path())) {
+        // the cache API routes stay gated, so traffic is still steered away while disconnected. Gateway info
+        // is static configuration and stays available during an outage (it is most useful then), so it is
+        // exempt too.
+        if (LIVENESS.equals(ctx.path()) || GATEWAY_INFO.equals(ctx.path())) {
             return;
         }
         if (cache == null || !cache.isConnected()) {
@@ -669,6 +679,40 @@ public class WebsocketApplication {
     private static void handleGetLiveness(Context ctx) {
         ctx.status(HTTPStatusUtils.SERVICE_LIVE);
         ctx.result("Live");
+    }
+
+    /**
+     * Serve the static gateway info describing this websocket gateway.
+     *
+     * @param ctx The context.
+     */
+    private static void handleGatewayInfo(Context ctx) {
+        ctx.status(HTTPStatusUtils.OK);
+        ctx.json(gatewayInfo());
+    }
+
+    /**
+     * The static gateway info for this interface, built once from configuration already resolved at startup
+     * and cached. Describes the websocket surface, this gateway's mode and its backend connection.
+     *
+     * @return the gateway info.
+     */
+    private static GatewayInfo gatewayInfo() {
+        var info = gatewayInfo;
+        if (info == null) {
+            var prefixes = new ArrayList<>(List.of(CACHE_API_PREFIX, CACHE_MULTI_SUB_API_PREFIX,
+                    COUNTERS_API_PREFIX, COUNTERS_MULTI_SUB_API_PREFIX, BIDI_API));
+            var capabilities = new ArrayList<>(List.of("bidi", "hydrate"));
+            if (nearCacheEnabled) {
+                prefixes.add(NEAR_CACHE_API_PREFIX);
+                prefixes.add(NEAR_COUNTERS_API_PREFIX);
+                capabilities.add("nearCache");
+            }
+            var api = GatewayApiInfo.http(GatewayType.WS.protocol(), BOUND_PORT, List.copyOf(prefixes), List.copyOf(capabilities));
+            info = GatewayInfoFactory.build(GatewayType.WS, CLUSTERED_MODE, nearCacheEnabled, api);
+            gatewayInfo = info;
+        }
+        return info;
     }
 
 }

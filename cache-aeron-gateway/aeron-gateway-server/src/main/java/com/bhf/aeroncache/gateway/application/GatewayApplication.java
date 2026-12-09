@@ -16,7 +16,12 @@ import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.gateway.codec.GatewayResponseWriter;
 import com.bhf.aeroncache.gateway.config.GatewayIdleStrategies;
 import com.bhf.aeroncache.gateway.metrics.AeronCounterGatewayMetrics;
+import com.bhf.aeroncache.http.gatewayinfo.GatewayInfoFactory;
 import com.bhf.aeroncache.http.responses.CacheDetails;
+import com.bhf.aeroncache.http.responses.GatewayAeronApiInfo;
+import com.bhf.aeroncache.http.responses.GatewayApiInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
@@ -69,6 +74,7 @@ public class GatewayApplication {
     public static final String PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
     private static final String LIVENESS = "/liveness/";
     private static final String READINESS = "/readiness/";
+    private static final String GATEWAY_INFO = "/gatewayInfo";
     private static final String NEAR_CACHES_API = "/api/v1/near/caches";
     private static final String NEAR_CACHE_API_PREFIX = "/api/v1/near/cache/";
     private static final String NEAR_COUNTERS_CACHES_API = "/api/v1/near/counters-caches";
@@ -114,6 +120,8 @@ public class GatewayApplication {
     private static String gatewayAeronDirectoryName;
 
     public static int BOUND_PORT;
+    /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
+    private static volatile GatewayInfo gatewayInfo;
 
     public static void main(String[] args) {
         BOUND_PORT = start(DEFAULT_HTTP_PORT);
@@ -395,12 +403,49 @@ public class GatewayApplication {
                     }
                 })
                 .get("/prometheus", ctx -> ctx.contentType(PROMETHEUS_CONTENT_TYPE).result(registry.scrape()))
+                .get(GATEWAY_INFO, GatewayApplication::handleGatewayInfo)
                 .start(port);
     }
 
     private static String envOrDefault(String name, String defaultValue) {
         var value = System.getenv(name);
         return value == null || value.isEmpty() ? defaultValue : value;
+    }
+
+    /**
+     * Serve the static gateway info describing this Aeron gateway.
+     *
+     * @param ctx The context.
+     */
+    private static void handleGatewayInfo(Context ctx) {
+        ctx.status(200);
+        ctx.json(gatewayInfo());
+    }
+
+    /**
+     * The static gateway info for this interface, built once from configuration already resolved at startup
+     * and cached. The client-facing surface here is Aeron, not HTTP, so the API block carries the ingress
+     * request/response endpoints, stream ids and transport media (endpoints are omitted for IPC media). The
+     * {@code boundPort} is this HTTP health server's port, where {@code /gatewayInfo} itself is served.
+     *
+     * @return the gateway info.
+     */
+    private static GatewayInfo gatewayInfo() {
+        var info = gatewayInfo;
+        if (info == null) {
+            var media = TransportMedia.fromEnv();
+            var requestEndpoint = media.isIpc() ? null
+                    : envOrDefault("GATEWAY_REQUEST_ENDPOINT", "0.0.0.0:" + DEFAULT_REQUEST_PORT);
+            var responseControlEndpoint = media.isIpc() ? null
+                    : envOrDefault("GATEWAY_RESPONSE_CONTROL_ENDPOINT", DNSUtils.getThisHostName() + ":" + DEFAULT_RESPONSE_CONTROL_PORT);
+            var aeron = new GatewayAeronApiInfo(requestEndpoint, responseControlEndpoint,
+                    REQUEST_STREAM_ID, RESPONSE_STREAM_ID, media.name());
+            var capabilities = nearCacheEnabled ? List.of("nearCache") : List.<String>of();
+            var api = new GatewayApiInfo(GatewayType.AERON.protocol(), BOUND_PORT, List.of(), capabilities, aeron);
+            info = GatewayInfoFactory.build(GatewayType.AERON, clusteredMode, nearCacheEnabled, api);
+            gatewayInfo = info;
+        }
+        return info;
     }
 
     /**
