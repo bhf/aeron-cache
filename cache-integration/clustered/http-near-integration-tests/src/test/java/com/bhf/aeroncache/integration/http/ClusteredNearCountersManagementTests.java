@@ -34,6 +34,9 @@ class ClusteredNearCountersManagementTests {
     private static final String WARM_CACHE_ID = "NearMgmtWarmCounterCacheId";
     private static final String PRIMED_CACHE_ID = "NearMgmtPrimedCounterCacheId";
     private static final String NEVER_WARMED_CACHE_ID = "NearMgmtNeverWarmedCounterCacheId";
+    private static final String GET_ITEM_CACHE_ID = "NearMgmtGetItemCounterCacheId";
+    private static final String GET_ITEM_KEY = "GetItemCounter";
+    private static final int GET_ITEM_VALUE = 42;
 
     private final CounterTestEndpoints endpoints = new CounterTestEndpoints();
 
@@ -46,6 +49,31 @@ class ClusteredNearCountersManagementTests {
         CacheTestUtils.createCache(PRIMED_CACHE_ID, backend, endpoints);
         CacheTestUtils.addItem(PRIMED_CACHE_ID, "Key1", 10L, backend, endpoints);
         CacheTestUtils.addItem(PRIMED_CACHE_ID, "Key2", 20L, backend, endpoints);
+
+        CacheTestUtils.createCache(GET_ITEM_CACHE_ID, backend, endpoints);
+        CacheTestUtils.addItem(GET_ITEM_CACHE_ID, GET_ITEM_KEY, GET_ITEM_VALUE, backend, endpoints);
+    }
+
+    @Test
+    @DisplayName("Should serve a counter value from the near cache once it is warm")
+    @HappyPath
+    void shouldGetCounterItemOnceNearCacheIsWarm(BackendTestResource backend) {
+        var uri = backend.getBaseHttpNearUri();
+        var port = backend.getHttpNearPort();
+        var itemUri = endpoints.getItemEndpoint() + GET_ITEM_CACHE_ID + "/" + GET_ITEM_KEY;
+
+        // Act + Assert - with near caching on the counter read does not read through to the cluster: the first
+        // read of a not-yet-warm key is a miss that kicks off priming (subscribe + snapshot), and the value is
+        // served locally only once the warming subscription has populated the near copy. Each miss inside the
+        // poll re-triggers priming, so we assert only that the counter is ultimately served from the near cache.
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() ->
+                RestAssured.given().port(port).baseUri(uri)
+                        .accept(ContentType.JSON)
+                        .when().get(itemUri)
+                        .then().assertThat()
+                        .statusCode(200)
+                        .body("key", Matchers.equalTo(GET_ITEM_KEY))
+                        .body("value", Matchers.equalTo(GET_ITEM_VALUE)));
     }
 
     @Test

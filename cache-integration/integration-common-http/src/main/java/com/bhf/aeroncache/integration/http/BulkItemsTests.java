@@ -264,4 +264,126 @@ abstract class BulkItemsTests {
                 .body("operationResponses[2].requestId", Matchers.equalTo("removeRequestId"));
     }
 
+    @Test
+    @DisplayName("Should cancel a scheduled item removal and delete a cache within a single bulk request")
+    @HappyPath
+    void shouldCancelItemRemovalAndDeleteCacheInBulk(BackendTestResource backend) {
+        // Arrange - use a fresh cache so the in-bulk DELETE_CACHE does not disturb the shared test cache.
+        // The added item carries a ttl so a removal timer is scheduled for CANCEL_ITEM to cancel.
+        var cacheId = "bulk-cancel-delete-cache";
+        var key = KNOWN_KEY + "-cancel-delete";
+        var requestId = "bulk-request-cancel-delete";
+
+        var allOps = new JSONArray();
+        allOps.put(CacheTestUtils.getCacheOperation("createRequestId", "CREATE_CACHE", cacheId, "", "", 0, 0));
+        allOps.put(CacheTestUtils.getCacheOperation("addRequestId", "ADD_ITEM", cacheId, key, KNOWN_VALUE, 60000, 0));
+        allOps.put(CacheTestUtils.getCacheOperation("cancelRequestId", "CANCEL_ITEM", cacheId, key, "", 0, 0));
+        allOps.put(CacheTestUtils.getCacheOperation("deleteRequestId", "DELETE_CACHE", cacheId, "", "", 0, 0));
+
+        JSONObject requestBody = new JSONObject()
+                .put("requestId", requestId)
+                .put("operations", allOps);
+
+        RestAssured.given().port(backend.getHttpPort()).baseUri(backend.getBaseHttpUri())
+                .contentType(ContentType.JSON)
+                .accept(ContentType.JSON)
+                .body(requestBody.toString())
+
+                // Act
+                .when().post(BULK_ITEM_ENDPOINT)
+
+                // Assert - create and add succeed, the scheduled removal is cancelled, and the cache is deleted.
+                .then().assertThat()
+                .statusCode(200)
+                .body("requestId", Matchers.equalTo(requestId))
+                .body("operationResponses", Matchers.hasSize(4))
+
+                // Create cache response
+                .body("operationResponses[0].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[0].requestId", Matchers.equalTo("createRequestId"))
+
+                // Add item (with ttl) response
+                .body("operationResponses[1].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[1].requestId", Matchers.equalTo("addRequestId"))
+                .body("operationResponses[1].key", Matchers.equalTo(key))
+
+                // Cancel item removal response - the scheduled removal timer is cancelled
+                .body("operationResponses[2].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[2].requestId", Matchers.equalTo("cancelRequestId"))
+                .body("operationResponses[2].key", Matchers.equalTo(key))
+
+                // Delete cache response
+                .body("operationResponses[3].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[3].requestId", Matchers.equalTo("deleteRequestId"))
+                .body("operationResponses[3].cacheId", Matchers.equalTo(cacheId));
+    }
+
+    @Test
+    @DisplayName("Should set, decrement, cancel removal of and delete counters within a single bulk request")
+    @HappyPath
+    void shouldApplyCounterOperationsInBulk(BackendTestResource backend) {
+        // Arrange - a fresh counter cache, created in-request. ADD_COUNTER carries a ttl so a removal timer is
+        // scheduled for CANCEL_COUNTER to cancel; SET_COUNTER then DECREMENT_COUNTER exercise the counter maths
+        // (100 -> 50 -> 40), and DELETE_COUNTER_CACHE tears the cache down. Counter ops carry their amount in the
+        // counterValue field.
+        var cacheId = "bulk-counter-ops-cache";
+        var key = "SomeCounter-bulk";
+        var requestId = "bulk-request-counter-ops";
+
+        var allOps = new JSONArray();
+        allOps.put(CacheTestUtils.getCacheOperation("createRequestId", "CREATE_COUNTER_CACHE", cacheId, "", "", 0, 0));
+        allOps.put(CacheTestUtils.getCacheOperation("addRequestId", "ADD_COUNTER", cacheId, key, "", 60000, 100));
+        allOps.put(CacheTestUtils.getCacheOperation("setRequestId", "SET_COUNTER", cacheId, key, "", 0, 50));
+        allOps.put(CacheTestUtils.getCacheOperation("decrementRequestId", "DECREMENT_COUNTER", cacheId, key, "", 0, 10));
+        allOps.put(CacheTestUtils.getCacheOperation("cancelRequestId", "CANCEL_COUNTER", cacheId, key, "", 0, 0));
+        allOps.put(CacheTestUtils.getCacheOperation("deleteRequestId", "DELETE_COUNTER_CACHE", cacheId, "", "", 0, 0));
+
+        JSONObject requestBody = new JSONObject()
+                .put("requestId", requestId)
+                .put("operations", allOps);
+
+        RestAssured.given().port(backend.getHttpPort()).baseUri(backend.getBaseHttpUri())
+                .contentType(ContentType.JSON)
+                .accept(ContentType.JSON)
+                .body(requestBody.toString())
+
+                // Act
+                .when().post(BULK_ITEM_ENDPOINT)
+
+                // Assert - every counter operation in the batch succeeds.
+                .then().assertThat()
+                .statusCode(200)
+                .body("requestId", Matchers.equalTo(requestId))
+                .body("operationResponses", Matchers.hasSize(6))
+
+                // Create counter cache response
+                .body("operationResponses[0].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[0].requestId", Matchers.equalTo("createRequestId"))
+
+                // Add counter (with ttl) response
+                .body("operationResponses[1].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[1].requestId", Matchers.equalTo("addRequestId"))
+                .body("operationResponses[1].key", Matchers.equalTo(key))
+
+                // Set counter response
+                .body("operationResponses[2].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[2].requestId", Matchers.equalTo("setRequestId"))
+                .body("operationResponses[2].key", Matchers.equalTo(key))
+
+                // Decrement counter response
+                .body("operationResponses[3].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[3].requestId", Matchers.equalTo("decrementRequestId"))
+                .body("operationResponses[3].key", Matchers.equalTo(key))
+
+                // Cancel counter removal response - the scheduled removal timer is cancelled
+                .body("operationResponses[4].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[4].requestId", Matchers.equalTo("cancelRequestId"))
+                .body("operationResponses[4].key", Matchers.equalTo(key))
+
+                // Delete counter cache response
+                .body("operationResponses[5].status", Matchers.equalTo("SUCCESS"))
+                .body("operationResponses[5].requestId", Matchers.equalTo("deleteRequestId"))
+                .body("operationResponses[5].cacheId", Matchers.equalTo(cacheId));
+    }
+
 }
