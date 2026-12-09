@@ -34,4 +34,9 @@ class GatewayEndToEndTest extends AbstractGatewayEndToEndTest {
         // cluster, standing up the ingress on the endpoints configured in test.env.
         GatewayApplication.start(0);
     }
+
+    @Override
+    protected String expectedBackendMode() {
+        return "CLUSTERED";
+    }
 }

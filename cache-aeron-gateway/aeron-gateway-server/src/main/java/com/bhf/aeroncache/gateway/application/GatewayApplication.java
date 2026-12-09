@@ -276,8 +276,9 @@ public class GatewayApplication {
             throw new RuntimeException(e);
         }
 
-        log.info("Started Aeron gateway HTTP health server on port {}", app.port());
-        return app.port();
+        BOUND_PORT = app.port();
+        log.info("Started Aeron gateway HTTP health server on port {}", BOUND_PORT);
+        return BOUND_PORT;
     }
 
     private static void startIngress(String aeronDir) {

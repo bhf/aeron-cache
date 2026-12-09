@@ -57,7 +57,9 @@ abstract class GatewayInfoTests {
     @DisplayName("WS gateway should report its static gateway info")
     @HappyPath
     void shouldReportWsGatewayInfo(BackendTestResource backend) {
-        RestAssured.given().port(backend.getWsPort()).baseUri(backend.getBaseWsUri())
+        // The WS gateway serves /gatewayInfo over plain HTTP on its WS port, so dial its own host with an
+        // http:// scheme (the ws:// base URI is not a URL RestAssured can open), matching ContainerRestartUtils.
+        RestAssured.given().port(backend.getWsPort()).baseUri(backend.getBaseWsUri().replace("ws://", "http://"))
                 .accept(ContentType.JSON)
 
                 // Act

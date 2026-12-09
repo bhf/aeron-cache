@@ -32,4 +32,9 @@ class GatewayEphemeralEndToEndTest extends AbstractGatewayEndToEndTest {
         // connects to the ephemeral cache over the response-channel request/response channels.
         GatewayApplication.start(0, false);
     }
+
+    @Override
+    protected String expectedBackendMode() {
+        return "EPHEMERAL";
+    }
 }

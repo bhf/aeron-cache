@@ -79,6 +79,8 @@ abstract class AbstractGatewayEndToEndTest {
      */
     protected abstract void startBackend() throws Exception;
 
+    protected abstract String expectedBackendMode();
+
     @BeforeAll
     void startBackendAndClient() throws Exception {
         startBackend();
@@ -159,11 +161,13 @@ abstract class AbstractGatewayEndToEndTest {
                 .then().assertThat()
                 .statusCode(200)
                 .body("gatewayType", Matchers.equalTo("AERON"))
+                .body("mode", Matchers.equalTo(expectedBackendMode()))
                 .body("api.protocol", Matchers.equalTo("AERON"))
                 .body("api.boundPort", Matchers.greaterThan(0))
                 .body("api.aeron.requestStreamId", Matchers.equalTo(REQUEST_STREAM_ID))
                 .body("api.aeron.responseStreamId", Matchers.equalTo(RESPONSE_STREAM_ID))
                 .body("api.aeron.transportMedia", Matchers.equalTo("UDP"))
+                .body("backend.mode", Matchers.equalTo(expectedBackendMode()))
                 .body("observability.prometheus", Matchers.equalTo("/prometheus"));
     }
 
