@@ -1,0 +1,44 @@
+package com.bhf.aeroncache.profiling;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Launches a backend cache {@code main} as the profiled child JVM. The counterpart to {@link GatewayLauncher}:
+ * here the thing under profile is the cache (a 1-node RAFT cluster node or an ephemeral cache), while the
+ * gateway, the shared external media driver and the binary load driver all live in the (unprofiled)
+ * orchestrator. The child reuses the orchestrator's classpath (so the cache main and its map-cache SPI are
+ * already resolvable) and runs with the project's preview/add-opens flags plus the backend environment it is
+ * given (cache mode, endpoints, media-driver directory).
+ * <p>
+ * Unlike {@link GatewayLauncher} there is no TCP health port to wait on: the cache speaks only Aeron/UDP, so
+ * readiness is confirmed downstream by the orchestrator's gateway reporting the backend connected and the load
+ * driver's cache-create round-tripping.
+ */
+public final class CacheLauncher {
+
+    private static final Logger log = LogManager.getLogger(CacheLauncher.class);
+
+    private CacheLauncher() {
+    }
+
+    public static JavaProcess launch(String mainClass, Map<String, String> env, String maxHeap) throws IOException {
+        var jvmArgs = List.of(
+                "--enable-preview",
+                "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+                "--add-opens", "java.base/java.util.zip=ALL-UNNAMED",
+                // async-profiler attaches to this child as a dynamically loaded JVM TI agent; permit it
+                // explicitly so the attach keeps working (and without warning) on current and future JDKs.
+                "-XX:+EnableDynamicAgentLoading",
+                "-Xmx" + maxHeap);
+
+        log.info("Launching cache {} as profiled child JVM (env {})", mainClass, env);
+        var process = JavaProcess.launch(mainClass, jvmArgs, env, List.of());
+        log.info("Cache child started (pid {})", process.pid());
+        return process;
+    }
+}

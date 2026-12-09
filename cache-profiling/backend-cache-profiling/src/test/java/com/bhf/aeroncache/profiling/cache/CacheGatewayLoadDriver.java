@@ -1,0 +1,244 @@
+package com.bhf.aeroncache.profiling.cache;
+
+import com.bhf.aeroncache.gateway.application.GatewayApplication;
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.messages.OperationStatus;
+import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import io.aeron.Aeron;
+import org.agrona.CloseHelper;
+import org.agrona.concurrent.AgentRunner;
+import org.agrona.concurrent.SleepingMillisIdleStrategy;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+
+/**
+ * The load generator for the backend-cache profile. It hosts, in the (unprofiled) orchestrator, an SBE
+ * {@link GatewayApplication} and a binary Aeron {@link GatewayClient} that drives a steady read/write mix
+ * through the gateway into the backend cache under profile - exactly the path the soaks use. Everything here
+ * (the gateway, its agent thread, the binary client) runs in the orchestrator and attaches to the shared
+ * external media driver, so none of it lands in the cache child's profile; only the cache's own request
+ * handling (ingress decode, map apply, subscription/egress) is captured.
+ * <p>
+ * The gateway's near cache is deliberately left <em>off</em>: with it on, reads would be served locally and
+ * never reach the backend, under-representing the cache's read path. With it off, every read and write round
+ * trips to the cache child, which is the component being profiled.
+ */
+final class CacheGatewayLoadDriver implements AutoCloseable {
+
+    private static final Logger log = LogManager.getLogger(CacheGatewayLoadDriver.class);
+
+    private static final int GATEWAY_HEALTH_PORT = 7073;
+    private static final String REQUEST_ENDPOINT = "localhost:7075";
+    private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
+    private static final int REQUEST_STREAM_ID = 100;
+    private static final int RESPONSE_STREAM_ID = 101;
+
+    private final CommandResponseListener listener = new CommandResponseListener();
+    private final AtomicLong correlation = new AtomicLong();
+    private final AtomicLong completed = new AtomicLong();
+
+    private Aeron aeron;
+    private GatewayClient client;
+    private AgentRunner runner;
+
+    /**
+     * Start the in-orchestrator gateway against the backend cache child, wait until it reports the backend
+     * connected (its HTTP readiness endpoint), then connect the binary client to it over the shared media
+     * driver at {@code aeronDir}.
+     *
+     * @param aeronDir              the shared external media driver directory.
+     * @param clustered             whether the gateway connects to the cache in clustered (RAFT) mode.
+     * @param connectTimeoutSeconds how long to wait for gateway readiness and client connection.
+     */
+    CacheGatewayLoadDriver start(String aeronDir, boolean clustered, long connectTimeoutSeconds) {
+        // Near cache off: force every read/write to reach the backend cache so the profile reflects its work.
+        GatewayApplication.start(GATEWAY_HEALTH_PORT, clustered, false);
+        awaitGatewayReady(connectTimeoutSeconds);
+
+        aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
+        client = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
+                RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listener);
+        runner = new AgentRunner(new SleepingMillisIdleStrategy(1), Throwable::printStackTrace, null, client);
+        AgentRunner.startOnThread(runner);
+
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(connectTimeoutSeconds);
+        while (!client.isConnected()) {
+            client.getStats(next());
+            LockSupport.parkNanos(100_000_000L);
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("Load driver client not connected to gateway within "
+                        + connectTimeoutSeconds + "s");
+            }
+        }
+        log.info("Cache gateway load driver connected (clustered={})", clustered);
+        return this;
+    }
+
+    /**
+     * Poll the gateway's HTTP readiness endpoint until it reports the backend connected. This is the real
+     * startup barrier for the clustered backend: the gateway only becomes ready once it has joined the cluster
+     * child, so a create issued before then cannot be silently dropped as not-ready.
+     */
+    private void awaitGatewayReady(long timeoutSeconds) {
+        var url = "http://localhost:" + GATEWAY_HEALTH_PORT + "/readiness/";
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (System.nanoTime() < deadline) {
+            try {
+                var conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
+                conn.setConnectTimeout(1000);
+                conn.setReadTimeout(1000);
+                try {
+                    if (conn.getResponseCode() == 200) {
+                        log.info("Gateway reports backend connected");
+                        return;
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+            } catch (IOException notReadyYet) {
+                // health server not up yet, or backend not connected; keep polling
+            }
+            LockSupport.parkNanos(250_000_000L);
+        }
+        throw new IllegalStateException("Gateway not ready (backend not connected) within " + timeoutSeconds + "s");
+    }
+
+    /**
+     * Create {@code cacheCount} caches, blocking on each acknowledgement so the drive phase has real caches.
+     * Creates are re-sent while waiting so a transient drop during backend warm-up does not wedge setup; a
+     * repeat create of an existing cache is acknowledged (already-exists), so re-sending is safe.
+     */
+    void setupCaches(int cacheCount, long timeoutSeconds) {
+        for (int i = 0; i < cacheCount; i++) {
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            var corr = next();
+            client.createCache(corr, cacheId(i));
+            var lastSend = System.nanoTime();
+            while (listener.responses.remove(corr) == null) {
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("Timed out creating cache " + cacheId(i));
+                }
+                if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
+                    corr = next();
+                    client.createCache(corr, cacheId(i));
+                    lastSend = System.nanoTime();
+                }
+                LockSupport.parkNanos(5_000_000L);
+            }
+        }
+        // Stop retaining command responses so the steady write load does not accumulate them.
+        listener.capture = false;
+        listener.responses.clear();
+    }
+
+    /**
+     * Drive a rate-paced read/write mix for {@code seconds}. {@code readRatio} is the fraction of requests that
+     * are reads ({@code getEntry}); the rest are writes ({@code addEntry}) of a changing value so overwrites are
+     * real changes. Returns the number of requests issued.
+     */
+    long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond, double readRatio) {
+        var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
+        var start = System.nanoTime();
+        var deadline = start + TimeUnit.SECONDS.toNanos(seconds);
+        var completedAtStart = completed.get();
+        long next = start;
+        long issued = 0;
+        while (System.nanoTime() < deadline) {
+            var cacheId = cacheId((int) (issued % cacheCount));
+            var key = "k" + (issued % keySpace);
+            if (ThreadLocalRandom.current().nextDouble() < readRatio) {
+                offer(() -> client.getEntry(next(), cacheId, key));
+            } else {
+                var value = value(valueSizeBytes, issued);
+                offer(() -> client.addEntry(next(), cacheId, key, value, 0L));
+            }
+            issued++;
+            if (intervalNanos > 0) {
+                next += intervalNanos;
+                var sleep = next - System.nanoTime();
+                if (sleep > 0) {
+                    LockSupport.parkNanos(sleep);
+                }
+            }
+        }
+        log.info("Issued {} requests in {}s ({}/s target, readRatio {}); {} responses observed",
+                issued, seconds, ratePerSecond, readRatio, completed.get() - completedAtStart);
+        return issued;
+    }
+
+    /** Best-effort offer: a few retries absorb transient backpressure without blocking the target rate. */
+    private void offer(java.util.function.LongSupplier op) {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            if (op.getAsLong() >= 0) {
+                return;
+            }
+            LockSupport.parkNanos(1_000_000L);
+        }
+    }
+
+    private static String value(int valueSizeBytes, long sequence) {
+        if (valueSizeBytes <= 0) {
+            return "{\"v\":" + sequence + "}";
+        }
+        return "{\"v\":\"" + "x".repeat(valueSizeBytes) + "\",\"n\":" + sequence + "}";
+    }
+
+    private String next() {
+        return "l" + correlation.incrementAndGet();
+    }
+
+    private static String cacheId(int i) {
+        return "profcache-" + i;
+    }
+
+    @Override
+    public void close() {
+        CloseHelper.quietClose(runner);
+        CloseHelper.quietClose(aeron);
+    }
+
+    /** Captures command-response statuses by correlation id during the create phase; counts responses as observed work. */
+    private final class CommandResponseListener implements GatewayClientListener {
+
+        private final Map<String, OperationStatus> responses = new ConcurrentHashMap<>();
+        private volatile boolean capture = true;
+
+        @Override
+        public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
+            completed.incrementAndGet();
+            if (capture && correlationId != null) {
+                responses.put(correlationId, status);
+            }
+        }
+
+        @Override
+        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+            completed.incrementAndGet();
+        }
+
+        @Override
+        public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
+        }
+
+        @Override
+        public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+        }
+
+        @Override
+        public void onError(String correlationId, OperationStatus status, String message) {
+        }
+    }
+}
