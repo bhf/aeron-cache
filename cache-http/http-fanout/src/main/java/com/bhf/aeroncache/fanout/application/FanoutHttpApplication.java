@@ -54,15 +54,21 @@ public class FanoutHttpApplication {
      * @return the bound HTTP port.
      */
     public static int start(FanoutConfig config) {
-        log.info("Starting HTTP fan-out aggregator over {} gateway(s): {}",
-                config.gateways().size(), config.gateways());
-        if (config.gateways().isEmpty()) {
+        var adminGateways = config.adminGateways().endpoints();
+        var infoGateways = config.infoGateways().endpoints();
+        log.info("Starting HTTP fan-out aggregator over {} admin gateway(s): {}; {} info gateway(s): {}",
+                adminGateways.size(), adminGateways, infoGateways.size(), infoGateways);
+        if (adminGateways.isEmpty()) {
             log.warn("No GATEWAY_ADDRESSES configured - fan-out responses will be empty until gateways are set.");
+        }
+        if (infoGateways.isEmpty()) {
+            log.warn("No GATEWAY_INFO_ADDRESSES configured - /gatewayInfo will be empty until gateways are set.");
         }
 
         var mapper = new ObjectMapper();
-        var client = new GatewayFanoutClient(config.gateways(), config.requestTimeout(), mapper);
-        var handlers = new FanoutRouteHandlers(client);
+        var client = new GatewayFanoutClient(config.adminGateways(), config.requestTimeout(), mapper);
+        var infoClient = new GatewayFanoutClient(config.infoGateways(), config.requestTimeout(), mapper);
+        var handlers = new FanoutRouteHandlers(client, infoClient);
 
         var app = startHTTPServer(config);
         wireRoutes(app, handlers);
@@ -95,7 +101,8 @@ public class FanoutHttpApplication {
     }
 
     private static void wireRoutes(Javalin app, FanoutRouteHandlers handlers) {
-        app.get("/api/v1/caches", counted("getCaches", handlers::handleGetCaches))
+        app.get("/gatewayInfo", counted("getGatewayInfo", handlers::handleGetGatewayInfo))
+                .get("/api/v1/caches", counted("getCaches", handlers::handleGetCaches))
                 .get("/api/v1/counters-caches", counted("getCounterCaches", handlers::handleGetCounterCaches))
                 .get("/api/v1/stats", counted("getStats", handlers::handleGetStats))
                 .get("/api/v1/counters-stats", counted("getCounterStats", handlers::handleGetCounterStats))

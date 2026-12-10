@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.fanout.client;
 
+import com.bhf.aeroncache.fanout.endpoints.GatewayEndpointSource;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.log4j.Log4j2;
@@ -17,22 +18,25 @@ import java.util.concurrent.CompletableFuture;
  * {@link GatewayResult}. This centralises the request building, timeout and error handling that the
  * HTTP gateway currently inlines for its clustertools fan-out, so the aggregators can focus purely on
  * merging the parsed responses.
+ *
+ * <p>The target gateways are resolved from a {@link GatewayEndpointSource} on each fan-out rather than
+ * captured once, so a dynamic source (e.g. Kubernetes discovery) can change the set at runtime.
  */
 @Log4j2
 public class GatewayFanoutClient {
 
-    private final List<String> baseUrls;
+    private final GatewayEndpointSource endpointSource;
     private final Duration timeout;
     private final HttpClient httpClient;
     private final ObjectMapper mapper;
 
     /**
-     * @param baseUrls the downstream gateway base URLs (already normalised, no trailing slash).
-     * @param timeout  the per-gateway request timeout.
-     * @param mapper   the JSON mapper used to deserialise responses.
+     * @param endpointSource the source of downstream gateway base URLs (already normalised, no trailing slash).
+     * @param timeout        the per-gateway request timeout.
+     * @param mapper         the JSON mapper used to deserialise responses.
      */
-    public GatewayFanoutClient(List<String> baseUrls, Duration timeout, ObjectMapper mapper) {
-        this.baseUrls = List.copyOf(baseUrls);
+    public GatewayFanoutClient(GatewayEndpointSource endpointSource, Duration timeout, ObjectMapper mapper) {
+        this.endpointSource = endpointSource;
         this.timeout = timeout;
         this.mapper = mapper;
         this.httpClient = HttpClient.newBuilder()
@@ -41,12 +45,12 @@ public class GatewayFanoutClient {
     }
 
     /**
-     * The configured downstream gateways, in order.
+     * The downstream gateways as currently resolved by the endpoint source, in order.
      *
      * @return the gateway base URLs.
      */
     public List<String> gateways() {
-        return baseUrls;
+        return endpointSource.endpoints();
     }
 
     /**
@@ -75,7 +79,7 @@ public class GatewayFanoutClient {
     }
 
     private <T> List<GatewayResult<T>> fanOut(String method, String path, String body, TypeReference<T> typeRef) {
-        List<CompletableFuture<GatewayResult<T>>> futures = baseUrls.stream()
+        List<CompletableFuture<GatewayResult<T>>> futures = endpointSource.endpoints().stream()
                 .map(base -> dispatch(method, base, path, body, typeRef))
                 .toList();
         return futures.stream().map(CompletableFuture::join).toList();

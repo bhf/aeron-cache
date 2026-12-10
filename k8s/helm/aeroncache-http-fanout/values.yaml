@@ -8,6 +8,13 @@ replicaCount: 1
 # http gateway Services in this namespace, e.g. one entry per cache's aeroncache-http release.
 gatewayAddresses: "http://aeroncache-http-a.{{ .Release.Namespace }}.svc.cluster.local:7070,http://aeroncache-http-b.{{ .Release.Namespace }}.svc.cluster.local:7070"
 
+# Comma separated base URLs for the /gatewayInfo fleet view. Unlike gatewayAddresses (HTTP gateways
+# only, which alone serve the admin/observability endpoints), this spans EVERY gateway instance across
+# all four interfaces (HTTP, WS, SSE, AERON) - each entry is that gateway's HTTP/health base URL that
+# serves /gatewayInfo (for the Aeron gateway, its HTTP health port). Templated so it can reference the
+# release namespace. Leave blank to fall back to gatewayAddresses (i.e. HTTP gateways only).
+gatewayInfoAddresses: ""
+
 # Per-gateway request timeout (ms) for a single fan-out call. Blank falls back to the app default.
 requestTimeoutMs: ""
 

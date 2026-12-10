@@ -5,6 +5,8 @@ import com.bhf.aeroncache.http.responses.AggregatedPurgeResponse;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.CacheStats;
 import com.bhf.aeroncache.http.responses.ClusterToolsResponse;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfoFanoutResponse;
 import com.bhf.aeroncache.http.responses.GetTimersResponse;
 import com.bhf.aeroncache.http.responses.TimerInfo;
 import com.bhf.aeroncache.models.counters.AeronCountersFanoutResponse;
@@ -50,6 +52,29 @@ public final class Aggregators {
             }
         }
         return merged;
+    }
+
+    /**
+     * Assemble the fleet view from every gateway's static {@code /gatewayInfo}. Nothing is merged -
+     * each gateway describes a distinct instance - so results are kept as a per-gateway list in
+     * configured order, with a gateway that failed surfaced as an {@code ok=false} entry carrying its
+     * error rather than being dropped, so the fleet still accounts for it.
+     *
+     * @param results the per-gateway info responses.
+     * @return the fleet info response.
+     */
+    public static GatewayInfoFanoutResponse mergeGatewayInfo(List<GatewayResult<GatewayInfo>> results) {
+        List<GatewayInfoFanoutResponse.Entry> entries = new ArrayList<>();
+        int reachable = 0;
+        for (var result : results) {
+            boolean ok = result.ok() && result.value() != null;
+            if (ok) {
+                reachable++;
+            }
+            entries.add(new GatewayInfoFanoutResponse.Entry(
+                    result.gateway(), ok, ok ? result.value() : null, ok ? null : result.error()));
+        }
+        return new GatewayInfoFanoutResponse(entries.size(), reachable, entries);
     }
 
     /**
