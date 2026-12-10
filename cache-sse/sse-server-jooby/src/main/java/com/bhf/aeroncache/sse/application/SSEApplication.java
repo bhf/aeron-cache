@@ -1,7 +1,6 @@
 package com.bhf.aeroncache.sse.application;
 
 import com.bhf.aeroncache.AeronCache;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.http.gatewayinfo.GatewayInfoFactory;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.GatewayApiInfo;
@@ -9,9 +8,7 @@ import com.bhf.aeroncache.http.responses.GatewayInfo;
 import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
 import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
-import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
-import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.near.NearCacheManagerFactory;
@@ -30,20 +27,18 @@ import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import com.bhf.aeroncache.sse.config.SSEIdleStrategies;
+import com.bhf.aeroncache.sse.handlers.CacheSSERouteHandlers;
+import com.bhf.aeroncache.sse.handlers.CountersSSERouteHandlers;
 import com.bhf.aeroncache.utils.ClusterUtils;
 import com.bhf.aeroncache.utils.CorsUtils;
 import com.bhf.aeroncache.utils.DNSUtils;
 import com.bhf.aeroncache.utils.RingBufferUtils;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectWriter;
 import io.aeron.Aeron;
 import io.aeron.cluster.client.EgressListener;
 import io.aeron.RethrowingErrorHandler;
 import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
 import io.jooby.*;
-import io.jooby.exception.TypeMismatchException;
 import io.jooby.handler.Cors;
 import io.jooby.handler.CorsHandler;
 import io.jooby.jackson.JacksonModule;
@@ -56,7 +51,6 @@ import io.micrometer.core.instrument.binder.system.ProcessorMetrics;
 import io.micrometer.core.instrument.binder.system.UptimeMetrics;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
-import io.opentelemetry.api.trace.Span;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.concurrent.AgentRunner;
@@ -65,9 +59,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
 @Log4j2
 public class SSEApplication extends Jooby {
@@ -106,16 +98,17 @@ public class SSEApplication extends Jooby {
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
     private static NearCacheReconnectCoordinator coordinator;
     private static final Map<String, ServerSentEmitter> activeEmitters = new ConcurrentHashMap<>();
-    private static String tracingServiceName;
+    public static String tracingServiceName;
     private static AgentRunner agentRunner;
     private static MediaDriver mediaDriver;
-    private static final ObjectWriter writer = new ObjectMapper().writer();
     private static boolean CLUSTERED_MODE;
     public static int BOUND_PORT;
     /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
     private static volatile GatewayInfo gatewayInfo;
     private static PrometheusMeterRegistry metricsRegistry;
     private static WebGatewayMetrics metrics;
+    private static CacheSSERouteHandlers cacheHandlers;
+    private static CountersSSERouteHandlers countersHandlers;
 
     public static void main(final String[] args) {
         BOUND_PORT = startSSEInterface(args, DEFAULT_SSE_PORT);
@@ -158,15 +151,15 @@ public class SSEApplication extends Jooby {
                 "http://localhost:3003",
                 "http://localhost:3004",
                 "http://localhost:3005"))));
-        sse(CACHE_API_PREFIX + "hydrate/{cacheId}", SSEApplication::handleSingleCacheSSEWithHydration);
-        sse(CACHE_MULTI_SUB_API_PREFIX + "hydrate/{cacheIds}", SSEApplication::handleMultiCacheSSEWithHydration);
-        sse(CACHE_API_PREFIX + "{cacheId}", SSEApplication::handleSingleCacheSSE);
-        sse(CACHE_MULTI_SUB_API_PREFIX + "{cacheIds}", SSEApplication::handleMultiCacheSSE);
+        sse(CACHE_API_PREFIX + "hydrate/{cacheId}", emitter -> cacheHandlers.handleSingleCacheSSEWithHydration(emitter));
+        sse(CACHE_MULTI_SUB_API_PREFIX + "hydrate/{cacheIds}", emitter -> cacheHandlers.handleMultiCacheSSEWithHydration(emitter));
+        sse(CACHE_API_PREFIX + "{cacheId}", emitter -> cacheHandlers.handleSingleCacheSSE(emitter));
+        sse(CACHE_MULTI_SUB_API_PREFIX + "{cacheIds}", emitter -> cacheHandlers.handleMultiCacheSSE(emitter));
 
-        sse(COUNTERS_API_PREFIX + "hydrate/{cacheId}", SSEApplication::handleSingleCountersCacheSSEWithHydration);
-        sse(COUNTERS_MULTI_SUB_API_PREFIX + "hydrate/{cacheIds}", SSEApplication::handleMultiCountersCacheSSEWithHydration);
-        sse(COUNTERS_API_PREFIX + "{cacheId}", SSEApplication::handleSingleCountersCacheSSE);
-        sse(COUNTERS_MULTI_SUB_API_PREFIX + "{cacheIds}", SSEApplication::handleMultiCountersCacheSSE);
+        sse(COUNTERS_API_PREFIX + "hydrate/{cacheId}", emitter -> countersHandlers.handleSingleCacheSSEWithHydration(emitter));
+        sse(COUNTERS_MULTI_SUB_API_PREFIX + "hydrate/{cacheIds}", emitter -> countersHandlers.handleMultiCacheSSEWithHydration(emitter));
+        sse(COUNTERS_API_PREFIX + "{cacheId}", emitter -> countersHandlers.handleSingleCacheSSE(emitter));
+        sse(COUNTERS_MULTI_SUB_API_PREFIX + "{cacheIds}", emitter -> countersHandlers.handleMultiCacheSSE(emitter));
 
         get(LIVENESS, SSEApplication::handleGetLiveness);
         get(READINESS, SSEApplication::handleGetReadiness);
@@ -274,7 +267,15 @@ public class SSEApplication extends Jooby {
         return info;
     }
 
-    private static boolean rejectIfBackendDown(ServerSentEmitter emitter) {
+    /**
+     * Reject a new SSE subscription when the gateway is not ready, closing the emitter; otherwise register it
+     * as an active emitter and arrange for its removal on close. Called by the route handlers before wiring up
+     * a subscription.
+     *
+     * @param emitter the emitter for the incoming subscription.
+     * @return {@code true} if the subscription was rejected (the emitter is already closed).
+     */
+    public static boolean rejectIfBackendDown(ServerSentEmitter emitter) {
         if (!isReady()) {
             log.warn("Rejecting SSE subscription on emitter {}: gateway not ready", emitter.getId());
             emitter.close();
@@ -285,7 +286,12 @@ public class SSEApplication extends Jooby {
         return false;
     }
 
-    private static void deregisterEmitter(ServerSentEmitter emitter) {
+    /**
+     * Deregister an SSE emitter when its session closes.
+     *
+     * @param emitter the emitter to deregister.
+     */
+    public static void deregisterEmitter(ServerSentEmitter emitter) {
         activeEmitters.remove(emitter.getId());
     }
 
@@ -307,7 +313,7 @@ public class SSEApplication extends Jooby {
      *
      * @param task the inbound work to marshal onto the agent thread.
      */
-    private static void onAgentThread(Runnable task) {
+    public static void onAgentThread(Runnable task) {
         cacheClientExecutor.submit(task::run);
     }
 
@@ -386,354 +392,6 @@ public class SSEApplication extends Jooby {
             }
         }
         activeEmitters.clear();
-    }
-
-    /**
-     * Parsed subscription request parameters expanded from the request URI query string.
-     *
-     * @param cacheIds The caches to subscribe to (parallel to {@code keys}).
-     * @param keys     The keys parallel to {@code cacheIds}; a {@code null} entry denotes a whole-cache subscription.
-     * @param mode     The subscription mode.
-     */
-    private record SubscriptionParams(List<String> cacheIds, List<String> keys, SubscriptionMode mode) {
-    }
-
-    /**
-     * Expand the optional {@code keys} and {@code mode} query parameters into parallel cacheId/key lists.
-     *
-     * <p>{@code ?mode=patch} selects patch mode (default is full). {@code ?keys=} is a comma-separated list of
-     * tokens, where a token of the form {@code cacheId:key} targets a specific cache and a bare {@code key} token
-     * applies to every cache in the route. When {@code keys} is absent the behaviour is a whole-cache subscription.</p>
-     *
-     * @param ctx        The request context.
-     * @param baseCaches The caches identified from the request path.
-     * @param allowPatch Whether patch mode is permitted for this route (patch is cache-only, not for counters).
-     * @return The expanded subscription parameters.
-     */
-    private static SubscriptionParams expandSubscription(Context ctx, List<String> baseCaches, boolean allowPatch) {
-        var modeParam = ctx.query("mode").valueOrNull();
-        var mode = (allowPatch && "patch".equalsIgnoreCase(modeParam)) ? SubscriptionMode.PATCH : SubscriptionMode.FULL;
-
-        var keysParam = ctx.query("keys").valueOrNull();
-        if (keysParam == null || keysParam.isBlank()) {
-            return new SubscriptionParams(baseCaches, null, mode);
-        }
-
-        Map<String, LinkedHashSet<String>> keysByCache = new LinkedHashMap<>();
-        for (var token : keysParam.split(",")) {
-            var trimmed = token.trim();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            var sep = trimmed.indexOf(':');
-            if (sep >= 0) {
-                var cacheId = trimmed.substring(0, sep);
-                var key = trimmed.substring(sep + 1);
-                if (!key.isEmpty()) {
-                    keysByCache.computeIfAbsent(cacheId, x -> new LinkedHashSet<>()).add(key);
-                }
-            } else {
-                for (var cacheId : baseCaches) {
-                    keysByCache.computeIfAbsent(cacheId, x -> new LinkedHashSet<>()).add(trimmed);
-                }
-            }
-        }
-
-        List<String> cacheIds = new ArrayList<>();
-        List<String> keys = new ArrayList<>();
-        for (var cacheId : baseCaches) {
-            var keySet = keysByCache.get(cacheId);
-            if (keySet == null || keySet.isEmpty()) {
-                cacheIds.add(cacheId);
-                keys.add(null);
-            } else {
-                for (var key : keySet) {
-                    cacheIds.add(cacheId);
-                    keys.add(key);
-                }
-            }
-        }
-        return new SubscriptionParams(cacheIds, keys, mode);
-    }
-
-    /**
-     * Build a handler that emits a subscription-confirmed ack (a {@code subscribed} SSE event) once the
-     * cluster has registered the subscription, so clients know updates will now be delivered.
-     *
-     * @param emitter   The SSE emitter for the session.
-     * @param caches    The caches the subscription covers.
-     * @param requestId The request ID.
-     * @return the ack handler.
-     */
-    private static Runnable subscriptionAck(ServerSentEmitter emitter, List<String> caches, String requestId) {
-        return () -> {
-            try {
-                emitter.send(SubscriptionAck.SUBSCRIBED, writer.writeValueAsString(SubscriptionAck.of(caches, requestId)));
-            } catch (JsonProcessingException e) {
-                log.error("Error trying to convert subscription ack to JSON", e);
-            }
-        };
-    }
-
-    private static void handleSingleCacheSSE(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCache");
-        try {
-            var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
-            var requestId = getRequestId(serverSentEmitter.getContext());
-            log.info("Subscription request for cacheId: {} on SSE sessionId: {}", cacheId, serverSentEmitter.getId());
-
-            serverSentEmitter.onClose(() -> {
-                log.warn("Closed on " + serverSentEmitter.getId());
-                if (CLUSTERED_MODE) {
-                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
-                }
-                deregisterEmitter(serverSentEmitter);
-            });
-
-            serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
-
-            final Consumer<Void> subscriptionFailureHandler = _ ->
-                    serverSentEmitter.close();
-
-            final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-                try {
-                    final var res = writer.writeValueAsString(cacheUpdateEvent);
-                    serverSentEmitter.send("message", res);
-                } catch (JsonProcessingException e) {
-                    log.error("Error trying to convert cache update event to JSON", e);
-                }
-            };
-
-            var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), true);
-            onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, false, consumer));
-        } catch (TypeMismatchException e) {
-            log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
-        }
-    }
-
-    private static void handleSingleCountersCacheSSE(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCounter");
-        try {
-            var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
-            var requestId = getRequestId(serverSentEmitter.getContext());
-            log.info("Subscription request for counters cacheId: {} on SSE sessionId: {}", cacheId, serverSentEmitter.getId());
-
-            serverSentEmitter.onClose(() -> {
-                log.warn("Closed on " + serverSentEmitter.getId());
-                if (CLUSTERED_MODE) {
-                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
-                }
-                deregisterEmitter(serverSentEmitter);
-            });
-
-            serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
-
-            final Consumer<Void> subscriptionFailureHandler = _ ->
-                    serverSentEmitter.close();
-
-            final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-                try {
-                    final var res = writer.writeValueAsString(cacheUpdateEvent);
-                    serverSentEmitter.send("message", res);
-                } catch (JsonProcessingException e) {
-                    log.error("Error trying to convert counters cache update event to JSON", e);
-                }
-            };
-
-            var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), false);
-            onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, false, consumer));
-        } catch (TypeMismatchException e) {
-            log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
-        }
-    }
-
-    private static void handleSingleCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCacheHydrate");
-        try {
-            var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
-            var requestId = getRequestId(serverSentEmitter.getContext());
-            log.info("Subscription request for cacheId: {} on SSE sessionId: {}", cacheId, serverSentEmitter.getId());
-
-            serverSentEmitter.onClose(() -> {
-                log.warn("Closed on " + serverSentEmitter.getId());
-                if (CLUSTERED_MODE) {
-                    onAgentThread(() -> subscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
-                }
-                deregisterEmitter(serverSentEmitter);
-            });
-
-            serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
-
-            final Consumer<Void> subscriptionFailureHandler = _ ->
-                    serverSentEmitter.close();
-
-            final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-                try {
-                    final var res = writer.writeValueAsString(cacheUpdateEvent);
-                    serverSentEmitter.send("message", res);
-                } catch (JsonProcessingException e) {
-                    log.error("Error trying to convert cache update event to JSON", e);
-                }
-            };
-
-            var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), true);
-            onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, true, consumer));
-        } catch (TypeMismatchException e) {
-            log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
-        }
-    }
-
-    private static void handleSingleCountersCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCounterHydrate");
-        try {
-            var cacheId = serverSentEmitter.getContext().path("cacheId").toString();
-            var requestId = getRequestId(serverSentEmitter.getContext());
-            log.info("Subscription request for counters cacheId: {} on SSE sessionId: {}", cacheId, serverSentEmitter.getId());
-
-            serverSentEmitter.onClose(() -> {
-                log.warn("Closed on " + serverSentEmitter.getId());
-                if (CLUSTERED_MODE) {
-                    onAgentThread(() -> countersSubscriptionService.handleSSEClosed(cache, requestId, serverSentEmitter.getId()));
-                }
-                deregisterEmitter(serverSentEmitter);
-            });
-
-            serverSentEmitter.keepAlive(60, TimeUnit.DAYS);
-
-            final Consumer<Void> subscriptionFailureHandler = _ ->
-                    serverSentEmitter.close();
-
-            final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-                try {
-                    final var res = writer.writeValueAsString(cacheUpdateEvent);
-                    serverSentEmitter.send("message", res);
-                } catch (JsonProcessingException e) {
-                    log.error("Error trying to convert counters cache update event to JSON", e);
-                }
-            };
-
-            var params = expandSubscription(serverSentEmitter.getContext(), List.of(cacheId), false);
-            onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                    serverSentEmitter.getId(), requestId, true, consumer));
-        } catch (TypeMismatchException e) {
-            log.warn("Couldn't parse cacheId correctly, path params: {}", serverSentEmitter.getContext().pathMap());
-        }
-    }
-
-
-    private static void handleMultiCacheSSE(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCaches");
-        var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
-        log.info("Got cache Ids: "+cacheIds);
-        List<String> caches = Arrays.stream(cacheIds.split(",")).toList();
-
-        var requestId = UUID.randomUUID().toString();
-        log.info("Subscription request for cacheId: {} on SSE sessionId: {}", caches,
-                serverSentEmitter.getId());
-        final Consumer<Void> subscriptionFailureHandler = _ ->
-                serverSentEmitter.close();
-
-        final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-            try {
-                final var res = writer.writeValueAsString(cacheUpdateEvent);
-                serverSentEmitter.send("message", res);
-            } catch (JsonProcessingException e) {
-                log.error("Error trying to convert cache update event to JSON", e);
-            }
-        };
-
-        var params = expandSubscription(serverSentEmitter.getContext(), caches, true);
-        onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, false, consumer));
-    }
-
-    private static void handleMultiCountersCacheSSE(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCounters");
-        var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
-        log.info("Got cache Ids: "+cacheIds);
-        List<String> caches = Arrays.stream(cacheIds.split(",")).toList();
-
-        var requestId = UUID.randomUUID().toString();
-        log.info("Subscription request for counters cacheId: {} on SSE sessionId: {}", caches,
-                serverSentEmitter.getId());
-        final Consumer<Void> subscriptionFailureHandler = _ ->
-                serverSentEmitter.close();
-
-        final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-            try {
-                final var res = writer.writeValueAsString(cacheUpdateEvent);
-                serverSentEmitter.send("message", res);
-            } catch (JsonProcessingException e) {
-                log.error("Error trying to convert counters cache update event to JSON", e);
-            }
-        };
-
-        var params = expandSubscription(serverSentEmitter.getContext(), caches, false);
-        onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, false, consumer));
-    }
-
-    private static void handleMultiCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCachesHydrate");
-        var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
-        log.info("Got cache Ids: "+cacheIds);
-        List<String> caches = Arrays.stream(cacheIds.split(",")).toList();
-
-        var requestId = UUID.randomUUID().toString();
-        log.info("Subscription request for cacheId: {} on SSE sessionId: {}", caches,
-                serverSentEmitter.getId());
-        final Consumer<Void> subscriptionFailureHandler = _ ->
-                serverSentEmitter.close();
-
-        final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-            try {
-                final var res = writer.writeValueAsString(cacheUpdateEvent);
-                serverSentEmitter.send("message", res);
-            } catch (JsonProcessingException e) {
-                log.error("Error trying to convert cache update event to JSON", e);
-            }
-        };
-
-        var params = expandSubscription(serverSentEmitter.getContext(), caches, true);
-        onAgentThread(() -> subscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, true, consumer));
-    }
-
-    private static void handleMultiCountersCacheSSEWithHydration(ServerSentEmitter serverSentEmitter) {
-        if (rejectIfBackendDown(serverSentEmitter)) return;
-        metrics.recordOperation("subscribeCountersHydrate");
-        var cacheIds = serverSentEmitter.getContext().path("cacheIds").toString();
-        log.info("Got cache Ids: "+cacheIds);
-        List<String> caches = Arrays.stream(cacheIds.split(",")).toList();
-
-        var requestId = UUID.randomUUID().toString();
-        log.info("Subscription request for counters cacheId: {} on SSE sessionId: {}", caches,
-                serverSentEmitter.getId());
-        final Consumer<Void> subscriptionFailureHandler = _ ->
-                serverSentEmitter.close();
-
-        final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
-            try {
-                final var res = writer.writeValueAsString(cacheUpdateEvent);
-                serverSentEmitter.send("message", res);
-            } catch (JsonProcessingException e) {
-                log.error("Error trying to convert counters cache update event to JSON", e);
-            }
-        };
-
-        var params = expandSubscription(serverSentEmitter.getContext(), caches, false);
-        onAgentThread(() -> countersSubscriptionService.subscribeToCache(cache, subscriptionFailureHandler, subscriptionAck(serverSentEmitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(), params.mode(),
-                serverSentEmitter.getId(), requestId, true, consumer));
     }
 
     private static void buildUnclusteredConnection(Aeron aeron) {
@@ -868,6 +526,9 @@ public class SSEApplication extends Jooby {
         subscriptionService.registerMetrics(metricsRegistry, "cache");
         countersSubscriptionService.registerMetrics(metricsRegistry, "counters");
 
+        cacheHandlers = new CacheSSERouteHandlers(subscriptionService, metrics);
+        countersHandlers = new CountersSSERouteHandlers(countersSubscriptionService, metrics);
+
         coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), SSEApplication::onReadyChanged,
                 NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
     }
@@ -914,22 +575,22 @@ public class SSEApplication extends Jooby {
         return serverOptions.getPort();
     }
 
-    private static String getRequestId(Context ctx) {
-        return tracingServiceName != null && ctx != null ? getTraceBasedRequestId(ctx) : UUID.randomUUID().toString();
+    /**
+     * The current cluster connection, used by the route handlers to send subscription requests.
+     *
+     * @return the cache cluster connection.
+     */
+    public static AeronCache getCache() {
+        return cache;
     }
 
     /**
-     * Use the current span and trace Ids to build a requestId to
-     * be sent to the Aeron Cache cluster.
+     * Whether the service is running against a Raft cluster (as opposed to unclustered mode).
      *
-     * @param ctx
-     * @return
+     * @return {@code true} if clustered mode is in use.
      */
-    private static String getTraceBasedRequestId(Context ctx) {
-        var currentSpanId = Span.current().getSpanContext().getSpanId();
-        var currentTraceId = Span.current().getSpanContext().getTraceId();
-        log.info("Creating requestId using traceID {} and spanID {}", currentTraceId, currentSpanId);
-        return currentTraceId + "@" + currentSpanId;
+    public static boolean isClusteredMode() {
+        return CLUSTERED_MODE;
     }
 
 }
