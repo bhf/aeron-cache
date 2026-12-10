@@ -60,6 +60,14 @@ clustertools:
       path: /readiness/
       port: 7080
 
+# Informational Kubernetes annotations describing this backend cache, for future discovery/inventory
+# (e.g. a fan-out or UI listing the caches in a namespace). Enabled by default; no component consumes
+# them yet - they mirror the gateway charts' gatewayDiscovery annotations so caches can be found the
+# same way later. Caches serve no HTTP endpoint, so these are descriptive only, not a scrape target.
+cacheDiscovery:
+  enabled: true
+  mode: EPHEMERAL
+
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
   repository: aeroncache-cluster

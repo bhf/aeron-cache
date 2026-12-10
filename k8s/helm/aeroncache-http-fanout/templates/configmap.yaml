@@ -11,6 +11,15 @@ data:
   {{- if .Values.gatewayInfoAddresses }}
   GATEWAY_INFO_ADDRESSES: {{ tpl .Values.gatewayInfoAddresses . | quote }}
   {{- end }}
+  {{- if .Values.gatewayDiscovery.enabled }}
+  GATEWAY_INFO_DISCOVERY: "k8s"
+  {{- if .Values.gatewayDiscovery.namespace }}
+  GATEWAY_INFO_DISCOVERY_NAMESPACE: {{ tpl .Values.gatewayDiscovery.namespace . | quote }}
+  {{- end }}
+  {{- if .Values.gatewayDiscovery.ttlMs }}
+  GATEWAY_INFO_DISCOVERY_TTL_MS: {{ .Values.gatewayDiscovery.ttlMs | quote }}
+  {{- end }}
+  {{- end }}
   HTTP_PORT: {{ .Values.service.port | quote }}
   {{- if .Values.requestTimeoutMs }}
   REQUEST_TIMEOUT_MS: {{ .Values.requestTimeoutMs | quote }}

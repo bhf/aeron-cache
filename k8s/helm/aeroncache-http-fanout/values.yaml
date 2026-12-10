@@ -74,13 +74,35 @@ fullnameOverride: ""
 serviceAccount:
   # Specifies whether a service account should be created
   create: true
-  # Automatically mount a ServiceAccount's API credentials?
+  # Automatically mount a ServiceAccount's API credentials? Must stay true for k8s gateway discovery:
+  # the mounted token authenticates the aggregator's pod-list calls to the Kubernetes API.
   automount: true
   # Annotations to add to the service account
   annotations: {}
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
   name: ""
+
+# Kubernetes-API discovery of the gateways to aggregate /gatewayInfo from, as an alternative to a
+# static gatewayInfoAddresses list. When enabled, the ConfigMap sets GATEWAY_INFO_DISCOVERY=k8s and the
+# aggregator lists pods annotated aeroncache.io/gateway-info-scrape=true in its namespace (set on the
+# gateway charts' pods by their own gatewayDiscovery.enabled). Disabled by default so the chart stays
+# usable without the RBAC below; enable it together with rbac.create.
+gatewayDiscovery:
+  enabled: false
+  # Namespace to discover gateways in. Blank means the aggregator's own namespace (from the pod's
+  # mounted service-account namespace file). Templated so it can reference the release.
+  namespace: ""
+  # Discovery cache TTL (ms). Blank falls back to the application default (10s). The pod list is
+  # refreshed lazily at most once per TTL on the request path.
+  ttlMs: ""
+
+# RBAC granting the aggregator's ServiceAccount read access to pods in its namespace, required for
+# gatewayDiscovery. A namespaced Role (least privilege: the aggregator only ever lists pods in its own
+# namespace), unlike the cluster-wide discovery role the observability Prometheus uses. Enable together
+# with gatewayDiscovery.enabled.
+rbac:
+  create: false
 
 # This is for setting Kubernetes Annotations to a Pod.
 podAnnotations: {}

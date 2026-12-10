@@ -15,9 +15,16 @@ spec:
       {{- include "aeroncache-ephemeral.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.cacheDiscovery.enabled }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.cacheDiscovery.enabled }}
+        aeroncache.io/cache-discovery: "true"
+        aeroncache.io/cache-mode: {{ .Values.cacheDiscovery.mode | quote }}
+        aeroncache.io/cache-name: {{ .Release.Name | quote }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "aeroncache-ephemeral.labels" . | nindent 8 }}

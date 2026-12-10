@@ -15,7 +15,7 @@ spec:
       {{- include "aeroncache-http.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if or .Values.podAnnotations .Values.javaagent.enabled .Values.appMetrics.enabled }}
+      {{- if or .Values.podAnnotations .Values.javaagent.enabled .Values.appMetrics.enabled .Values.gatewayDiscovery.enabled }}
       annotations:
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -29,6 +29,12 @@ spec:
         aeroncache.io/app-metrics-scrape: "true"
         aeroncache.io/app-metrics-port: {{ .Values.service.port | quote }}
         aeroncache.io/app-metrics-path: {{ .Values.appMetrics.path | quote }}
+        {{- end }}
+        {{- if .Values.gatewayDiscovery.enabled }}
+        aeroncache.io/gateway-info-scrape: "true"
+        aeroncache.io/gateway-info-port: {{ .Values.service.port | quote }}
+        aeroncache.io/gateway-info-path: "/gatewayInfo"
+        aeroncache.io/gateway-type: {{ .Values.gatewayDiscovery.gatewayType | quote }}
         {{- end }}
       {{- end }}
       labels:

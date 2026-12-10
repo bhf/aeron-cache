@@ -18,15 +18,26 @@ HTTP calls to the configured gateways (see `GatewayFanoutClient`) and merges the
 | Var | Default | Meaning |
 |---|---|---|
 | `GATEWAY_ADDRESSES` | (empty) | Comma-separated **HTTP gateway** base URLs for admin/observability fan-out, e.g. `http://aeroncache-http-a:7070,http://aeroncache-http-b:7070` |
-| `GATEWAY_INFO_ADDRESSES` | `GATEWAY_ADDRESSES` | Comma-separated base URLs for the `/gatewayInfo` fleet view, **one per gateway instance across all four interfaces** (HTTP, WS, SSE, AERON) — each is the gateway's HTTP/health base URL (for the Aeron gateway, its HTTP health port). Falls back to `GATEWAY_ADDRESSES` when unset |
+| `GATEWAY_INFO_ADDRESSES` | `GATEWAY_ADDRESSES` | (`env` discovery) Comma-separated base URLs for the `/gatewayInfo` fleet view, **one per gateway instance across all four interfaces** (HTTP, WS, SSE, AERON) — each is the gateway's HTTP/health base URL (for the Aeron gateway, its HTTP health port). Falls back to `GATEWAY_ADDRESSES` when unset |
+| `GATEWAY_INFO_DISCOVERY` | `env` | How `/gatewayInfo` targets are found: `env` (the static list above) or `k8s` (Kubernetes pod-annotation discovery) |
+| `GATEWAY_INFO_DISCOVERY_NAMESPACE` | own namespace | (`k8s` discovery) Namespace to list gateway pods in |
+| `GATEWAY_INFO_DISCOVERY_TTL_MS` | `10000` | (`k8s` discovery) How long a discovered pod list is cached before the next lazy refresh |
 | `HTTP_PORT` | `7071` | Port the aggregator listens on |
 | `CORS_ALLOWED_ORIGINS` | localhost dev origins | Allowed CORS origins |
 | `REQUEST_TIMEOUT_MS` | `5000` | Per-gateway request timeout |
 
 The set of gateways to fan out to is resolved through a `GatewayEndpointSource` (see the
-`fanout.endpoints` package). The shipped `EnvGatewayEndpointSource` reads the variables above; a future
-implementation could discover endpoints dynamically (e.g. by scraping Kubernetes pod annotations)
-without any change to the client or handlers.
+`fanout.endpoints` package), so the client and handlers are unchanged whichever source is used:
+
+- **`EnvGatewayEndpointSource`** — reads the static CSV variables above (`env` discovery).
+- **`K8sAnnotationGatewayEndpointSource`** — discovers gateways from Kubernetes pod annotations
+  (`k8s` discovery). It lists pods in the namespace and turns every pod annotated
+  `aeroncache.io/gateway-info-scrape: "true"` into `http://<podIP>:<aeroncache.io/gateway-info-port>`,
+  mirroring the annotation-based pod discovery the observability Prometheus already performs. Pod IPs
+  are used directly and readiness is not required (the fleet view should still list a gateway whose
+  backend is down). The list is cached for the TTL and refreshed lazily on the request path, keeping
+  the last good snapshot if the API server is briefly unreachable. Requires the namespaced `list pods`
+  RBAC in the chart (`rbac.create=true`) and the gateway charts' `gatewayDiscovery.enabled`.
 
 ## Aggregated endpoints
 

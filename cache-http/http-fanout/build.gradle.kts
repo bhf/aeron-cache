@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.opentelemetry.exporter.otlp)
     implementation(libs.micrometer.prometheus)
     implementation(libs.micrometer.javalin)
+    implementation(libs.fabric8.kubernetes.client)
 
     agent("io.opentelemetry.javaagent:opentelemetry-javaagent:2.15.0")
     extension("io.opentelemetry.contrib:opentelemetry-samplers:1.46.0-alpha") {
