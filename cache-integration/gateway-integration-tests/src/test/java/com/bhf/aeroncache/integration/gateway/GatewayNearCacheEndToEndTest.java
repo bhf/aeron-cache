@@ -5,15 +5,8 @@ import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
-import com.bhf.aeroncache.utils.ClusterUtils;
-import io.aeron.Aeron;
-import io.aeron.driver.MediaDriver;
-import io.aeron.driver.ThreadingMode;
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
-import org.agrona.CloseHelper;
-import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.SleepingMillisIdleStrategy;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,11 +14,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
-import java.nio.file.Files;
 import java.util.List;
-import java.util.UUID;
 
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,21 +29,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 @DisplayName("Gateway near cache embedded end-to-end")
 class GatewayNearCacheEndToEndTest {
 
-    private static final String REQUEST_ENDPOINT = "localhost:7075";
-    private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
-    private static final int REQUEST_STREAM_ID = 100;
-    private static final int RESPONSE_STREAM_ID = 101;
     private static final int CLUSTER_NODES = 3;
-    private static final long TTL_NONE = 0L;
+    private static final long TTL_NONE = GatewayClientHarness.TTL_NONE;
 
     private static final String NEAR_CACHES_ENDPOINT = "/api/v1/near/caches";
     private static final String NEAR_CACHE_PREFIX = "/api/v1/near/cache/";
     private static final String NEAR_COUNTERS_CACHES_ENDPOINT = "/api/v1/near/counters-caches";
     private static final String NEAR_COUNTERS_PREFIX = "/api/v1/near/counters/";
 
-    private MediaDriver clientMediaDriver;
-    private Aeron clientAeron;
-    private AgentRunner clientRunner;
+    private final GatewayClientHarness harness = new GatewayClientHarness("near");
 
     private GatewayClient client;
     private RecordingListener listener;
@@ -68,34 +52,15 @@ class GatewayNearCacheEndToEndTest {
         // the cluster and stand up the ingress.
         gatewayHttpPort = GatewayApplication.start(0, true, true);
 
-        var clientAeronDir = Files.createTempDirectory("gw-near-client-aeron").toString();
-        clientMediaDriver = MediaDriver.launchEmbedded(ClusterUtils.applyConfiguredTermLength(new MediaDriver.Context()
-                .aeronDirectoryName(clientAeronDir)
-                .threadingMode(ThreadingMode.SHARED)
-                .dirDeleteOnStart(true)
-                .dirDeleteOnShutdown(true)));
-        clientAeron = Aeron.connect(new Aeron.Context()
-                .aeronDirectoryName(clientMediaDriver.aeronDirectoryName()));
-
-        listener = new RecordingListener();
-        client = new GatewayClient(clientAeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
-                RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listener);
-        clientRunner = new AgentRunner(new SleepingMillisIdleStrategy(1), Throwable::printStackTrace, null, client);
-        AgentRunner.startOnThread(clientRunner);
-
-        // The gateway creates a client's response publication lazily on its first request frame, so probe
-        // until both channels connect.
-        await().atMost(120, SECONDS).pollInterval(250, MILLISECONDS).until(() -> {
-            client.getStats("connection-warmup");
-            return client.isConnected();
-        });
+        // Connect the shared client harness, then expose its client and listener to the test bodies below.
+        harness.start();
+        client = harness.client;
+        listener = harness.listener;
     }
 
     @AfterAll
     void stopClient() {
-        CloseHelper.quietClose(clientRunner);
-        CloseHelper.quietClose(clientAeron);
-        CloseHelper.quietClose(clientMediaDriver);
+        harness.stop();
         // The in-process cluster and gateway are torn down when the (forked) test JVM exits.
     }
 
@@ -488,8 +453,6 @@ class GatewayNearCacheEndToEndTest {
                         .body("cacheId", Matchers.not(Matchers.hasItem(cacheId))));
     }
 
-    // ------------------------------------------------------------------ helpers
-
     @Test
     @DisplayName("Should serve a point GET from the near cache once a miss has primed it, and UNKNOWN_KEY on an unknown cache")
     void shouldServePointGetFromNearCache() {
@@ -589,10 +552,10 @@ class GatewayNearCacheEndToEndTest {
     }
 
     private static String uniqueCache(String prefix) {
-        return prefix + "-" + UUID.randomUUID();
+        return GatewayClientHarness.uniqueCache(prefix);
     }
 
     private static String correlationId() {
-        return UUID.randomUUID().toString();
+        return GatewayClientHarness.correlationId();
     }
 }

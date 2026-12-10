@@ -36,7 +36,7 @@ class GatewayEndToEndTest extends AbstractGatewayEndToEndTest {
     }
 
     @Override
-    protected String expectedBackendMode() {
+    public String expectedBackendMode() {
         return "CLUSTERED";
     }
 }

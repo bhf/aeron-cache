@@ -34,7 +34,7 @@ class GatewayEphemeralEndToEndTest extends AbstractGatewayEndToEndTest {
     }
 
     @Override
-    protected String expectedBackendMode() {
+    public String expectedBackendMode() {
         return "EPHEMERAL";
     }
 }
