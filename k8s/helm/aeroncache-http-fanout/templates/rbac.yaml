@@ -1,0 +1,33 @@
+{{- if .Values.rbac.create }}
+# The aggregator discovers gateway pods for its /gatewayInfo fleet view by listing pods via the
+# Kubernetes API (GATEWAY_INFO_DISCOVERY=k8s). A namespaced Role is enough and is least-privilege: the
+# aggregator only ever lists pods in its own namespace, so there is no need for the cluster-wide pod
+# read the observability Prometheus requires.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "aeroncache-http-fanout.fullname" . }}-discovery
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aeroncache-http-fanout.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "aeroncache-http-fanout.fullname" . }}-discovery
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aeroncache-http-fanout.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "aeroncache-http-fanout.fullname" . }}-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "aeroncache-http-fanout.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -15,9 +15,17 @@ spec:
       {{- include "aeroncache-gateway.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.gatewayDiscovery.enabled }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.gatewayDiscovery.enabled }}
+        aeroncache.io/gateway-info-scrape: "true"
+        aeroncache.io/gateway-info-port: {{ .Values.service.port | quote }}
+        aeroncache.io/gateway-info-path: "/gatewayInfo"
+        aeroncache.io/gateway-type: {{ .Values.gatewayDiscovery.gatewayType | quote }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "aeroncache-gateway.labels" . | nindent 8 }}

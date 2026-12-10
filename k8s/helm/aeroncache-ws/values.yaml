@@ -86,6 +86,14 @@ appMetrics:
   enabled: true
   path: /prometheus
 
+# Kubernetes pod-annotation discovery for the http-fanout aggregator's /gatewayInfo fleet view. When
+# enabled (the default) the pod is annotated with aeroncache.io/gateway-info-scrape so a fan-out running
+# with GATEWAY_INFO_DISCOVERY=k8s discovers this gateway via the Kubernetes API, instead of a static
+# GATEWAY_INFO_ADDRESSES list. gatewayType labels which interface this is (HTTP, WS, SSE or AERON).
+gatewayDiscovery:
+  enabled: true
+  gatewayType: WS
+
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
   repository: aeroncache-ws
