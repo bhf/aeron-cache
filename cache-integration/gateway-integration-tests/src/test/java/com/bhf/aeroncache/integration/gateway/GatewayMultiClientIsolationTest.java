@@ -3,36 +3,20 @@ package com.bhf.aeroncache.integration.gateway;
 import com.bhf.aeroncache.application.ClusterLauncher;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
-import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
-import com.bhf.aeroncache.gateway.client.model.GatewayStat;
-import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
-import io.aeron.Aeron;
-import io.aeron.driver.MediaDriver;
-import io.aeron.driver.ThreadingMode;
-import org.agrona.CloseHelper;
-import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.SleepingMillisIdleStrategy;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CopyOnWriteArrayList;
 
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,32 +26,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Multi-client end-to-end test for the Aeron gateway, focused on <em>response isolation</em>.
  * <p>
- * Several independent {@link GatewayClient}s (each on its own media driver, mirroring separate
- * client processes) connect concurrently to a single real {@link GatewayApplication} in front of a
- * real in-process RAFT cluster. All clients share the gateway's request/response endpoints; the
- * gateway distinguishes them by the request {@link io.aeron.Image} {@code correlationId()} and
- * routes each response over that session's own Aeron response channel
- * ({@code control-mode=response}).
+ * Several independent {@link GatewayClient}s — each a {@link GatewayClientHarness} on its own media driver,
+ * mirroring separate client processes — connect concurrently to a single real {@link GatewayApplication} in
+ * front of a real in-process RAFT cluster. All clients share the gateway's request/response endpoints; the
+ * gateway distinguishes them by the request {@link io.aeron.Image} {@code correlationId()} and routes each
+ * response over that session's own Aeron response channel ({@code control-mode=response}).
  * <p>
- * The tests assert that a client only ever observes callbacks for the requests <em>it</em> issued
- * (command responses, batched entries) and that streaming updates reach only subscribed clients —
- * i.e. there is no cross-talk between sessions.
+ * The tests assert that a client only ever observes callbacks for the requests <em>it</em> issued (command
+ * responses, batched entries) and that streaming updates reach only subscribed clients — i.e. there is no
+ * cross-talk between sessions.
  */
 @DisplayName("Gateway multi-client response isolation")
 class GatewayMultiClientIsolationTest {
 
-    private static final String REQUEST_ENDPOINT = "localhost:7075";
-    private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
-    private static final int REQUEST_STREAM_ID = 100;
-    private static final int RESPONSE_STREAM_ID = 101;
-
     private static final int CLUSTER_NODES = 3;
-    private static final long TTL_NONE = 0L;
+    private static final long TTL_NONE = GatewayClientHarness.TTL_NONE;
 
-    private static final List<TestClient> clients = new ArrayList<>();
-    private static TestClient clientA;
-    private static TestClient clientB;
-    private static TestClient clientC;
+    private static final List<GatewayClientHarness> clients = new ArrayList<>();
+    private static GatewayClientHarness clientA;
+    private static GatewayClientHarness clientB;
+    private static GatewayClientHarness clientC;
 
     @BeforeAll
     static void startBackendAndClients() throws Exception {
@@ -76,9 +54,9 @@ class GatewayMultiClientIsolationTest {
         GatewayApplication.start(0);
 
         // Three fully independent clients, each with its own media driver (as separate processes would be).
-        clientA = TestClient.connect("A");
-        clientB = TestClient.connect("B");
-        clientC = TestClient.connect("C");
+        clientA = connect("A");
+        clientB = connect("B");
+        clientC = connect("C");
         clients.add(clientA);
         clients.add(clientB);
         clients.add(clientC);
@@ -86,7 +64,7 @@ class GatewayMultiClientIsolationTest {
 
     @AfterAll
     static void stopClients() {
-        clients.forEach(TestClient::close);
+        clients.forEach(GatewayClientHarness::stop);
         clients.clear();
         // The in-process cluster and gateway are torn down when the (forked) test JVM exits.
     }
@@ -95,36 +73,36 @@ class GatewayMultiClientIsolationTest {
     @DisplayName("Each client only receives command responses for the requests it sent")
     void shouldIsolateCommandResponsesPerClient() {
         // Arrange: give every client its own cache and its own pair of correlation ids.
-        var caches = new HashMap<TestClient, String>();
-        var createCorr = new HashMap<TestClient, String>();
-        var addCorr = new HashMap<TestClient, String>();
-        for (TestClient c : clients) {
+        var caches = new HashMap<GatewayClientHarness, String>();
+        var createCorr = new HashMap<GatewayClientHarness, String>();
+        var addCorr = new HashMap<GatewayClientHarness, String>();
+        for (GatewayClientHarness c : clients) {
             caches.put(c, uniqueCache("iso-" + c.name));
             createCorr.put(c, correlationId());
             addCorr.put(c, correlationId());
         }
 
         // Act: interleave the sends across all clients so responses race back concurrently.
-        for (TestClient c : clients) {
+        for (GatewayClientHarness c : clients) {
             c.client.createCache(createCorr.get(c), caches.get(c));
         }
-        for (TestClient c : clients) {
+        for (GatewayClientHarness c : clients) {
             c.awaitCommandSuccess(createCorr.get(c));
             c.client.addEntry(addCorr.get(c), caches.get(c), "k", "v", TTL_NONE);
         }
-        for (TestClient c : clients) {
+        for (GatewayClientHarness c : clients) {
             c.awaitCommandSuccess(addCorr.get(c));
         }
 
         // Assert: each client saw its own correlation ids and none belonging to another client.
         // Correlation ids are globally-unique UUIDs, so any foreign id in a client's callbacks is a routing leak.
-        for (TestClient c : clients) {
+        for (GatewayClientHarness c : clients) {
             Set<String> mine = Set.of(createCorr.get(c), addCorr.get(c));
             Set<String> seen = c.listener.commandResponses.keySet();
             assertTrue(seen.containsAll(mine), c.name + " is missing responses to its own requests");
 
             Set<String> foreign = new HashSet<>();
-            for (TestClient other : clients) {
+            for (GatewayClientHarness other : clients) {
                 if (other != c) {
                     foreign.add(createCorr.get(other));
                     foreign.add(addCorr.get(other));
@@ -210,9 +188,13 @@ class GatewayMultiClientIsolationTest {
                 "non-subscribed client C received a streaming update");
     }
 
-    // ------------------------------------------------------------------ helpers
+    private static GatewayClientHarness connect(String name) throws Exception {
+        var harness = new GatewayClientHarness(name);
+        harness.start();
+        return harness;
+    }
 
-    private static void createAndFill(TestClient c, String cacheId, Map<String, String> entries) {
+    private static void createAndFill(GatewayClientHarness c, String cacheId, Map<String, String> entries) {
         var createCorr = correlationId();
         c.client.createCache(createCorr, cacheId);
         c.awaitCommandSuccess(createCorr);
@@ -224,138 +206,10 @@ class GatewayMultiClientIsolationTest {
     }
 
     private static String uniqueCache(String prefix) {
-        return prefix + "-" + UUID.randomUUID();
+        return GatewayClientHarness.uniqueCache(prefix);
     }
 
     private static String correlationId() {
-        return UUID.randomUUID().toString();
-    }
-
-    /**
-     * A single gateway client bundled with its own media driver, Aeron client, agent runner and
-     * recording listener, so each behaves like an independent client process.
-     */
-    private static final class TestClient {
-
-        final String name;
-        final MediaDriver mediaDriver;
-        final Aeron aeron;
-        final GatewayClient client;
-        final AgentRunner runner;
-        final RecordingListener listener;
-
-        private TestClient(String name, MediaDriver mediaDriver, Aeron aeron,
-                           GatewayClient client, AgentRunner runner, RecordingListener listener) {
-            this.name = name;
-            this.mediaDriver = mediaDriver;
-            this.aeron = aeron;
-            this.client = client;
-            this.runner = runner;
-            this.listener = listener;
-        }
-
-        static TestClient connect(String name) throws Exception {
-            var aeronDir = Files.createTempDirectory("gw-client-" + name + "-aeron").toString();
-            var mediaDriver = MediaDriver.launchEmbedded(new MediaDriver.Context()
-                    .aeronDirectoryName(aeronDir)
-                    .threadingMode(ThreadingMode.SHARED)
-                    .dirDeleteOnStart(true)
-                    .dirDeleteOnShutdown(true));
-            var aeron = Aeron.connect(new Aeron.Context()
-                    .aeronDirectoryName(mediaDriver.aeronDirectoryName()));
-            var listener = new RecordingListener();
-            var client = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
-                    RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listener);
-            var runner = new AgentRunner(new SleepingMillisIdleStrategy(1),
-                    Throwable::printStackTrace, null, client);
-            AgentRunner.startOnThread(runner);
-
-            var testClient = new TestClient(name, mediaDriver, aeron, client, runner, listener);
-            testClient.awaitConnected();
-            return testClient;
-        }
-
-        void awaitConnected() {
-            // The gateway creates this client's response publication lazily on its first request frame,
-            // so drive a harmless probe until both request and response channels are connected.
-            await().atMost(120, SECONDS).pollInterval(250, MILLISECONDS).until(() -> {
-                client.getStats("warmup-" + name);
-                return client.isConnected();
-            });
-        }
-
-        void awaitCommandSuccess(String correlationId) {
-            await().atMost(30, SECONDS).until(() -> listener.commandResponses.containsKey(correlationId));
-            assertEquals(OperationStatus.SUCCESS, listener.commandResponses.get(correlationId).status(),
-                    name + " command " + correlationId + " did not succeed");
-        }
-
-        void awaitEntries(String correlationId) {
-            await().atMost(30, SECONDS).until(() -> listener.entriesComplete.containsKey(correlationId));
-        }
-
-        void awaitStats(String correlationId) {
-            await().atMost(30, SECONDS).until(() -> listener.statsComplete.containsKey(correlationId));
-        }
-
-        void close() {
-            CloseHelper.quietClose(runner);
-            CloseHelper.quietClose(aeron);
-            CloseHelper.quietClose(mediaDriver);
-        }
-    }
-
-    /**
-     * Records callbacks from a {@link GatewayClient} for assertion. Entries and stats are accumulated
-     * per correlation id across batches until an end-of-batch frame is seen.
-     */
-    private static final class RecordingListener implements GatewayClientListener {
-
-        record CommandResponse(OperationStatus status, String cacheId, String key, String value) {
-        }
-
-        record StreamUpdate(UpdateEventType eventType, String cacheId, String key, String value) {
-        }
-
-        final Map<String, CommandResponse> commandResponses = new ConcurrentHashMap<>();
-        final Map<String, Map<String, String>> entriesAccumulated = new ConcurrentHashMap<>();
-        final Map<String, OperationStatus> entriesStatus = new ConcurrentHashMap<>();
-        final Map<String, Boolean> entriesComplete = new ConcurrentHashMap<>();
-        final Map<String, List<GatewayStat>> statsAccumulated = new ConcurrentHashMap<>();
-        final Map<String, Boolean> statsComplete = new ConcurrentHashMap<>();
-        final Queue<StreamUpdate> streamUpdates = new ConcurrentLinkedQueue<>();
-        final Map<String, String> errors = new ConcurrentHashMap<>();
-
-        @Override
-        public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
-            commandResponses.put(correlationId, new CommandResponse(status, cacheId, key, value));
-        }
-
-        @Override
-        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
-            entriesAccumulated.computeIfAbsent(correlationId, k -> new ConcurrentHashMap<>()).putAll(items);
-            entriesStatus.put(correlationId, status);
-            if (endOfBatch) {
-                entriesComplete.put(correlationId, Boolean.TRUE);
-            }
-        }
-
-        @Override
-        public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
-            statsAccumulated.computeIfAbsent(correlationId, k -> new CopyOnWriteArrayList<>()).addAll(stats);
-            if (endOfBatch) {
-                statsComplete.put(correlationId, Boolean.TRUE);
-            }
-        }
-
-        @Override
-        public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
-            streamUpdates.add(new StreamUpdate(eventType, cacheId, key, value));
-        }
-
-        @Override
-        public void onError(String correlationId, OperationStatus status, String message) {
-            errors.put(correlationId, message);
-        }
+        return GatewayClientHarness.correlationId();
     }
 }
