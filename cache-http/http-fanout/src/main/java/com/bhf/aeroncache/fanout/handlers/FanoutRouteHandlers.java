@@ -6,6 +6,7 @@ import com.bhf.aeroncache.http.responses.AggregatedPurgeResponse;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.CacheStats;
 import com.bhf.aeroncache.http.responses.ClusterToolsResponse;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
 import com.bhf.aeroncache.http.responses.GetTimersResponse;
 import com.bhf.aeroncache.models.counters.AeronCountersFanoutResponse;
 import com.bhf.aeroncache.models.snapshot.SnapshotInfoResponse;
@@ -37,14 +38,29 @@ public class FanoutRouteHandlers {
     };
     private static final TypeReference<AggregatedPurgeResponse> AGGREGATED_PURGE = new TypeReference<>() {
     };
+    private static final TypeReference<GatewayInfo> GATEWAY_INFO = new TypeReference<>() {
+    };
 
     private final GatewayFanoutClient client;
+    private final GatewayFanoutClient infoClient;
 
     /**
-     * @param client the fan-out client wired to the configured gateways.
+     * @param client     the fan-out client wired to the admin/observability gateways ({@code GATEWAY_ADDRESSES}).
+     * @param infoClient the fan-out client wired to the gateway-info gateways ({@code GATEWAY_INFO_ADDRESSES});
+     *                   this target set spans all four gateway interfaces, not just the HTTP gateways.
      */
-    public FanoutRouteHandlers(GatewayFanoutClient client) {
+    public FanoutRouteHandlers(GatewayFanoutClient client, GatewayFanoutClient infoClient) {
         this.client = client;
+        this.infoClient = infoClient;
+    }
+
+    /**
+     * GET /gatewayInfo - the fleet view: every gateway's static {@code /gatewayInfo}, across all four
+     * interfaces, as a per-gateway list with a reachable/total summary. Fanned out to the dedicated
+     * gateway-info target set rather than the admin gateways.
+     */
+    public void handleGetGatewayInfo(Context ctx) {
+        ctx.json(Aggregators.mergeGatewayInfo(infoClient.getAll("/gatewayInfo", GATEWAY_INFO)));
     }
 
     /** GET /api/v1/caches - union of every gateway's caches. */

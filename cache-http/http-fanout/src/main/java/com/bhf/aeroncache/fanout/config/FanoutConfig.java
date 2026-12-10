@@ -1,5 +1,8 @@
 package com.bhf.aeroncache.fanout.config;
 
+import com.bhf.aeroncache.fanout.endpoints.EnvGatewayEndpointSource;
+import com.bhf.aeroncache.fanout.endpoints.GatewayEndpointSource;
+
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -8,17 +11,35 @@ import java.util.function.Function;
 /**
  * Runtime configuration for the HTTP fan-out aggregator, read from the environment.
  *
- * <p>The aggregator fronts several {@code http-server-javalin} gateways (each in front of its own,
- * disjoint cache cluster) and scatters admin/observability requests to all of them, gathering the
- * responses back into a single result. The set of downstream gateways is a static list supplied in
- * {@code GATEWAY_ADDRESSES}, mirroring how the HTTP gateway itself reads {@code CLUSTER_ADDRESSES}.
+ * <p>The aggregator serves two distinct fan-outs, each with its own target set supplied through a
+ * {@link GatewayEndpointSource} so the endpoints can later be discovered dynamically rather than only
+ * read from the environment:
+ * <ul>
+ *   <li>{@code adminGateways} - the {@code http-server-javalin} gateways (each in front of its own,
+ *       disjoint cache cluster) whose admin/observability endpoints are scattered and gathered. Read
+ *       from {@code GATEWAY_ADDRESSES}, mirroring how the HTTP gateway reads {@code CLUSTER_ADDRESSES}.</li>
+ *   <li>{@code infoGateways} - every gateway instance across all four interfaces (HTTP, WS, SSE,
+ *       AERON), whose static {@code /gatewayInfo} is aggregated into a fleet view. Read from
+ *       {@code GATEWAY_INFO_ADDRESSES}, falling back to {@code GATEWAY_ADDRESSES} when unset.</li>
+ * </ul>
  *
- * @param gateways        the downstream gateway base URLs, e.g. {@code http://aeroncache-http-a:7070}.
+ * @param adminGateways   the source of gateways to scatter admin/observability requests to.
+ * @param infoGateways    the source of gateways to scatter {@code /gatewayInfo} requests to.
  * @param port            the port the aggregator's own HTTP interface listens on.
  * @param corsOrigins     the allowed CORS origins for the aggregator's web interface.
  * @param requestTimeout  the per-gateway timeout for a single fan-out call.
  */
-public record FanoutConfig(List<String> gateways, int port, List<String> corsOrigins, Duration requestTimeout) {
+public record FanoutConfig(GatewayEndpointSource adminGateways,
+                           GatewayEndpointSource infoGateways,
+                           int port,
+                           List<String> corsOrigins,
+                           Duration requestTimeout) {
+
+    /** Environment variable carrying the admin/observability fan-out gateway base URLs. */
+    public static final String GATEWAY_ADDRESSES_ENV = "GATEWAY_ADDRESSES";
+
+    /** Environment variable carrying the gateway-info fan-out base URLs (all four interfaces). */
+    public static final String GATEWAY_INFO_ADDRESSES_ENV = "GATEWAY_INFO_ADDRESSES";
 
     /** Default port for the aggregator's HTTP interface (distinct from the HTTP gateway's 7070). */
     public static final int DEFAULT_PORT = 7071;
@@ -47,9 +68,8 @@ public record FanoutConfig(List<String> gateways, int port, List<String> corsOri
      * @return the parsed configuration.
      */
     public static FanoutConfig fromEnv(Function<String, String> env) {
-        var gateways = splitCsv(env.apply("GATEWAY_ADDRESSES")).stream()
-                .map(FanoutConfig::normaliseBaseUrl)
-                .toList();
+        var adminGateways = EnvGatewayEndpointSource.fromEnv(env, GATEWAY_ADDRESSES_ENV, null);
+        var infoGateways = EnvGatewayEndpointSource.fromEnv(env, GATEWAY_INFO_ADDRESSES_ENV, GATEWAY_ADDRESSES_ENV);
 
         var portStr = env.apply("HTTP_PORT");
         int port = portStr == null || portStr.isBlank() ? DEFAULT_PORT : Integer.parseInt(portStr.trim());
@@ -62,7 +82,7 @@ public record FanoutConfig(List<String> gateways, int port, List<String> corsOri
                 ? DEFAULT_REQUEST_TIMEOUT_MS
                 : Long.parseLong(timeoutStr.trim());
 
-        return new FanoutConfig(gateways, port, corsOrigins, Duration.ofMillis(timeoutMs));
+        return new FanoutConfig(adminGateways, infoGateways, port, corsOrigins, Duration.ofMillis(timeoutMs));
     }
 
     private static List<String> splitCsv(String value) {
@@ -73,23 +93,5 @@ public record FanoutConfig(List<String> gateways, int port, List<String> corsOri
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
-    }
-
-    /**
-     * Normalise a gateway base URL: default the scheme to http and strip any trailing slash so it can
-     * be concatenated with an absolute API path.
-     *
-     * @param raw the configured gateway address.
-     * @return the normalised base URL.
-     */
-    static String normaliseBaseUrl(String raw) {
-        var url = raw;
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            url = "http://" + url;
-        }
-        while (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
-        return url;
     }
 }

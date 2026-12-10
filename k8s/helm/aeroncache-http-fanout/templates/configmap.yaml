@@ -8,6 +8,9 @@ metadata:
   namespace: {{ .Release.namespace }}
 data:
   GATEWAY_ADDRESSES: {{ tpl .Values.gatewayAddresses . | quote }}
+  {{- if .Values.gatewayInfoAddresses }}
+  GATEWAY_INFO_ADDRESSES: {{ tpl .Values.gatewayInfoAddresses . | quote }}
+  {{- end }}
   HTTP_PORT: {{ .Values.service.port | quote }}
   {{- if .Values.requestTimeoutMs }}
   REQUEST_TIMEOUT_MS: {{ .Values.requestTimeoutMs | quote }}

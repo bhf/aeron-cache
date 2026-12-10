@@ -17,15 +17,22 @@ HTTP calls to the configured gateways (see `GatewayFanoutClient`) and merges the
 
 | Var | Default | Meaning |
 |---|---|---|
-| `GATEWAY_ADDRESSES` | (empty) | Comma-separated gateway base URLs, e.g. `http://aeroncache-http-a:7070,http://aeroncache-http-b:7070` |
+| `GATEWAY_ADDRESSES` | (empty) | Comma-separated **HTTP gateway** base URLs for admin/observability fan-out, e.g. `http://aeroncache-http-a:7070,http://aeroncache-http-b:7070` |
+| `GATEWAY_INFO_ADDRESSES` | `GATEWAY_ADDRESSES` | Comma-separated base URLs for the `/gatewayInfo` fleet view, **one per gateway instance across all four interfaces** (HTTP, WS, SSE, AERON) — each is the gateway's HTTP/health base URL (for the Aeron gateway, its HTTP health port). Falls back to `GATEWAY_ADDRESSES` when unset |
 | `HTTP_PORT` | `7071` | Port the aggregator listens on |
 | `CORS_ALLOWED_ORIGINS` | localhost dev origins | Allowed CORS origins |
 | `REQUEST_TIMEOUT_MS` | `5000` | Per-gateway request timeout |
+
+The set of gateways to fan out to is resolved through a `GatewayEndpointSource` (see the
+`fanout.endpoints` package). The shipped `EnvGatewayEndpointSource` reads the variables above; a future
+implementation could discover endpoints dynamically (e.g. by scraping Kubernetes pod annotations)
+without any change to the client or handlers.
 
 ## Aggregated endpoints
 
 | Method | Path | Merge (partitioned topology) |
 |---|---|---|
+| GET | `/gatewayInfo` | fleet view: every gateway's static `/gatewayInfo` across all four interfaces, as a per-gateway list `{total, reachable, gateways: [{gateway, ok, info, error}]}` |
 | GET | `/api/v1/caches` | union of every gateway's caches |
 | GET | `/api/v1/counters-caches` | union |
 | GET | `/api/v1/stats` | field-wise sum |
