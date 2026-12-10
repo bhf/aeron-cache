@@ -22,12 +22,12 @@ import static com.bhf.aeroncache.integration.soak.common.Variant.Scope;
  * counter+patch is skipped), and the optional {@code warm} dimension (near-cache synthetic patch generation)
  * layers onto the regular/patch/hydrate variants across both scopes and cardinalities only.
  */
-final class VariantMatrix {
+public final class VariantMatrix {
 
     private final List<Variant> variants;
     private final Map<String, Long> coverage = new TreeMap<>();
 
-    VariantMatrix(boolean includeCounters, boolean includeSynthetic, Random shuffleSource) {
+    public VariantMatrix(boolean includeCounters, boolean includeSynthetic, Random shuffleSource) {
         this.variants = build(includeCounters, includeSynthetic);
         Collections.shuffle(this.variants, shuffleSource);
     }
@@ -63,21 +63,21 @@ final class VariantMatrix {
         return out;
     }
 
-    int size() {
+    public int size() {
         return variants.size();
     }
 
     /** The variant for the given round index, cycling the matrix round-robin. */
-    Variant at(long roundIndex) {
+    public Variant at(long roundIndex) {
         return variants.get((int) (roundIndex % variants.size()));
     }
 
-    void recordCovered(Variant v) {
+    public void recordCovered(Variant v) {
         coverage.merge(v.cell(), 1L, Long::sum);
     }
 
     /** The cell of the first variant never exercised, or {@code null} if every cell has been covered. */
-    String firstUncoveredCell() {
+    public String firstUncoveredCell() {
         for (var v : variants) {
             if (coverage.getOrDefault(v.cell(), 0L) == 0L) {
                 return v.cell();
@@ -86,7 +86,7 @@ final class VariantMatrix {
         return null;
     }
 
-    Map<String, Long> coverage() {
+    public Map<String, Long> coverage() {
         return coverage;
     }
 }

@@ -9,7 +9,7 @@ import java.util.Map;
  * compute the exact events a subscription must receive and generate overwrite values that are guaranteed to
  * differ from the current one.
  */
-final class RoundModel {
+public final class RoundModel {
 
     private final Map<String, String> regular = new HashMap<>();
     private final Map<String, Long> counters = new HashMap<>();
@@ -18,31 +18,31 @@ final class RoundModel {
         return cache + '\u0001' + key;
     }
 
-    void putRegular(String cache, String key, String value) {
+    public void putRegular(String cache, String key, String value) {
         regular.put(composite(cache, key), value);
     }
 
-    void removeRegular(String cache, String key) {
+    public void removeRegular(String cache, String key) {
         regular.remove(composite(cache, key));
     }
 
-    boolean containsRegular(String cache, String key) {
+    public boolean containsRegular(String cache, String key) {
         return regular.containsKey(composite(cache, key));
     }
 
-    String regular(String cache, String key) {
+    public String regular(String cache, String key) {
         return regular.get(composite(cache, key));
     }
 
-    void putCounter(String cache, String key, long value) {
+    public void putCounter(String cache, String key, long value) {
         counters.put(composite(cache, key), value);
     }
 
-    long counter(String cache, String key) {
+    public long counter(String cache, String key) {
         return counters.get(composite(cache, key));
     }
 
-    void clear(String cache) {
+    public void clear(String cache) {
         var prefix = cache + '\u0001';
         regular.keySet().removeIf(k -> k.startsWith(prefix));
         counters.keySet().removeIf(k -> k.startsWith(prefix));
