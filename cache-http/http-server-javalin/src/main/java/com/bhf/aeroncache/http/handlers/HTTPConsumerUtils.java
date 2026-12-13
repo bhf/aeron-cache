@@ -28,7 +28,9 @@ public class HTTPConsumerUtils {
             Map<String, Long> cacheToSize,
             Set<String> allCaches) {
         return c -> {
-            log.info("Got cache stats, requestId {}", c.getRequestId());
+            if (log.isDebugEnabled()) {
+                log.debug("Got cache stats, requestId {}", c.getRequestId());
+            }
             int totalOps = statsTracker.getTotalOpsCount().get();
             int totalCaches = 0;
             int totalItems = 0;
@@ -56,7 +58,9 @@ public class HTTPConsumerUtils {
     public static Consumer<DeleteCacheResult<ReusableString>> getDeleteCacheResultConsumer(CompletableFuture<DeleteCacheResponse> future) {
         return c -> {
             var deletedCacheId = c.getCacheId();
-            log.info("Got delete cache response from cluster on cacheId {}", deletedCacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got delete cache response from cluster on cacheId {}", deletedCacheId);
+            }
             var response = new DeleteCacheResponse(deletedCacheId.value().toString(), c.getStatus());
             future.complete(response);
         };
@@ -65,7 +69,9 @@ public class HTTPConsumerUtils {
     @NotNull
     public static Consumer<RemoveCacheEntryResult<ReusableString, ReusableString>> getRemoveCacheEntryResultConsumer(CompletableFuture<DeleteItemResponse> future) {
         return c -> {
-            log.info("Got delete item response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            if (log.isDebugEnabled()) {
+                log.debug("Got delete item response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            }
             var response = new DeleteItemResponse(c.getCacheId().value().toString(), c.getKey().value().toString(), c.getStatus());
             future.complete(response);
         };
@@ -74,7 +80,9 @@ public class HTTPConsumerUtils {
     @NotNull
     public static Consumer<ClearCacheResult<ReusableString>> getClearCacheResultConsumer(String cacheId, CompletableFuture<ClearCacheResponse> future) {
         return c -> {
-            log.info("Got clear cache response from cluster on cacheId {}", c.getCacheId());
+            if (log.isDebugEnabled()) {
+                log.debug("Got clear cache response from cluster on cacheId {}", c.getCacheId());
+            }
             var response = new ClearCacheResponse(cacheId, c.getStatus());
             future.complete(response);
         };
@@ -83,8 +91,10 @@ public class HTTPConsumerUtils {
     @NotNull
     public static Consumer<GetCacheEntryResult<ReusableString,ReusableString,ReusableString>> getGetCacheEntryResultConsumer(CompletableFuture<GetItemResponse> future) {
         return c -> {
-            log.info("Get item response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                    c.getEntryKey(), c.getEntryValue());
+            if (log.isDebugEnabled()) {
+                log.debug("Get item response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
+                        c.getEntryKey(), c.getEntryValue());
+            }
             var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
             var response = noCache ?
                     new GetItemResponse("0", "NA", "NA", c.getStatus()) :
@@ -98,7 +108,9 @@ public class HTTPConsumerUtils {
     public static Consumer<AddCacheEntryResult<ReusableString, ReusableString>> getAddCacheEntryResultConsumer(String key, CompletableFuture<PutItemResponse> future) {
         return c -> {
             var cacheId = c.getCacheId();
-            log.info("Got put item response from cluster on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got put item response from cluster on cacheId {}", cacheId);
+            }
             var response = new PutItemResponse(cacheId.value().toString(), key, c.getStatus());
             future.complete(response);
         };
@@ -108,7 +120,9 @@ public class HTTPConsumerUtils {
     public static Consumer<PatchValueResult<ReusableString, ReusableString, ReusableString>> getPatchValueResultConsumer(String key, CompletableFuture<PatchItemResponse> future) {
         return c -> {
             var cacheId = c.getCacheId();
-            log.info("Got patch item response from cluster on cacheId {}, key {}", cacheId, key);
+            if (log.isDebugEnabled()) {
+                log.debug("Got patch item response from cluster on cacheId {}, key {}", cacheId, key);
+            }
             var response = new PatchItemResponse(cacheId.value().toString(), key, c.getStatus());
             future.complete(response);
         };
@@ -117,7 +131,9 @@ public class HTTPConsumerUtils {
     @NotNull
     public static Consumer<CancelItemRemovalResult<ReusableString, ReusableString>> getCancelItemRemovalResultConsumer(CompletableFuture<CancelItemRemovalResponse> future) {
         return c -> {
-            log.info("Got cancel item removal response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            if (log.isDebugEnabled()) {
+                log.debug("Got cancel item removal response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            }
             var response = new CancelItemRemovalResponse(c.getCacheId().value().toString(), c.getKey().value().toString(), c.getStatus());
             future.complete(response);
         };
@@ -147,7 +163,9 @@ public class HTTPConsumerUtils {
     public static Consumer<CreateCacheResult<ReusableString>> getCreateCacheResultConsumer(CompletableFuture<CreateCacheResponse> future) {
         return c -> {
             var cacheId = c.getCacheId();
-            log.info("Got create cache response from cluster on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got create cache response from cluster on cacheId {}", cacheId);
+            }
             var response = new CreateCacheResponse(cacheId.value().toString(), c.getStatus());
             future.complete(response);
         };
@@ -157,7 +175,9 @@ public class HTTPConsumerUtils {
     public static Consumer<GetAllCacheEntriesResult<ReusableString, ReusableString, ReusableString>> getGetAllCacheEntriesResultConsumer(CompletableFuture<GetCacheResponse> future) {
         final List<CacheItem> accumulated = new ArrayList<>();
         return c -> {
-            log.info("Get cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
+            if (log.isDebugEnabled()) {
+                log.debug("Get cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
+            }
             var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
             if (noCache) {
                 future.complete(new GetCacheResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of()));
@@ -178,7 +198,9 @@ public class HTTPConsumerUtils {
     public static Consumer<AllTimersResult<ReusableString, ReusableString>> getAllTimersResultConsumer(CompletableFuture<GetTimersResponse> future) {
         final List<TimerInfo> accumulated = new ArrayList<>();
         return c -> {
-            log.info("Get all timers response batch from cluster, requestId {}, endOfBatch {}", c.getRequestId(), c.isEndOfBatch());
+            if (log.isDebugEnabled()) {
+                log.debug("Get all timers response batch from cluster, requestId {}, endOfBatch {}", c.getRequestId(), c.isEndOfBatch());
+            }
             c.getTimers().forEach(t -> accumulated.add(
                     new TimerInfo(t.timerType.name(), t.getCacheId().value(), t.getKey().value(), t.deadline)));
             if (c.isEndOfBatch()) {

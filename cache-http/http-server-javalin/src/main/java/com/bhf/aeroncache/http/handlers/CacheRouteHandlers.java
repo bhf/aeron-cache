@@ -74,8 +74,10 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
         try {
             var cacheId = ctx.pathParam("cacheId");
             var key = ctx.pathParam("key");
-            log.info("Got get item request on cacheId {}, key {}",
-                    cacheId, key);
+            if (log.isDebugEnabled()) {
+                log.debug("Got get item request on cacheId {}, key {}",
+                        cacheId, key);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<GetItemResponse> future = new CompletableFuture<>();
@@ -101,7 +103,9 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public void handleGetCacheRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            log.info("Got get cache content request on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got get cache content request on cacheId {}", cacheId);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<GetCacheResponse> future = new CompletableFuture<>();
@@ -126,8 +130,10 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(PutItemRequest.class);
-            log.info("Got put item request on cacheId {}, key {}, value {}",
-                    cacheId, request.key(), request.value());
+            if (log.isDebugEnabled()) {
+                log.debug("Got put item request on cacheId {}, key {}, value {}",
+                        cacheId, request.key(), request.value());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
@@ -159,8 +165,10 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             var cacheId = ctx.pathParam("cacheId");
             var key = ctx.pathParam("key");
             var request = ctx.bodyAsClass(PatchItemRequest.class);
-            log.info("Got patch item request on cacheId {}, key {}, value {}",
-                    cacheId, key, request.value());
+            if (log.isDebugEnabled()) {
+                log.debug("Got patch item request on cacheId {}, key {}, value {}",
+                        cacheId, key, request.value());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<PatchItemResponse> future = new CompletableFuture<>();
@@ -186,8 +194,10 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(PutTimedItemRequest.class);
-            log.info("Got put item request on cacheId {}, key {}, value {}, ttl {}",
-                    cacheId, request.key(), request.value(), request.ttl());
+            if (log.isDebugEnabled()) {
+                log.debug("Got put item request on cacheId {}, key {}, value {}, ttl {}",
+                        cacheId, request.key(), request.value(), request.ttl());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();

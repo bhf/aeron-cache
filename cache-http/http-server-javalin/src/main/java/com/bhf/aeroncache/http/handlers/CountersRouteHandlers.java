@@ -49,7 +49,9 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
      */
     @Override
     public void handleGetCachesRequest(Context context) {
-        log.info("Got request to get all counter cache details");
+        if (log.isDebugEnabled()) {
+            log.debug("Got request to get all counter cache details");
+        }
         List<CacheDetails> cacheDetails = new ArrayList<>();
         for (var l : HttpApplication.allCounterCaches) {
             var itemCount = HttpApplication.counterCacheToSize.getOrDefault(l, 0L);
@@ -67,7 +69,9 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
      */
     @Override
     public void handleGetStatsRequest(Context ctx) {
-        log.info("Got request to get counter cache stats");
+        if (log.isDebugEnabled()) {
+            log.debug("Got request to get counter cache stats");
+        }
 
         try {
             var requestId = getRequestId(ctx);
@@ -94,13 +98,17 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var key = ctx.pathParam("key");
-            log.info("Got get counter request on cacheId {}, key {}", cacheId, key);
+            if (log.isDebugEnabled()) {
+                log.debug("Got get counter request on cacheId {}, key {}", cacheId, key);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<GetCounterResponse> future = new CompletableFuture<>();
             Consumer<GetCacheEntryResult<ReusableString, ReusableString, ReusableLong>> consumer = c -> {
-                log.info("Get counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                        c.getEntryKey(), c.getEntryValue());
+                if (log.isDebugEnabled()) {
+                    log.debug("Get counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
+                            c.getEntryKey(), c.getEntryValue());
+                }
                 var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
                 var response = noCache ?
                         new GetCounterResponse("0", "NA", 0L, c.getStatus()) :
@@ -127,13 +135,17 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public void handleGetCacheRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            log.info("Got get counter cache content request on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got get counter cache content request on cacheId {}", cacheId);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<GetCountersResponse> future = new CompletableFuture<>();
             final List<CounterItem> accumulated = new ArrayList<>();
             Consumer<GetAllCacheEntriesResult<ReusableString, ReusableString, ReusableLong>> consumer = c -> {
-                log.info("Get counter cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
+                if (log.isDebugEnabled()) {
+                    log.debug("Get counter cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
+                }
                 var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
                 if (noCache) {
                     future.complete(new GetCountersResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of()));
@@ -164,7 +176,9 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(PutCounterRequest.class);
-            log.info("Got put counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
+            if (log.isDebugEnabled()) {
+                log.debug("Got put counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
@@ -190,13 +204,17 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(IncrementCounterRequest.class);
-            log.info("Got increment counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
+            if (log.isDebugEnabled()) {
+                log.debug("Got increment counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<IncrementCounterResponse> future = new CompletableFuture<>();
             Consumer<IncrementCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                log.info("Increment counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                        c.getKey(), c.getCounterValue());
+                if (log.isDebugEnabled()) {
+                    log.debug("Increment counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
+                            c.getKey(), c.getCounterValue());
+                }
                 var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
                 var response = noCache ?
                         new IncrementCounterResponse("0", "NA", 0L, c.getStatus()) :
@@ -225,13 +243,17 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(DecrementCounterRequest.class);
-            log.info("Got decrement counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
+            if (log.isDebugEnabled()) {
+                log.debug("Got decrement counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<DecrementCounterResponse> future = new CompletableFuture<>();
             Consumer<DecrementCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                log.info("Decrement counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                        c.getKey(), c.getCounterValue());
+                if (log.isDebugEnabled()) {
+                    log.debug("Decrement counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
+                            c.getKey(), c.getCounterValue());
+                }
                 var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
                 var response = noCache ?
                         new DecrementCounterResponse("0", "NA", 0L, c.getStatus()) :
@@ -260,13 +282,17 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(SetCounterRequest.class);
-            log.info("Got set counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
+            if (log.isDebugEnabled()) {
+                log.debug("Got set counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<SetCounterResponse> future = new CompletableFuture<>();
             Consumer<SetCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                log.info("Set counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                        c.getKey(), c.getCounterValue());
+                if (log.isDebugEnabled()) {
+                    log.debug("Set counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
+                            c.getKey(), c.getCounterValue());
+                }
                 var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
                 var response = noCache ?
                         new SetCounterResponse("0", "NA", 0L, c.getStatus()) :
@@ -296,8 +322,10 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = ctx.bodyAsClass(PutTimedCounterRequest.class);
-            log.info("Got put timed counter request on cacheId {}, key {}, value {}, ttl {}",
-                    cacheId, request.key(), request.value(), request.ttl());
+            if (log.isDebugEnabled()) {
+                log.debug("Got put timed counter request on cacheId {}, key {}, value {}, ttl {}",
+                        cacheId, request.key(), request.value(), request.ttl());
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
