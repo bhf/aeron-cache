@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.jooby.Context;
 import io.jooby.ServerSentEmitter;
+import io.jooby.ServerSentMessage;
 import io.jooby.exception.TypeMismatchException;
 import io.opentelemetry.api.trace.Span;
 import lombok.extern.log4j.Log4j2;
@@ -140,7 +141,7 @@ public abstract class AbstractSSERouteHandlers {
 
         final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
             try {
-                emitter.send("message", writer.writeValueAsString(cacheUpdateEvent));
+                emitter.send(new ServerSentMessage(writer.writeValueAsBytes(cacheUpdateEvent)).setEvent("message"));
             } catch (JsonProcessingException e) {
                 log.error("Error trying to convert {} update event to JSON", entityLabel, e);
             }
@@ -168,7 +169,8 @@ public abstract class AbstractSSERouteHandlers {
     private Runnable subscriptionAck(ServerSentEmitter emitter, List<String> caches, String requestId) {
         return () -> {
             try {
-                emitter.send(SubscriptionAck.SUBSCRIBED, writer.writeValueAsString(SubscriptionAck.of(caches, requestId)));
+                emitter.send(new ServerSentMessage(writer.writeValueAsBytes(SubscriptionAck.of(caches, requestId)))
+                        .setEvent(SubscriptionAck.SUBSCRIBED));
             } catch (JsonProcessingException e) {
                 log.error("Error trying to convert subscription ack to JSON", e);
             }
