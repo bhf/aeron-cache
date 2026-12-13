@@ -35,7 +35,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
      * @param ctx The context.
      */
     public void handleGetStatsRequest(Context ctx) {
-        log.info("Got request to get cache stats");
+        if (log.isDebugEnabled()) {
+            log.debug("Got request to get cache stats");
+        }
 
         try {
             var requestId = getRequestId(ctx);
@@ -63,7 +65,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
      * @param ctx The request context.
      */
     public void handleGetTimersRequest(Context ctx) {
-        log.info("Got request to get all timers");
+        if (log.isDebugEnabled()) {
+            log.debug("Got request to get all timers");
+        }
 
         try {
             var requestId = getRequestId(ctx);
@@ -91,7 +95,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
      * @param context The context.
      */
     public void handleGetCachesRequest(Context context) {
-        log.info("Got request to get all cache details");
+        if (log.isDebugEnabled()) {
+            log.debug("Got request to get all cache details");
+        }
         List<CacheDetails> cacheDetails = new ArrayList<>();
         for (var l : HttpApplication.allCaches) {
             var itemCount = HttpApplication.cacheToSize.getOrDefault(l, 0L);
@@ -108,7 +114,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
     public void handleClearCacheRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            log.info("Got clear request on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got clear request on cacheId {}", cacheId);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<ClearCacheResponse> future = new CompletableFuture<>();
@@ -137,7 +145,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
         try {
             var cacheId = ctx.pathParam("cacheId");
             var request = new CreateCacheRequest(cacheId);
-            log.info("Got create cache request on cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got create cache request on cacheId {}", cacheId);
+            }
 
             if (!isCreateRequestValid(request, ctx)) {
                 return;
@@ -175,7 +185,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
     public void handleDeleteCacheRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            log.info("Got delete cache request for cacheId {}", cacheId);
+            if (log.isDebugEnabled()) {
+                log.debug("Got delete cache request for cacheId {}", cacheId);
+            }
 
             var requestId = getRequestId(ctx);
             CompletableFuture<DeleteCacheResponse> future = new CompletableFuture<>();
@@ -210,8 +222,10 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
         try {
             var cacheId = ctx.pathParam("cacheId");
             var key = ctx.pathParam("key");
-            log.info("Got delete item request on cacheId {}, key {}",
-                    cacheId, key);
+            if (log.isDebugEnabled()) {
+                log.debug("Got delete item request on cacheId {}, key {}",
+                        cacheId, key);
+            }
 
             var requestId = getRequestId(ctx);
 
@@ -248,8 +262,10 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
         try {
             var cacheId = ctx.pathParam("cacheId");
             var key = ctx.pathParam("key");
-            log.info("Got cancel item removal request on cacheId {}, key {}",
-                    cacheId, key);
+            if (log.isDebugEnabled()) {
+                log.debug("Got cancel item removal request on cacheId {}, key {}",
+                        cacheId, key);
+            }
 
             var requestId = getRequestId(ctx);
 
@@ -315,7 +331,9 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
     static String getTraceBasedRequestId(Context ctx) {
         var currentSpanId = Span.current().getSpanContext().getSpanId();
         var currentTraceId = Span.current().getSpanContext().getTraceId();
-        log.info("Creating requestId using traceID {} and spanID {}", currentTraceId, currentSpanId);
+        if (log.isDebugEnabled()) {
+            log.debug("Creating requestId using traceID {} and spanID {}", currentTraceId, currentSpanId);
+        }
         return currentTraceId + "@" + currentSpanId;
     }
 }
