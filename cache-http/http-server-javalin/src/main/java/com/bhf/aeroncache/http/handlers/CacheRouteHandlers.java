@@ -11,6 +11,10 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.util.JsonRecyclerPools;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.javalin.http.Context;
 import lombok.extern.log4j.Log4j2;
 
@@ -24,6 +28,11 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
 
     static final Pattern specialCharacters = Pattern.compile("[$&+,:;=\\\\?@#|/'<>.^*()%!]");
     static final Set<String> invalidCacheNames = Set.of("bulkops", "timed");
+
+    private static final ObjectReader PUT_ITEM_READER = JsonMapper.builder(
+                    JsonFactory.builder().recyclerPool(JsonRecyclerPools.newLockFreePool()).build())
+            .build()
+            .readerFor(PutItemRequest.class);
 
     public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher) {
         super(cachePublisher);
@@ -129,7 +138,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public void handlePutItemRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            var request = ctx.bodyAsClass(PutItemRequest.class);
+            PutItemRequest request = PUT_ITEM_READER.readValue(ctx.bodyAsBytes());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}",
                         cacheId, request.key(), request.value());
