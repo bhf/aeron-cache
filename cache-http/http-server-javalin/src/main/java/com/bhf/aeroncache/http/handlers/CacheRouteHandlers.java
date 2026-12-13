@@ -138,7 +138,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public void handlePutItemRequest(Context ctx) {
         try {
             var cacheId = ctx.pathParam("cacheId");
-            PutItemRequest request = PUT_ITEM_READER.readValue(ctx.bodyAsBytes());
+            PutItemRequest request = PUT_ITEM_READER.readValue(ctx.bodyInputStream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}",
                         cacheId, request.key(), request.value());
@@ -160,10 +160,10 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             ctx.status(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
             ctx.json(response);
         } catch (Exception e) {
-            var errorMsg = "Badly formed request to put item from request: " + ctx.body();
-            log.warn(errorMsg);
+            log.warn("Badly formed request to put item", e);
             HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
-            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES, CacheOperationStatus.ERROR);
+            var badRequest = new RequestErrorResponse("Badly formed request to put item",
+                    ErrorMessages.CHECK_ALL_VALUES, CacheOperationStatus.ERROR);
             ctx.status(HTTPStatusUtils.BAD_REQUEST);
             ctx.json(badRequest);
         }
