@@ -13,12 +13,14 @@
             [clj-http.client :as http]
             [cheshire.core :as json]
             [jepsen [client :as client]
-                    [independent :as independent]
                     [util :as util]]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 (def cache-id "jepsen")
-(def timeout-ms 5000)
+;; Generous enough to absorb a leader election / gateway reconnect without
+;; declaring a false timeout, but bounded so a truly stuck op doesn't stall a
+;; worker for long.
+(def timeout-ms 10000)
 
 (defn base-url [test]
   (str "http://" (:gateway test) ":7070/api/v1/cache"))
@@ -84,24 +86,29 @@
     (create-cache! test))
 
   (invoke! [this test op]
-    (let [[k v] (:value op)]
-      (try+
-        (case (:f op)
-          :read  (assoc op :type :ok
-                        :value (independent/tuple k (read-key test k)))
-          :write (do (write-key! test k v)
-                     (assoc op :type :ok)))
-        (catch [:type :read-failed] e
-          (assoc op :type :fail :error (:status e)))
-        (catch [:type :write-failed] e
-          (assoc op :type :info :error (:status e)))
-        (catch java.net.ConnectException _
-          (assoc op :type (if (= :read (:f op)) :fail :info) :error :conn-refused))
-        (catch java.net.SocketTimeoutException _
-          (assoc op :type (if (= :read (:f op)) :fail :info) :error :timeout))
-        (catch java.io.IOException e
-          (assoc op :type (if (= :read (:f op)) :fail :info)
-                 :error (str "io:" (.getMessage ^java.io.IOException e)))))))
+    ;; op :value is an Elle transaction: a vector of [:r k nil] / [:w k v] mops.
+    ;; We execute each mop against the single-item API (reads filled in with the
+    ;; observed value) and return the completed txn.
+    (try+
+      (assoc op :type :ok
+             :value (mapv (fn [[f k v]]
+                            (case f
+                              :r [:r k (read-key test k)]
+                              :w (do (write-key! test k v) [:w k v])))
+                          (:value op)))
+      (catch Object e
+        ;; A failed read changes nothing (:fail); a write whose outcome is
+        ;; unknown may or may not have committed (:info). With single-mop txns
+        ;; this is exact; if any write is present we conservatively say :info.
+        (let [writes? (some (fn [[f]] (= :w f)) (:value op))]
+          (assoc op
+                 :type  (if writes? :info :fail)
+                 :error (cond
+                          (instance? Throwable e)
+                          (str (.getSimpleName (class e)) ": " (.getMessage ^Throwable e))
+                          (map? e)
+                          (str (:type e) " status=" (:status e) " op=" (:op-status e))
+                          :else (str e)))))))
 
   (teardown! [this test])
 

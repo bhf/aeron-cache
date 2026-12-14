@@ -25,6 +25,17 @@
 (def jar-glob "cache-cluster-*-all.jar")
 (def grep-pattern "cache-cluster-.*-all.jar")
 
+;; Co-locating several Aeron JVMs on one host (3 cluster members + the gateway)
+;; means several media drivers. Their default busy-spin threading starves CPU on
+;; a constrained runner, so the gateway agent misses deadlines and requests time
+;; out even without faults. SHARED driver threading + a backoff idle strategy cut
+;; the spinning thread count dramatically, which is what lets the stack run with
+;; useful concurrency in CI. Correctness is unaffected -- these are performance
+;; knobs, and SHARED mode is a supported Aeron configuration.
+(def aeron-low-cpu-env
+  (str "IDLE_STRATEGY=backoff "
+       "JDK_JAVA_OPTIONS='-Daeron.threading.mode=SHARED'"))
+
 (defn node-index
   "This node's RAFT index: its position in the ordered node list."
   [test node]
@@ -53,6 +64,7 @@
              " CLUSTER_ADDRESSES=" addrs
              " CACHE_MODE=RAFT"
              " CACHE_DATA_DIR=" data-dir
+             " " aeron-low-cpu-env
              "; exec " java-bin
              " --enable-preview"
              " --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED"

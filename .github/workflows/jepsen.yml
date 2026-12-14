@@ -22,9 +22,9 @@ on:
         type: string
         default: '300'
       concurrency:
-        description: 'Number of concurrent Jepsen worker threads'
+        description: 'Concurrent Jepsen worker threads (the single HTTP gateway + co-located Aeron media drivers are CPU-bound on a runner; 8 is a safe ceiling)'
         type: string
-        default: '20'
+        default: '8'
       rate:
         description: 'Approx. request rate per key (Hz)'
         type: string

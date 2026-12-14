@@ -3,8 +3,8 @@
 [Jepsen](https://github.com/jepsen-io/jepsen) consistency tests for the Aeron
 Cache RAFT cluster. Concurrent clients generate a history of operations while a
 nemesis injects **real** faults (iptables network partitions, process kills);
-the recorded history is then checked for consistency violations (Knossos
-linearizability for the register workload).
+the recorded history is then checked for consistency violations (Elle
+strict-serializability for the register workload).
 
 This is deliberately **not** part of push/PR CI. It runs on demand via the
 `Jepsen` workflow (`workflow_dispatch`), the same pattern as the `soak-*`
@@ -15,9 +15,26 @@ workflows.
 The soak suites are single-writer, oracle-checked, and fault-free. Jepsen adds
 the three things they omit: **concurrent multi-client histories**, **adversarial
 faults**, and a **formal consistency checker**. A failure here means the store
-exposed a value no linearization of the concurrent operations could justify —
-e.g. a lost acknowledged write or a read of an un-acknowledged one across a
-partition or leader change.
+admitted an outcome no valid serialization could justify — e.g. a lost
+acknowledged write or a read of an un-acknowledged one across a partition or
+leader change.
+
+The register workload is checked with **Elle** (`jepsen.tests.cycle.wr`,
+strict-serializable), not Knossos: Elle's cycle detection is polynomial, so it
+does not exhaust memory on long, highly concurrent histories under faults the way
+Knossos's exponential linearizability search does.
+
+### Concurrency is CPU-bound
+
+The topology runs four Aeron JVMs (3 cluster members + 1 gateway) on one host,
+each with its own media driver. To stop them starving each other on a CI runner,
+the cluster and gateway run with `-Daeron.threading.mode=SHARED` and
+`IDLE_STRATEGY=backoff`. Even so, the single HTTP gateway serialises cluster
+requests through one agent, so useful concurrency is limited — **8 workers is a
+safe default**; much higher starves the gateway and shows up as request
+timeouts (reported, correctly, as `:info`/`:fail`), not as consistency
+violations. Higher concurrency would need a gateway per node or the Aeron SBE
+gateway (both planned).
 
 ## Topology
 
@@ -48,7 +65,7 @@ WORKLOAD=register TIME_LIMIT=300 FAULTS=partition,kill,pause ./run.sh
 NODES=n1,n2,n3,n4,n5 ./run.sh              # after adding n4/n5 to compose
 ```
 
-Results (histories, linearizability analysis, perf plots) land in
+Results (histories, Elle consistency analysis, perf plots) land in
 `cache-jepsen/store/`; open `store/latest/results.edn` for the verdict.
 
 Useful env vars: `WORKLOAD`, `TIME_LIMIT`, `CONCURRENCY`, `RATE`, `FAULTS`
@@ -64,7 +81,7 @@ src/aeroncache/jepsen/
   core.clj                        CLI + test assembly
   db.clj                          cluster member lifecycle over SSH
   client.clj                      HTTP gateway client (indeterminate -> :info)
-  register.clj                    read/write register workload + checker
+  register.clj                    Elle write-read register workload + checker
   nemesis.clj                     partition / kill (pause / clock wired for later)
 docker/
   node/Dockerfile                 JRE + sshd + iptables

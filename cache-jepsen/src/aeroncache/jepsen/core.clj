@@ -93,4 +93,11 @@
   (cli/run! (merge (cli/single-test-cmd {:test-fn  aeroncache-test
                                          :opt-spec cli-opts})
                    (cli/serve-cmd))
-            args))
+            args)
+  ;; jepsen.cli/run! only exits the JVM on an invalid (1) or unknown (2) result;
+  ;; on a valid result it returns here. Shut down the agent thread pools and exit
+  ;; explicitly, otherwise lingering non-daemon threads (Clojure agents, Knossos
+  ;; search workers) keep the JVM alive and `lein run` never returns -- which
+  ;; hangs the CI job until its wall-clock timeout.
+  (shutdown-agents)
+  (System/exit 0))

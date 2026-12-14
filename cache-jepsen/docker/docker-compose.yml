@@ -59,6 +59,10 @@ services:
       EGRESS_IP: 172.30.0.20
       CACHE_MODE: RAFT
       NEAR_CACHE_ENABLED: 'false'
+      # Low-CPU Aeron settings so the gateway + 3 cluster media drivers can
+      # coexist on a constrained runner without starving each other (see db.clj).
+      IDLE_STRATEGY: backoff
+      JDK_JAVA_OPTIONS: '-Daeron.threading.mode=SHARED'
     command:
       - /bin/sh
       - -c

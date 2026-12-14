@@ -1,42 +1,32 @@
 (ns aeroncache.jepsen.register
-  "Linearizable read/write register workload.
+  "Strict-serializable write/read register workload, checked with Elle
+  (jepsen.tests.cycle.wr / elle.rw-register).
 
-  Many independent keys are exercised concurrently; each key's sub-history is
-  checked against Knossos's register model (the cache has no compare-and-set, so
-  this is a plain read/write register, not a cas-register). A linearizability
-  violation means the RAFT store exposed a value that no linearization of the
-  concurrent operations could justify — e.g. a lost acknowledged write or a read
-  of an un-acknowledged one across a partition or leader change."
-  (:require [jepsen [checker :as checker]
-                    [generator :as gen]
-                    [independent :as independent]]
-            [jepsen.checker.timeline :as timeline]
-            [knossos.model :as model]
+  Elle's cycle-detection checker is polynomial, so unlike Knossos it does not
+  exhaust memory on long, highly concurrent histories under faults -- which is
+  what made the Knossos linearizability search abort (:unknown) and wedge CI.
+
+  We use single-operation transactions (min = max = 1): the single-item HTTP API
+  is atomic per operation but offers no multi-key transaction, so a multi-mop txn
+  executed as separate HTTP calls would not be atomic and Elle would flag that
+  client-side artifact as a violation. One mop per txn keeps the test faithful;
+  the transactional bulk-ops endpoint is the basis for a separate multi-key
+  (append/rw) workload later.
+
+  Values are unique per key (guaranteed by elle.txn/wr-txns), which is what lets
+  Elle recover the write/read dependency order."
+  (:require [jepsen [generator :as gen]]
+            [jepsen.tests.cycle.wr :as wr]
             [aeroncache.jepsen.client :as client]))
-
-;; Unique, ever-increasing write values. With a tiny value domain (e.g. rand-int 5)
-;; and many concurrent processes per key, identical values make a register's
-;; linearization hugely ambiguous and Knossos exhausts memory. Unique values make
-;; each write distinguishable, which pins its position and keeps the search
-;; tractable -- without weakening the property being checked.
-(def write-value (atom 0))
-
-(defn r [_ _] {:type :invoke, :f :read,  :value nil})
-(defn w [_ _] {:type :invoke, :f :write, :value (swap! write-value inc)})
 
 (defn workload
   [opts]
-  {:client    (client/client)
-   :checker   (independent/checker
-                (checker/compose
-                  {:linear   (checker/linearizable
-                               {:model     (model/register)
-                                :algorithm :linear})
-                   :timeline (timeline/html)}))
-   :generator (independent/concurrent-generator
-                5
-                (range)
-                (fn [_k]
-                  (->> (gen/mix [r w])
-                       (gen/stagger (/ 1 (:rate opts)))
-                       (gen/limit 200))))})
+  (let [wr-opts {:key-count          10
+                 :min-txn-length     1
+                 :max-txn-length     1
+                 :max-writes-per-key 256
+                 :consistency-models [:strict-serializable]}]
+    {:client    (client/client)
+     :checker   (wr/checker wr-opts)
+     :generator (->> (wr/gen wr-opts)
+                     (gen/stagger (/ 1 (:rate opts))))}))
