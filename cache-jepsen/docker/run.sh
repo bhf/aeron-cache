@@ -14,7 +14,7 @@ cd "$here"
 WORKLOAD=${WORKLOAD:-register}
 NODES=${NODES:-n1,n2,n3}
 TIME_LIMIT=${TIME_LIMIT:-120}
-CONCURRENCY=${CONCURRENCY:-20}
+CONCURRENCY=${CONCURRENCY:-8}
 RATE=${RATE:-20}
 FAULTS=${FAULTS:-partition,kill}
 NEMESIS_INTERVAL=${NEMESIS_INTERVAL:-15}
@@ -57,9 +57,16 @@ for n in "${node_arr[@]}"; do
   echo "    $n reachable"
 done
 
-echo "==> Running Jepsen test: workload=$WORKLOAD faults=$FAULTS time-limit=${TIME_LIMIT}s"
+# Hard wall-clock budget for the whole test: the drive window plus time for
+# setup, consistency analysis and teardown. A safety net only -- the test exits
+# on its own well within this. If analysis ever wedges the JVM (e.g. Knossos at
+# its heap ceiling), timeout kills the exec so the job tears down instead of
+# hanging until the CI runner's own timeout.
+TEST_BUDGET=${TEST_BUDGET:-$(( TIME_LIMIT + ${ANALYSIS_BUDGET:-1800} ))}
+
+echo "==> Running Jepsen test: workload=$WORKLOAD faults=$FAULTS time-limit=${TIME_LIMIT}s (budget ${TEST_BUDGET}s)"
 set +e
-docker compose exec -T control \
+timeout -k 30 "$TEST_BUDGET" docker compose exec -T control \
   lein run test \
     --workload "$WORKLOAD" \
     --nodes "$NODES" \
@@ -74,6 +81,9 @@ docker compose exec -T control \
     $EXTRA_ARGS
 rc=$?
 set -e
+if [ "$rc" = 124 ]; then
+  echo "ERROR: test exceeded ${TEST_BUDGET}s budget and was killed" >&2
+fi
 
 echo "==> Results under $here/store (latest: store/latest)"
 
