@@ -18,10 +18,14 @@
                     [tests :as tests]]
             [aeroncache.jepsen.db :as db]
             [aeroncache.jepsen.nemesis :as nem]
-            [aeroncache.jepsen.register :as register]))
+            [aeroncache.jepsen.register :as register]
+            [aeroncache.jepsen.counter :as counter]
+            [aeroncache.jepsen.bulk :as bulk]))
 
 (def workloads
-  {"register" register/workload})
+  {"register" register/workload
+   "counter"  counter/workload
+   "bulk"     bulk/workload})
 
 (def all-faults #{:partition :kill :pause :clock})
 

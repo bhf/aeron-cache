@@ -1,0 +1,44 @@
+name: Jepsen Counters
+
+# Jepsen consistency test of the counter workload (counters API, increments +
+# reads of one distributed counter, jepsen.checker/counter). Manually triggered;
+# the heavy lifting lives in the reusable jepsen-run.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      timeLimit:
+        description: 'Seconds to drive load for'
+        type: string
+        default: '300'
+      concurrency:
+        description: 'Concurrent Jepsen worker threads (gateway is CPU-bound; 8 is a safe ceiling)'
+        type: string
+        default: '8'
+      rate:
+        description: 'Approx. request rate per key (Hz)'
+        type: string
+        default: '20'
+      faults:
+        description: 'Comma-separated faults: partition,kill,pause,clock'
+        type: string
+        default: 'partition,kill'
+      nemesisInterval:
+        description: 'Seconds between nemesis actions'
+        type: string
+        default: '15'
+      nodes:
+        description: 'Comma-separated node list (add n4,n5 to compose first)'
+        type: string
+        default: 'n1,n2,n3'
+
+jobs:
+  counters:
+    uses: ./.github/workflows/jepsen-run.yml
+    with:
+      workload: counter
+      timeLimit: ${{ inputs.timeLimit }}
+      concurrency: ${{ inputs.concurrency }}
+      rate: ${{ inputs.rate }}
+      faults: ${{ inputs.faults }}
+      nemesisInterval: ${{ inputs.nemesisInterval }}
+      nodes: ${{ inputs.nodes }}

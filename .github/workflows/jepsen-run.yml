@@ -1,22 +1,25 @@
-name: Jepsen
+name: Jepsen (reusable)
 
-# Manually triggered Jepsen consistency test. Concurrent clients drive the HTTP
-# gateway against a real 3-node RAFT cluster while a nemesis injects iptables
-# partitions and process kills; the recorded history is checked for consistency
-# violations (Knossos linearizability for the register workload).
+# Reusable Jepsen runner. The per-workload wrappers (jepsen-kv.yml,
+# jepsen-counters.yml, jepsen-bulk.yml) call this with their workload fixed, so
+# each gets its own badge and run history while the build/run/upload steps live
+# in one place here. This workflow has no trigger of its own -- its runs are
+# attributed to the caller, so it carries no badge.
 #
-# Deliberately NOT part of push/PR CI (ci.yaml), like the soak-*.yml suites: it
-# stands up a multi-container topology and runs for minutes, so it runs only on
-# demand. The cluster + gateway fat jars are built with Gradle, then bind-mounted
-# into runtime-only Jepsen images (see cache-jepsen/).
+# Concurrent clients drive the HTTP gateway against a real 3-node RAFT cluster
+# while a nemesis injects iptables partitions and process kills; the recorded
+# history is checked for consistency violations. Deliberately NOT part of push/PR
+# CI (ci.yaml), like the soak-*.yml suites: it stands up a multi-container
+# topology and runs for minutes, so it runs only on demand. The cluster + gateway
+# fat jars are built with Gradle, then bind-mounted into runtime-only Jepsen
+# images (see cache-jepsen/).
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       workload:
-        description: 'Workload'
-        type: choice
-        options: [register]
-        default: register
+        description: 'Workload: register (KV), counter or bulk'
+        type: string
+        required: true
       timeLimit:
         description: 'Seconds to drive load for'
         type: string

@@ -3,12 +3,13 @@
 [Jepsen](https://github.com/jepsen-io/jepsen) consistency tests for the Aeron
 Cache RAFT cluster. Concurrent clients generate a history of operations while a
 nemesis injects **real** faults (iptables network partitions, process kills);
-the recorded history is then checked for consistency violations (Elle
-strict-serializability for the register workload).
+the recorded history is then checked for consistency violations.
 
-This is deliberately **not** part of push/PR CI. It runs on demand via the
-`Jepsen` workflow (`workflow_dispatch`), the same pattern as the `soak-*`
-workflows.
+This is deliberately **not** part of push/PR CI. It runs on demand
+(`workflow_dispatch`), the same pattern as the `soak-*` workflows. Each workload
+has its own manually-triggered workflow — **Jepsen KV**, **Jepsen Counters** and
+**Jepsen Bulk** — so each gets its own README badge and run history; all three
+call the reusable `jepsen-run.yml`, where the build/run/upload steps live once.
 
 ## What it tests vs. the soak suites
 
@@ -19,10 +20,38 @@ admitted an outcome no valid serialization could justify — e.g. a lost
 acknowledged write or a read of an un-acknowledged one across a partition or
 leader change.
 
-The register workload is checked with **Elle** (`jepsen.tests.cycle.wr`,
-strict-serializable), not Knossos: Elle's cycle detection is polynomial, so it
-does not exhaust memory on long, highly concurrent histories under faults the way
-Knossos's exponential linearizability search does.
+## Workloads
+
+Pick one with `WORKLOAD=` (locally) or by running its workflow (**Jepsen KV**,
+**Jepsen Counters**, **Jepsen Bulk**). Each runs against a fresh cluster and uses
+its own cache, so they never share state.
+
+| workload   | what it drives                                  | checker |
+|------------|-------------------------------------------------|---------|
+| `register` | single-key read/write register (single-mop txns) over the single-item KV API | **Elle** `wr`, strict-serializable |
+| `counter`  | concurrent increments + reads of one distributed counter via the counters API | `jepsen.checker/counter` |
+| `bulk`     | multi-key transactions (multi-mop txns) over the atomic bulk-ops endpoint | **Elle** `wr`, strict-serializable |
+
+The two register-family workloads are checked with **Elle**
+(`jepsen.tests.cycle.wr`, strict-serializable), not Knossos: Elle's cycle
+detection is polynomial, so it does not exhaust memory on long, highly concurrent
+histories under faults the way Knossos's exponential linearizability search does.
+
+`register` restricts itself to single-mop transactions: the single-item API is
+atomic per operation but has no multi-key atomicity, so a multi-mop txn run as
+separate HTTP calls would be a client-side artifact Elle would (correctly) flag.
+`bulk` is the multi-key counterpart — the bulk-ops endpoint applies every
+operation in one RAFT commit, so multi-mop txns are atomic and faithful, which is
+what lets Elle detect cross-key cycles (G0/G1/G2, lost update) a single-key
+history cannot exhibit.
+
+`counter` increments only — `jepsen.checker/counter` assumes the value increases
+monotonically and rejects a counter that goes negative, so decrements are left to
+the integration tests. It must also pre-seed its counter key: increment/set
+return `UNKNOWN_KEY` on a missing key rather than creating it, so each worker's
+`setup!` seeds the key to 0. Jepsen completes all client `setup!` before the
+generator starts, so every seed lands before any add — no seed can reset a
+counter mid-run.
 
 ### Concurrency is CPU-bound
 
@@ -61,7 +90,8 @@ Requires Docker (with `compose`) and a JDK to build the jars.
 ```bash
 cd cache-jepsen/docker
 ./run.sh                                   # register, partition+kill, 120s
-WORKLOAD=register TIME_LIMIT=300 FAULTS=partition,kill,pause ./run.sh
+WORKLOAD=counter TIME_LIMIT=300 ./run.sh   # counter under partition+kill
+WORKLOAD=bulk FAULTS=partition,kill,pause ./run.sh
 NODES=n1,n2,n3,n4,n5 ./run.sh              # after adding n4/n5 to compose
 ```
 
@@ -80,8 +110,10 @@ project.clj                       lein project (jepsen, clj-http, cheshire)
 src/aeroncache/jepsen/
   core.clj                        CLI + test assembly
   db.clj                          cluster member lifecycle over SSH
-  client.clj                      HTTP gateway client (indeterminate -> :info)
-  register.clj                    Elle write-read register workload + checker
+  client.clj                      HTTP gateway clients (indeterminate -> :info)
+  register.clj                    Elle write-read register workload (single-mop)
+  counter.clj                     counter workload + jepsen.checker/counter
+  bulk.clj                        Elle multi-key txns over the bulk-ops endpoint
   nemesis.clj                     partition / kill (pause / clock wired for later)
 docker/
   node/Dockerfile                 JRE + sshd + iptables
@@ -92,6 +124,5 @@ docker/
 
 ## Roadmap
 
-- **counter** workload (increment/decrement, Jepsen counter checker)
-- **bulk-atomic** workload over `/api/v1/cache/bulkops/` (Elle, transactional atomicity)
 - `:clock` nemesis for TTL-under-skew
+- gateway-per-node or Aeron SBE gateway to lift the CPU-bound concurrency ceiling
