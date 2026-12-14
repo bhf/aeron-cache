@@ -422,8 +422,6 @@ public class HttpApplication {
                 .get(READINESS, HttpApplication::handleGetReadiness)
                 .get("/prometheus", ctx -> ctx.contentType(PROMO_MICROMETER_CONTENT_TYPE).result(registry.scrape()))
                 .get(GATEWAY_INFO, HttpApplication::handleGatewayInfo)
-                .post("baselinePost", HttpApplication::postActionBaseline)
-                .get("baselineGet", HttpApplication::getActionBaseline)
                 .start(port);
     }
 
@@ -638,25 +636,6 @@ public class HttpApplication {
             ((JavalinServletContext) ctx).getTasks().clear();
         }
     }
-
-    /**
-     * Used to establish a performance baseline for POST requests.
-     *
-     * @param ctx
-     */
-    private static void postActionBaseline(Context ctx) {
-        statsTracker.getTotalOpsCount().incrementAndGet();
-    }
-
-    /**
-     * Used to establish a performance baseline for GET requests.
-     *
-     * @param ctx
-     */
-    private static void getActionBaseline(Context ctx) {
-        statsTracker.getTotalOpsCount().incrementAndGet();
-    }
-
 
     /**
      * Handle getting details of available caches. Currently only

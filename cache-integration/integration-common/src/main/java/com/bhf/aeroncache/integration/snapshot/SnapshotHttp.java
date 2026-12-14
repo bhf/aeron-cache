@@ -26,6 +26,10 @@ public final class SnapshotHttp {
         this.base = base;
     }
 
+    /** A gateway cluster-tools response: the HTTP status and the parsed JSON body. */
+    public record GatewayResponse(int status, JSONObject body) {
+    }
+
     /** Poll {@code /readiness} until it returns 200 or the timeout elapses. */
     public void awaitReady(Duration timeout) {
         var deadline = System.nanoTime() + timeout.toNanos();
@@ -105,6 +109,43 @@ public final class SnapshotHttp {
         if (res.statusCode() / 100 != 2) {
             throw new IllegalStateException("snapshot request failed: " + res.statusCode() + " " + res.body());
         }
+    }
+
+    /**
+     * Read the gateway's relayed snapshot info (its {@code GET /api/v1/snapshot-info}, which fans out
+     * to the clustertools sidecar and returns the first node reporting a present snapshot).
+     *
+     * @return the HTTP status and parsed {@code SnapshotInfoResponse} JSON body.
+     */
+    public GatewayResponse gatewaySnapshotInfo() {
+        var res = send(HttpRequest.newBuilder(URI.create(base + "/api/v1/snapshot-info"))
+                .header("Accept", "application/json").GET());
+        return new GatewayResponse(res.statusCode(), new JSONObject(res.body()));
+    }
+
+    /**
+     * Read the gateway's aggregated Aeron media driver counters (its {@code GET /api/v1/aeron-counters},
+     * which fans out across every node's clustertools sidecar).
+     *
+     * @return the HTTP status and parsed {@code AeronCountersFanoutResponse} JSON body.
+     */
+    public GatewayResponse gatewayAeronCounters() {
+        var res = send(HttpRequest.newBuilder(URI.create(base + "/api/v1/aeron-counters"))
+                .header("Accept", "application/json").GET());
+        return new GatewayResponse(res.statusCode(), new JSONObject(res.body()));
+    }
+
+    /**
+     * Trigger a cluster-wide snapshot-and-purge through the gateway (its
+     * {@code POST /api/v1/snapshot-and-purge}: snapshot on the leader, await durability, then purge
+     * every node's archive, aggregating the per-node results).
+     *
+     * @return the HTTP status and parsed {@code AggregatedPurgeResponse} JSON body.
+     */
+    public GatewayResponse gatewaySnapshotAndPurge() {
+        var res = send(HttpRequest.newBuilder(URI.create(base + "/api/v1/snapshot-and-purge"))
+                .header("Accept", "application/json").POST(HttpRequest.BodyPublishers.noBody()));
+        return new GatewayResponse(res.statusCode(), new JSONObject(res.body()));
     }
 
     /**
