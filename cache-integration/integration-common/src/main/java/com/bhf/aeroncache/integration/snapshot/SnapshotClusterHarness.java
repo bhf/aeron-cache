@@ -483,6 +483,104 @@ public final class SnapshotClusterHarness {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Gateway cluster-tools fan-out (live cluster)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A running node + clustertools sidecar + HTTP gateway, kept alive so a caller can exercise the
+     * gateway's cluster-tools fan-out endpoints ({@code snapshot-info}, {@code aeron-counters},
+     * {@code snapshot-and-purge}) against it, then {@link #close} to tear everything down (dumping
+     * coverage first).
+     */
+    public static final class LiveGatewayCluster implements AutoCloseable {
+        private final SnapshotHttp gateway;
+        private final Network network;
+        private final GenericContainer<?> node;
+        private final GenericContainer<?> clustertools;
+        private final GenericContainer<?> http;
+        private final String hostPath;
+
+        private LiveGatewayCluster(SnapshotHttp gateway, Network network, GenericContainer<?> node,
+                                   GenericContainer<?> clustertools, GenericContainer<?> http, String hostPath) {
+            this.gateway = gateway;
+            this.network = network;
+            this.node = node;
+            this.clustertools = clustertools;
+            this.http = http;
+            this.hostPath = hostPath;
+        }
+
+        /** The HTTP helper bound to the gateway's base URI. */
+        public SnapshotHttp gateway() {
+            return gateway;
+        }
+
+        @Override
+        public void close() {
+            // Dump while the containers are still running (a no-op unless -PcoverageIt).
+            dumpCoverage(http, clustertools);
+            http.stop();
+            clustertools.stop();
+            node.stop();
+            network.close();
+            deleteRecursively(Path.of(hostPath));
+        }
+    }
+
+    /**
+     * Boot a single clustered node, its co-located clustertools sidecar (wired for purge: it shares
+     * node0's network + IPC namespace and is told the archive dir, aeron dir and retention), and the
+     * HTTP gateway in front of them, then seed the {@link SnapshotFixture}.
+     *
+     * <p>The gateway reaches the sidecar at {@code node0:7080} over the shared docker network (its host
+     * array is {@code node0} and its cluster-tools port the default {@code 7080}), so the gateway's own
+     * cluster-tools endpoints fan out to a real sidecar rather than to the sidecar being called
+     * directly - which is what distinguishes this from the sidecar-level snapshot tests.
+     *
+     * @return a live handle the caller must {@link LiveGatewayCluster#close close} when done.
+     */
+    public static LiveGatewayCluster startGatewayClusterTools() throws IOException, InterruptedException {
+        String hostPath = HOST_ROOT + "/gw-clustertools-" + UUID.randomUUID();
+        new File(hostPath).mkdirs();
+
+        Network network = Network.newNetwork();
+        GenericContainer<?> node = clusterNode(network, hostPath)
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withIpcMode("shareable"));
+
+        GenericContainer<?> clustertools = null;
+        GenericContainer<?> http = null;
+        try {
+            node.start();
+            String aeronDir = discoverAeronDir(node);
+            System.out.println("Discovered node0 aeron dir: " + aeronDir);
+
+            clustertools = purgeSidecar(node, 2, aeronDir);
+            http = httpInterface(network);
+            clustertools.start();
+            http.start();
+
+            String httpBase = "http://" + http.getHost() + ":" + http.getMappedPort(7070);
+            SnapshotHttp gateway = new SnapshotHttp(httpBase);
+            gateway.awaitReady(Duration.ofMinutes(2));
+            gateway.seed();
+
+            return new LiveGatewayCluster(gateway, network, node, clustertools, http, hostPath);
+        } catch (RuntimeException e) {
+            if (http != null) {
+                dumpCoverage(http, clustertools);
+                http.stop();
+            }
+            if (clustertools != null) {
+                clustertools.stop();
+            }
+            node.stop();
+            network.close();
+            deleteRecursively(Path.of(hostPath));
+            throw e;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Restore
     // ---------------------------------------------------------------------------------------------
 
