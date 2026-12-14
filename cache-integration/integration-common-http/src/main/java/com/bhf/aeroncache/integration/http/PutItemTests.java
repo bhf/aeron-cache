@@ -95,19 +95,22 @@ abstract class PutItemTests<V> {
     }
 
     @Test
-    @DisplayName("Putting an item should increment the aeroncache_operations_total putItem counter on /prometheus")
+    @DisplayName("Putting an item should increment the aeroncache_operations_total put counter on /prometheus")
     @HappyPath
     void shouldCountPutItemOnOperationsTotalMetric(BackendTestResource backend) {
-        // Arrange: record the current putItem operation count from the HTTP gateway's /prometheus endpoint, so
-        // we can assert on the delta rather than an absolute value other tests in this class may have moved.
-        var operationLabels = Map.of("operation", "putItem");
+        // Arrange: record the current put operation count from the HTTP gateway's /prometheus endpoint, so we
+        // can assert on the delta rather than an absolute value other tests in this class may have moved. The
+        // operation tag is domain-specific - the cache put route is counted as putItem, the counters put route
+        // as putCounter - so derive it from the endpoint this suite instance drives.
+        var operation = PUT_ITEM_ENDPOINT.contains("counters") ? "putCounter" : "putItem";
+        var operationLabels = Map.of("operation", operation);
         double putsBefore = PrometheusMetrics.sampleValue(
                 backend.getBaseHttpUri(), backend.getHttpPort(), "aeroncache_operations_total", operationLabels);
         JSONObject requestBody = new JSONObject()
                 .put("key", KNOWN_KEY)
                 .put("value", getKnownValue());
 
-        // Act: put one item to the known cache, which runs through the counted("putItem", ...) route wrapper.
+        // Act: put one item to the known cache, which runs through the counted(operation, ...) route wrapper.
         RestAssured.given().port(backend.getHttpPort()).baseUri(backend.getBaseHttpUri())
                 .contentType(ContentType.JSON)
                 .accept(ContentType.JSON)
@@ -115,9 +118,9 @@ abstract class PutItemTests<V> {
                 .when().post(PUT_ITEM_ENDPOINT + KNOWN_CACHE_ID)
                 .then().assertThat().statusCode(200);
 
-        // Assert: the putItem counter advanced by at least one. The wrapper records synchronously before the
+        // Assert: the put counter advanced by at least one. The wrapper records synchronously before the
         // handler returns, so by the time the 200 is received the increment is already visible to a scrape; a
-        // >= assertion keeps us robust to any concurrent putItem counted elsewhere on the same gateway.
+        // >= assertion keeps us robust to any concurrent put counted elsewhere on the same gateway.
         double putsAfter = PrometheusMetrics.sampleValue(
                 backend.getBaseHttpUri(), backend.getHttpPort(), "aeroncache_operations_total", operationLabels);
         MatcherAssert.assertThat(putsAfter, Matchers.greaterThanOrEqualTo(putsBefore + 1.0));
