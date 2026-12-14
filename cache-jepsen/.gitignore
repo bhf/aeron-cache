@@ -1,0 +1,6 @@
+/target/
+/store/
+/docker/secrets/
+*.log
+.nrepl-port
+.lein-repl-history

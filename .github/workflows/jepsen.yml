@@ -1,0 +1,85 @@
+name: Jepsen
+
+# Manually triggered Jepsen consistency test. Concurrent clients drive the HTTP
+# gateway against a real 3-node RAFT cluster while a nemesis injects iptables
+# partitions and process kills; the recorded history is checked for consistency
+# violations (Knossos linearizability for the register workload).
+#
+# Deliberately NOT part of push/PR CI (ci.yaml), like the soak-*.yml suites: it
+# stands up a multi-container topology and runs for minutes, so it runs only on
+# demand. The cluster + gateway fat jars are built with Gradle, then bind-mounted
+# into runtime-only Jepsen images (see cache-jepsen/).
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: 'Workload'
+        type: choice
+        options: [register]
+        default: register
+      timeLimit:
+        description: 'Seconds to drive load for'
+        type: string
+        default: '300'
+      concurrency:
+        description: 'Number of concurrent Jepsen worker threads'
+        type: string
+        default: '20'
+      rate:
+        description: 'Approx. request rate per key (Hz)'
+        type: string
+        default: '20'
+      faults:
+        description: 'Comma-separated faults: partition,kill,pause,clock'
+        type: string
+        default: 'partition,kill'
+      nemesisInterval:
+        description: 'Seconds between nemesis actions'
+        type: string
+        default: '15'
+      nodes:
+        description: 'Comma-separated node list (add n4,n5 to compose first)'
+        type: string
+        default: 'n1,n2,n3'
+
+jobs:
+  jepsen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Build cluster + gateway fat jars
+        run: >-
+          ./gradlew --console=plain
+          :cache-cluster:shadowJar
+          :cache-http:http-server-javalin:shadowJar
+
+      - name: Run Jepsen
+        working-directory: cache-jepsen/docker
+        env:
+          SKIP_BUILD: '1'
+          WORKLOAD: ${{ inputs.workload }}
+          NODES: ${{ inputs.nodes }}
+          TIME_LIMIT: ${{ inputs.timeLimit }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          RATE: ${{ inputs.rate }}
+          FAULTS: ${{ inputs.faults }}
+          NEMESIS_INTERVAL: ${{ inputs.nemesisInterval }}
+        run: ./run.sh
+
+      - name: Upload Jepsen store
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jepsen-store-${{ inputs.workload }}
+          path: cache-jepsen/store/
+          if-no-files-found: warn

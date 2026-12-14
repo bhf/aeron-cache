@@ -1,0 +1,87 @@
+# Jepsen topology for Aeron Cache:
+#   - control            : runs the test, SSHes to the DB nodes
+#   - n1..n3             : RAFT cluster members (Jepsen "nodes"; the only things
+#                          the nemesis partitions / kills). NET_ADMIN lets Jepsen
+#                          inject real iptables partitions between them.
+#   - gateway            : one shared HTTP gateway (an Aeron cluster client that
+#                          always talks to the leader); the Jepsen client drives it.
+#
+# The cluster + gateway fat jars are bind-mounted from the host's freshly built
+# build/libs, so only the runtime lives in the images. To grow from 3 to 5 nodes:
+# copy the n3 service to n4/n5 with .24/.25 IPs and pass --nodes n1,n2,n3,n4,n5.
+name: aeroncache-jepsen
+
+x-node: &node
+  build:
+    context: ./node
+    dockerfile: Dockerfile
+  cap_add:
+    - NET_ADMIN
+    - NET_RAW
+  shm_size: '512m'
+  volumes:
+    - ../../cache-cluster/build/libs:/opt/aeron-cache:ro
+    - ./secrets:/opt/ssh:ro
+  networks:
+    - jepsen
+
+services:
+  n1:
+    <<: *node
+    hostname: n1
+    networks:
+      jepsen:
+        ipv4_address: 172.30.0.21
+
+  n2:
+    <<: *node
+    hostname: n2
+    networks:
+      jepsen:
+        ipv4_address: 172.30.0.22
+
+  n3:
+    <<: *node
+    hostname: n3
+    networks:
+      jepsen:
+        ipv4_address: 172.30.0.23
+
+  gateway:
+    image: eclipse-temurin:25-jre
+    hostname: gateway
+    shm_size: '512m'
+    depends_on: [n1, n2, n3]
+    volumes:
+      - ../../cache-http/http-server-javalin/build/libs:/opt/gateway:ro
+    environment:
+      CLUSTER_ADDRESSES: n1,n2,n3
+      EGRESS_IP: 172.30.0.20
+      CACHE_MODE: RAFT
+      NEAR_CACHE_ENABLED: 'false'
+    command:
+      - /bin/sh
+      - -c
+      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-javalin-*-all.jar | head -1)
+    networks:
+      jepsen:
+        ipv4_address: 172.30.0.20
+
+  control:
+    build:
+      context: ..
+      dockerfile: docker/control/Dockerfile
+    depends_on: [n1, n2, n3, gateway]
+    volumes:
+      - ..:/jepsen
+      - ./secrets:/secrets:ro
+    networks:
+      jepsen:
+        ipv4_address: 172.30.0.10
+
+networks:
+  jepsen:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
