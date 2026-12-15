@@ -12,6 +12,9 @@ import java.util.concurrent.TimeUnit;
  */
 final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
 
+    /** Upper bound on concurrent streaming connections per host; comfortably exceeds any profiled fan-out. */
+    private static final int MAX_CONCURRENT_SUBSCRIPTIONS = 4096;
+
     private final OkHttpClient client;
     private final String base;
 
@@ -20,6 +23,11 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
                 .pingInterval(30, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .build();
+        // Every subscription is a long-lived websocket to the same (localhost) host that permanently holds a
+        // dispatcher slot, so OkHttp's defaults (maxRequests 64, maxRequestsPerHost 5) would silently queue readers
+        // beyond the per-host cap and never connect them. Lift both well above any realistic cacheCount x fan-out.
+        client.dispatcher().setMaxRequests(MAX_CONCURRENT_SUBSCRIPTIONS);
+        client.dispatcher().setMaxRequestsPerHost(MAX_CONCURRENT_SUBSCRIPTIONS);
         this.base = "ws://" + host + ":" + port + "/api/ws/v1/cache/";
     }
 
