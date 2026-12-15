@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -129,7 +130,8 @@ public abstract class AbstractStreamingGatewayProfileTest {
                                 + "limits (e.g. OkHttp maxRequestsPerHost) and orchestrator backpressure");
             }
 
-            new ProfileReport(gatewayName(), backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString())
+            new ProfileReport(gatewayName(), backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
+                    Map.of("subscribersPerCache", subscribersPerCache))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             opened.forEach(CloseHelper::quietClose);
