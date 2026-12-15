@@ -34,6 +34,10 @@ on:
         description: 'Fraction of HTTP requests that are reads (http gateway only; 0.0-1.0)'
         type: string
         default: '0.5'
+      subscribersPerCache:
+        description: 'Reading clients subscribed to each cache (streaming-ws/sse only; fans each write out to N connections)'
+        type: string
+        default: '1'
 
 env:
   # 4.x is required for JDK 25: async-profiler 3.0 SIGSEGVs the target JVM on attach under JDK 25.
@@ -85,6 +89,7 @@ jobs:
           -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
           -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
           -Pprofile.readRatio=${{ inputs.readRatio }}
+          -Pprofile.subscribersPerCache=${{ inputs.subscribersPerCache }}
           -Pprofile.asprof=$ASPROF
 
       - name: Upload profile

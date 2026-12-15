@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
@@ -53,6 +54,10 @@ public abstract class AbstractStreamingGatewayProfileTest {
         var keySpace = ProfileProps.intProp("profile.keySpace", 256);
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var mutationsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
+        // How many independent reading clients subscribe to each cache. Raising this fans a single mutation out
+        // to N connections on the gateway's (single-writer) egress path without changing the write load, which is
+        // the knob for profiling read fan-out. Default 1 keeps the historical one-subscriber-per-cache behaviour.
+        var subscribersPerCache = ProfileProps.intProp("profile.subscribersPerCache", 1);
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so every component shares the external media driver");
@@ -89,20 +94,40 @@ public abstract class AbstractStreamingGatewayProfileTest {
 
             subscribers = newSubscriberFactory("localhost", gatewayPort());
             for (int i = 0; i < cacheCount; i++) {
-                opened.add(subscribers.subscribePatch(cacheId(i)));
+                for (int s = 0; s < subscribersPerCache; s++) {
+                    opened.add(subscribers.subscribePatch(cacheId(i)));
+                }
             }
-            log.info("Opened {} {} subscriptions", opened.size(), gatewayName());
+            log.info("Opened {} {} subscriptions ({} caches x {} subscribers/cache)",
+                    opened.size(), gatewayName(), cacheCount, subscribersPerCache);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            drive(mutation, warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long warmupWrites = drive(mutation, warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
 
             profiler.start(gateway.pid(), jfr);
-            drive(mutation, durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long captureWrites = drive(mutation, durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
             profiler.stop(gateway.pid());
 
             long updates = opened.stream().mapToLong(StreamSubscriber::updateCount).sum();
             log.info("{} capture complete: {} stream updates received across {} subscriptions",
                     gatewayName(), updates, opened.size());
+
+            // Fan-out health is judged per subscriber, not on an aggregate ratio: merge-patch coalescing legitimately
+            // collapses many same-key writes into one delivered patch, so even a single healthy subscriber can receive
+            // far fewer updates than were written and an absolute ratio would be noise. The failure this guards against
+            // is a reader that silently never connected (the classic cause being OkHttp's maxRequestsPerHost capping
+            // long-lived streams, which would otherwise pass as a deceptively cheap profile) - and that shows up
+            // unambiguously as a subscription stuck on zero while its cache was being driven throughout.
+            long totalWrites = warmupWrites + captureWrites;
+            if (totalWrites > 0 && !opened.isEmpty()) {
+                long silent = opened.stream().filter(s -> s.updateCount() == 0).count();
+                log.info("{} fan-out: {} total updates across {} subscriptions, {} silent; mean {}/subscription",
+                        gatewayName(), updates, opened.size(), silent, updates / opened.size());
+                assertEquals(0, silent,
+                        () -> silent + " of " + opened.size() + " subscriptions received no updates while their caches "
+                                + "were driven - the stream fan-out did not reach every reader. Check reader connection "
+                                + "limits (e.g. OkHttp maxRequestsPerHost) and orchestrator backpressure");
+            }
 
             new ProfileReport(gatewayName(), backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString())
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
@@ -117,7 +142,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
         }
     }
 
-    private static void drive(MutationGateway mutation, long seconds, int cacheCount, int keySpace,
+    private static long drive(MutationGateway mutation, long seconds, int cacheCount, int keySpace,
                               int valueSizeBytes, int ratePerSecond) {
         var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
         var start = System.nanoTime();
@@ -139,6 +164,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
             }
         }
         log.info("Drove {} writes in {}s ({}/s target)", writes, seconds, ratePerSecond);
+        return writes;
     }
 
     protected static String cacheId(int i) {
