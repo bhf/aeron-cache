@@ -83,6 +83,34 @@ The cluster + gateway **fat jars are bind-mounted** from the host's freshly buil
 `build/libs`; the images carry only the runtime (JRE + sshd + iptables). Jepsen's
 `db.clj` owns the topology and starts/stops/kills the cluster member over SSH.
 
+## Ephemeral backend (fault-free)
+
+`BACKEND=ephemeral` runs the same workloads against the **unclustered**
+(SINGLE-mode) cache instead of the RAFT cluster. It is the same
+`cache-cluster-*-all.jar`, launched with `CACHE_MODE=SINGLE` so
+`CacheNodeApplication` dispatches to `EphemeralCacheApplication`; the gateway is
+configured in SINGLE mode with `EPHEMERAL_*` pointing at the single cache node.
+
+This backend is driven **fault-free** — there is no nemesis, and `core.clj`
+rejects a non-empty `--faults` for it. That is deliberate, not a gap: a single,
+non-replicated, **non-persistent** node has no fault tolerance to check. A
+partition needs a second node; a process kill against an ephemeral store is total
+data loss *by design*, not a safety violation. What Jepsen still adds over the
+single-writer, oracle-checked soak suites is the part that does apply here:
+**concurrent multi-client histories** checked by a **formal consistency checker**.
+
+The question it answers is whether the single egress agent that applies every
+operation — the one the gateway/ephemeral path collapses onto — keeps concurrent
+histories **strict-serializable** (`register`, `bulk`) or **monotonic**
+(`counter`). `bulk` is the most ephemeral-specific: on the cluster a bulk txn's
+atomicity is enforced by the RAFT commit boundary, but ephemeral has no consensus,
+so multi-key atomicity comes purely from the single agent applying the whole
+multi-mop txn as one unit.
+
+All three workloads run as a matrix under the single **Jepsen Ephemeral**
+workflow/badge (green only if every workload passes), each against its own fresh
+single-node topology (`docker-compose-ephemeral.yml`).
+
 ## Running locally
 
 Requires Docker (with `compose`) and a JDK to build the jars.
@@ -93,13 +121,17 @@ cd cache-jepsen/docker
 WORKLOAD=counter TIME_LIMIT=300 ./run.sh   # counter under partition+kill
 WORKLOAD=bulk FAULTS=partition,kill,pause ./run.sh
 NODES=n1,n2,n3,n4,n5 ./run.sh              # after adding n4/n5 to compose
+BACKEND=ephemeral ./run.sh                 # single SINGLE-mode node, fault-free
+BACKEND=ephemeral WORKLOAD=bulk ./run.sh   # ephemeral multi-key atomicity
 ```
 
 Results (histories, Elle consistency analysis, perf plots) land in
 `cache-jepsen/store/`; open `store/latest/results.edn` for the verdict.
 
-Useful env vars: `WORKLOAD`, `TIME_LIMIT`, `CONCURRENCY`, `RATE`, `FAULTS`
-(`partition,kill,pause,clock`), `NEMESIS_INTERVAL`, `NODES`, `SKIP_BUILD=1`
+Useful env vars: `BACKEND` (`clustered` or `ephemeral`), `WORKLOAD`,
+`TIME_LIMIT`, `CONCURRENCY`, `RATE`, `FAULTS`
+(`partition,kill,pause,clock`; empty/ignored for `ephemeral`), `NEMESIS_INTERVAL`,
+`NODES`, `SKIP_BUILD=1`
 (reuse existing jars), `KEEP_UP=1` (leave the topology up for debugging),
 `EXTRA_ARGS` (passed through to `lein run test`).
 
@@ -108,8 +140,9 @@ Useful env vars: `WORKLOAD`, `TIME_LIMIT`, `CONCURRENCY`, `RATE`, `FAULTS`
 ```
 project.clj                       lein project (jepsen, clj-http, cheshire)
 src/aeroncache/jepsen/
-  core.clj                        CLI + test assembly
+  core.clj                        CLI + test assembly (--backend clustered|ephemeral)
   db.clj                          cluster member lifecycle over SSH
+  ephemeral.clj                   single SINGLE-mode node lifecycle (fault-free)
   client.clj                      HTTP gateway clients (indeterminate -> :info)
   register.clj                    Elle write-read register workload (single-mop)
   counter.clj                     counter workload + jepsen.checker/counter
@@ -118,8 +151,9 @@ src/aeroncache/jepsen/
 docker/
   node/Dockerfile                 JRE + sshd + iptables
   control/Dockerfile             Clojure + lein + gnuplot
-  docker-compose.yml             control + n1..n3 + gateway
-  run.sh                          build jars -> up -> test -> down
+  docker-compose.yml             control + n1..n3 + gateway (clustered)
+  docker-compose-ephemeral.yml   control + single cache node + gateway (ephemeral)
+  run.sh                          build jars -> up -> test -> down (BACKEND-aware)
 ```
 
 ## Roadmap

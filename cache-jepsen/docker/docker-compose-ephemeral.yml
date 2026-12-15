@@ -1,0 +1,72 @@
+# Jepsen topology for the EPHEMERAL (unclustered) Aeron Cache:
+#   - control  : runs the test, SSHes to the cache node
+#   - cache    : a single SINGLE-mode cache node (the cache-cluster fat jar, the
+#                same artifact the RAFT topology uses, launched with
+#                CACHE_MODE=SINGLE). It is the only Jepsen "node", but unlike the
+#                RAFT members it is NEVER partitioned or killed: a single,
+#                non-replicated, non-persistent process has no fault tolerance to
+#                check. The value here is the consistency checker on the
+#                single-agent apply path, so this backend is driven fault-free.
+#   - gateway  : the same shared HTTP gateway, configured in SINGLE mode with
+#                EPHEMERAL_* pointing at the cache node; the Jepsen client drives it.
+#
+# No NET_ADMIN / NET_RAW here (nothing is partitioned) and a distinct project
+# name + subnet, so an ephemeral run never collides with a clustered one.
+name: aeroncache-jepsen-ephemeral
+
+services:
+  cache:
+    build:
+      context: ./node
+      dockerfile: Dockerfile
+    hostname: cache
+    shm_size: '512m'
+    volumes:
+      - ../../cache-cluster/build/libs:/opt/aeron-cache:ro
+      - ./secrets:/opt/ssh:ro
+    networks:
+      jepsen:
+        ipv4_address: 172.31.0.21
+
+  gateway:
+    image: eclipse-temurin:25-jre
+    hostname: gateway
+    shm_size: '512m'
+    depends_on: [cache]
+    volumes:
+      - ../../cache-http/http-server-javalin/build/libs:/opt/gateway:ro
+    environment:
+      CACHE_MODE: SINGLE
+      EPHEMERAL_REQUEST_ENDPOINT: cache:8075
+      EPHEMERAL_RESPONSE_CONTROL_ENDPOINT: cache:8076
+      NEAR_CACHE_ENABLED: 'false'
+      # Low-CPU Aeron settings so the gateway + cache media drivers can coexist on
+      # a constrained runner without starving each other (see db.clj).
+      IDLE_STRATEGY: backoff
+      JDK_JAVA_OPTIONS: '-Daeron.threading.mode=SHARED'
+    command:
+      - /bin/sh
+      - -c
+      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-javalin-*-all.jar | head -1)
+    networks:
+      jepsen:
+        ipv4_address: 172.31.0.20
+
+  control:
+    build:
+      context: ..
+      dockerfile: docker/control/Dockerfile
+    depends_on: [cache, gateway]
+    volumes:
+      - ..:/jepsen
+      - ./secrets:/secrets:ro
+    networks:
+      jepsen:
+        ipv4_address: 172.31.0.10
+
+networks:
+  jepsen:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24

@@ -6,9 +6,12 @@ name: Jepsen (reusable)
 # in one place here. This workflow has no trigger of its own -- its runs are
 # attributed to the caller, so it carries no badge.
 #
-# Concurrent clients drive the HTTP gateway against a real 3-node RAFT cluster
-# while a nemesis injects iptables partitions and process kills; the recorded
-# history is checked for consistency violations. Deliberately NOT part of push/PR
+# Concurrent clients drive the HTTP gateway while the recorded history is checked
+# for consistency violations. With backend=clustered this runs against a real
+# 3-node RAFT cluster and a nemesis injects iptables partitions and process kills;
+# with backend=ephemeral it runs against a single SINGLE-mode node fault-free (a
+# non-replicated, non-persistent store has no fault tolerance to check -- the
+# value there is the checker on the single-agent apply path). Deliberately NOT part of push/PR
 # CI (ci.yaml), like the soak-*.yml suites: it stands up a multi-container
 # topology and runs for minutes, so it runs only on demand. The cluster + gateway
 # fat jars are built with Gradle, then bind-mounted into runtime-only Jepsen
@@ -20,6 +23,10 @@ on:
         description: 'Workload: register (KV), counter or bulk'
         type: string
         required: true
+      backend:
+        description: 'Backend under test: clustered (3-node RAFT, faults) or ephemeral (single SINGLE-mode node, fault-free)'
+        type: string
+        default: 'clustered'
       timeLimit:
         description: 'Seconds to drive load for'
         type: string
@@ -70,6 +77,7 @@ jobs:
         working-directory: cache-jepsen/docker
         env:
           SKIP_BUILD: '1'
+          BACKEND: ${{ inputs.backend }}
           WORKLOAD: ${{ inputs.workload }}
           NODES: ${{ inputs.nodes }}
           TIME_LIMIT: ${{ inputs.timeLimit }}
@@ -83,6 +91,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jepsen-store-${{ inputs.workload }}
+          name: jepsen-store-${{ inputs.backend }}-${{ inputs.workload }}
           path: cache-jepsen/store/
           if-no-files-found: warn

@@ -17,6 +17,7 @@
                     [os :as os]
                     [tests :as tests]]
             [aeroncache.jepsen.db :as db]
+            [aeroncache.jepsen.ephemeral :as ephemeral]
             [aeroncache.jepsen.nemesis :as nem]
             [aeroncache.jepsen.register :as register]
             [aeroncache.jepsen.counter :as counter]
@@ -26,6 +27,14 @@
   {"register" register/workload
    "counter"  counter/workload
    "bulk"     bulk/workload})
+
+(def backends
+  "Backend under test. :clustered is a 3-node RAFT cluster (faults injected);
+  :ephemeral is a single unclustered SINGLE-mode node, driven fault-free -- its
+  value is the consistency checker on the single-agent apply path, not fault
+  tolerance a non-replicated store does not have."
+  {"clustered" db/db
+   "ephemeral" ephemeral/db})
 
 (def all-faults #{:partition :kill :pause :clock})
 
@@ -48,6 +57,9 @@
   [["-w" "--workload NAME" "Workload to run"
     :default "register"
     :validate [workloads (str "Must be one of: " (str/join ", " (keys workloads)))]]
+   [nil "--backend NAME" "Backend under test: clustered (RAFT) or ephemeral (SINGLE)"
+    :default "clustered"
+    :validate [backends (str "Must be one of: " (str/join ", " (keys backends)))]]
    [nil "--gateway HOST" "Hostname of the shared HTTP gateway"
     :default "gateway"]
    [nil "--rate HZ" "Approx. request rate per key"
@@ -65,15 +77,23 @@
 (defn aeroncache-test
   "Builds a test map from parsed CLI opts."
   [opts]
-  (let [db          (db/db)
+  (when (and (= "ephemeral" (:backend opts)) (seq (:faults opts)))
+    (throw (IllegalArgumentException.
+             (str "The ephemeral backend is a single, non-replicated, non-persistent node: "
+                  "it has no consensus to partition and no durable state to survive a kill, so "
+                  "faults are meaningless and rejected. Run it with --faults \"\" (the default for "
+                  "the Jepsen Ephemeral workflow). Requested faults: "
+                  (str/join "," (map name (sort (:faults opts))))))))
+  (let [db          ((backends (:backend opts)))
         opts        (assoc opts :db db)
         workload-fn (workloads (:workload opts))
         workload    (workload-fn opts)
         nemesis     (nem/package opts)]
     (merge tests/noop-test
            opts
-           {:name            (str "aeroncache-" (:workload opts)
-                                  " " (str/join "," (map name (sort (:faults opts)))))
+           {:name            (str "aeroncache-" (:backend opts) "-" (:workload opts)
+                                  (when (seq (:faults opts))
+                                    (str " " (str/join "," (map name (sort (:faults opts)))))))
             :pure-generators true
             :os              os/noop
             :db              db
