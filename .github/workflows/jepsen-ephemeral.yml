@@ -1,0 +1,46 @@
+name: Jepsen Ephemeral
+
+# Jepsen consistency tests of the EPHEMERAL (unclustered, SINGLE-mode) Aeron
+# Cache, driven fault-free. A single, non-replicated, non-persistent node has no
+# fault tolerance to check, so there is no nemesis here; the value is the
+# consistency checker on the single-agent apply path -- that the one egress agent
+# which applies every operation keeps concurrent histories strict-serializable
+# (register, bulk) or monotonic (counter).
+#
+# All three workloads run as a matrix under this single workflow, so there is one
+# "Jepsen Ephemeral" badge (green only if every workload passes) rather than three
+# more badges. bulk is the most ephemeral-specific: with no RAFT commit boundary,
+# multi-key atomicity comes purely from the single agent applying the whole
+# multi-mop txn as one unit. Manually triggered; the heavy lifting lives in the
+# reusable jepsen-run.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      timeLimit:
+        description: 'Seconds to drive load for'
+        type: string
+        default: '300'
+      concurrency:
+        description: 'Concurrent Jepsen worker threads (gateway is CPU-bound; 8 is a safe ceiling)'
+        type: string
+        default: '8'
+      rate:
+        description: 'Approx. request rate per key (Hz)'
+        type: string
+        default: '20'
+
+jobs:
+  ephemeral:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [register, counter, bulk]
+    uses: ./.github/workflows/jepsen-run.yml
+    with:
+      backend: ephemeral
+      workload: ${{ matrix.workload }}
+      nodes: cache
+      faults: ''
+      timeLimit: ${{ inputs.timeLimit }}
+      concurrency: ${{ inputs.concurrency }}
+      rate: ${{ inputs.rate }}

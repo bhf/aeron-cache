@@ -16,12 +16,11 @@
   :primaries targets are omitted because they require the db to implement
   db/Primary (leader discovery), which this db does not yet; random :one/:all
   kills and :majority partitions still force re-election."
-  (:require [jepsen.nemesis.combined :as nc]))
+  (:require [jepsen [nemesis :as nemesis]]
+            [jepsen.nemesis.combined :as nc]))
 
-(defn package
-  "Returns a composed nemesis-package {:nemesis :generator :final-generator :perf}
-  for exactly the requested faults. Requires opts to carry :db, :nodes, :faults
-  and :nemesis-interval."
+(defn- composed-package
+  "Compose only the sub-packages for the requested (non-empty) faults."
   [opts]
   (let [faults (:faults opts)
         base   {:db        (:db opts)
@@ -44,3 +43,20 @@
                    (contains? faults :packet)
                    (conj (nc/packet-package base)))]
     (nc/compose-packages packages)))
+
+(defn package
+  "Returns a composed nemesis-package {:nemesis :generator :final-generator :perf}
+  for exactly the requested faults. Requires opts to carry :db, :nodes, :faults
+  and :nemesis-interval.
+
+  With no faults requested (the fault-free ephemeral path) there is nothing to
+  compose, so return an explicit noop package rather than an empty composition:
+  a noop nemesis and nil generators, which the gen/nemesis wrappers in core.clj
+  treat as 'emit no nemesis ops'."
+  [opts]
+  (if (empty? (:faults opts))
+    {:nemesis         nemesis/noop
+     :generator       nil
+     :final-generator nil
+     :perf            #{}}
+    (composed-package opts)))

@@ -11,12 +11,37 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$here/../.." && pwd)
 cd "$here"
 
+# BACKEND selects the topology: clustered (3-node RAFT, faults) or ephemeral
+# (single SINGLE-mode node, fault-free). It picks the compose file and the
+# fault/node defaults; docker compose honours COMPOSE_FILE for every subcommand.
+BACKEND=${BACKEND:-clustered}
+case "$BACKEND" in
+  clustered)
+    COMPOSE_FILE=docker-compose.yml
+    DEFAULT_NODES=n1,n2,n3
+    DEFAULT_FAULTS=partition,kill
+    ;;
+  ephemeral)
+    COMPOSE_FILE=docker-compose-ephemeral.yml
+    DEFAULT_NODES=cache
+    DEFAULT_FAULTS=''
+    ;;
+  *)
+    echo "ERROR: unknown BACKEND '$BACKEND' (expected clustered or ephemeral)" >&2
+    exit 1
+    ;;
+esac
+export COMPOSE_FILE
+
 WORKLOAD=${WORKLOAD:-register}
-NODES=${NODES:-n1,n2,n3}
+NODES=${NODES:-$DEFAULT_NODES}
 TIME_LIMIT=${TIME_LIMIT:-120}
 CONCURRENCY=${CONCURRENCY:-8}
 RATE=${RATE:-20}
-FAULTS=${FAULTS:-partition,kill}
+FAULTS=${FAULTS-$DEFAULT_FAULTS}
+# The ephemeral backend is fault-free by construction (a single, non-replicated,
+# non-persistent node): never pass faults to it, whatever the caller set.
+[ "$BACKEND" = ephemeral ] && FAULTS=''
 NEMESIS_INTERVAL=${NEMESIS_INTERVAL:-15}
 EXTRA_ARGS=${EXTRA_ARGS:-}
 
@@ -64,10 +89,11 @@ done
 # hanging until the CI runner's own timeout.
 TEST_BUDGET=${TEST_BUDGET:-$(( TIME_LIMIT + ${ANALYSIS_BUDGET:-1800} ))}
 
-echo "==> Running Jepsen test: workload=$WORKLOAD faults=$FAULTS time-limit=${TIME_LIMIT}s (budget ${TEST_BUDGET}s)"
+echo "==> Running Jepsen test: backend=$BACKEND workload=$WORKLOAD faults=${FAULTS:-<none>} time-limit=${TIME_LIMIT}s (budget ${TEST_BUDGET}s)"
 set +e
 timeout -k 30 "$TEST_BUDGET" docker compose exec -T control \
   lein run test \
+    --backend "$BACKEND" \
     --workload "$WORKLOAD" \
     --nodes "$NODES" \
     --gateway gateway \
