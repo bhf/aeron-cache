@@ -3,11 +3,12 @@
 A websocket interface to Aeron Cache for subscribing to cache updates and driving the full cache/counter
 command surface over a single bidirectional connection.
 
-The Jooby/Netty port of `ws-server-javalin`, and the sibling of the Jooby HTTP (`http-server-jooby`) and SSE
-(`sse-server-jooby`) gateways. The cache-side plumbing is identical to those - one queued single-agent cache
+Built on **Jooby + Netty**, and the sibling of the Jooby HTTP (`http-server-jooby`) and SSE
+(`sse-server-jooby`) gateways. It builds the `aeroncache-ws` image and is the WS gateway the monolith,
+integration suites, profiling harness and soaks all stand up. It replaced an earlier Javalin + Jetty
+implementation. The cache-side plumbing is shared with the sibling gateways - one queued single-agent cache
 client (an inbound command queue plus a response ring buffer, decoded on a single agent thread) fronts the
-subscription services, their observers and the near cache - so only the transport differs: Javalin/Jetty
-websockets become Jooby/Netty websockets.
+subscription services, their observers and the near cache - so only the transport glue lives here.
 
 ### Routes
 

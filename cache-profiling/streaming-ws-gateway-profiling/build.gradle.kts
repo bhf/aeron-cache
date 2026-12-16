@@ -10,7 +10,7 @@ dependencies {
 
     // The gateway under test (forked as a child JVM) and the backend it runs against.
     testImplementation(project(":cache-cluster"))
-    testImplementation(project(":cache-ws:ws-server-javalin"))
+    testImplementation(project(":cache-ws:ws-server-jooby"))
 
     // The lean streaming-WS subscriber is built directly on OkHttp + Jackson.
     testImplementation(libs.okhttp)

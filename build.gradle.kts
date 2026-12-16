@@ -101,7 +101,7 @@ subprojects {
                 dependsOn(":cache-http:http-server-jooby:jibDockerBuild")
                 dependsOn(":cache-http:http-clustertools:jibDockerBuild")
                 dependsOn(":cache-sse:sse-server-jooby:jibDockerBuild")
-                dependsOn(":cache-ws:ws-server-javalin:jibDockerBuild")
+                dependsOn(":cache-ws:ws-server-jooby:jibDockerBuild")
                 dependsOn(":cache-cluster:jibDockerBuild")
                 dependsOn(":cache-monolith:jibDockerBuild")
             }
@@ -189,7 +189,7 @@ val coverableBackendModules = listOf(
     ":cache-http:http-server-jooby",
     ":cache-http:http-fanout",
     ":cache-http:http-clustertools",
-    ":cache-ws:ws-server-javalin",
+    ":cache-ws:ws-server-jooby",
     ":cache-sse:sse-server-jooby"
 )
 

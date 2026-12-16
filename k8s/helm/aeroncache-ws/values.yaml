@@ -64,7 +64,7 @@ externalMediaDriver:
 # never instrumented. Toggle from the Makefiles with JAVAAGENT=true (see ../Makefile).
 javaagent:
   enabled: false
-  # Path to the agent jar in the image (see cache-ws/ws-server-javalin/build.gradle.kts).
+  # Path to the agent jar in the image (see cache-ws/ws-server-jooby/build.gradle.kts).
   agentPath: /app/agent/opentelemetry-javaagent.jar
   # Port and path the agent's Prometheus exporter serves metrics on.
   metricsPort: 9464

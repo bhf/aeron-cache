@@ -82,10 +82,7 @@ configure<com.google.cloud.tools.jib.gradle.JibExtension> {
     }
     to {
         val reg = project.findProperty("dockerRegistry")?.toString() ?: ""
-        // Distinct from the live Javalin gateway's `aeroncache-ws` so both images can be built side by side
-        // during the migration. The temporary `ws-jooby.yaml` workflow retags this as `aeroncache-ws` to run
-        // the container integration suite against it; the cutover PR renames this to `aeroncache-ws`.
-        image = if (reg.isEmpty()) "aeroncache-ws-jooby" else "$reg/aeroncache-ws-jooby"
+        image = if (reg.isEmpty()) "aeroncache-ws" else "$reg/aeroncache-ws"
         tags = setOf(project.version.toString(), "latest")
     }
     container {

@@ -2,7 +2,7 @@ name: Soak Bidi WS
 
 # Manually triggered, long-running soak of the bidirectional websocket interface. A single-writer workload
 # drives both halves of the bidi protocol over real websockets against a real in-process 3-node RAFT cluster
-# fronted by the Javalin WS server (its own cluster client - no SBE gateway):
+# fronted by the Jooby WS server (its own cluster client - no SBE gateway):
 #   1. a command/oracle phase that mirrors the core-cache soak over the bidi command surface, reconciling
 #      against an in-memory oracle; and
 #   2. a streaming phase that cycles the full subscription coverage matrix (kind, mode, scope, hydration,
