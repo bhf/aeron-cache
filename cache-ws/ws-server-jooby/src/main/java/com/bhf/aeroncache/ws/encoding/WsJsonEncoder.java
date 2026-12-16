@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.ws.encoding;
 
+import com.bhf.aeroncache.encoding.CacheUpdateEventEncoder;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
@@ -86,30 +87,17 @@ public final class WsJsonEncoder {
      */
     private static boolean isStreamable(Object value) {
         return switch (value) {
-            case CacheUpdateEvent<?> event -> isStreamableValue(event.itemValue());
-            case BidiStreamUpdate update -> isStreamableValue(update.value());
+            case CacheUpdateEvent<?> event -> CacheUpdateEventEncoder.isStreamableValue(event.itemValue());
+            case BidiStreamUpdate update -> CacheUpdateEventEncoder.isStreamableValue(update.value());
             case BidiCommandResponse ignored -> true;
             case BidiError ignored -> true;
             case null, default -> false;
         };
     }
 
-    /** The opaque-value types this encoder writes with the same bytes Jackson databinding would. */
-    private static boolean isStreamableValue(Object value) {
-        return value == null || value instanceof String || value instanceof Long || value instanceof Integer;
-    }
-
     private static void writeKnown(JsonGenerator g, Object value) throws IOException {
         switch (value) {
-            case CacheUpdateEvent<?> e -> {
-                g.writeStartObject();
-                str(g, "cacheId", e.cacheId());
-                enumName(g, "eventType", e.eventType());
-                str(g, "itemKey", e.itemKey());
-                val(g, "itemValue", e.itemValue());
-                str(g, "requestId", e.requestId());
-                g.writeEndObject();
-            }
+            case CacheUpdateEvent<?> e -> CacheUpdateEventEncoder.write(g, e);
             case BidiStreamUpdate u -> {
                 g.writeStartObject();
                 str(g, "type", u.type());

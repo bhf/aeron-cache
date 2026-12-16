@@ -2,8 +2,10 @@ package com.bhf.aeroncache.ws.bidi;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.models.CacheRequestMessageTypes;
+import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.ws.bidi.messages.BidiBulk;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommand;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
@@ -109,6 +111,63 @@ class BidiMessageCodecTest {
         assertEquals("u1", unsubscribe.correlationId());
         assertTrue(unsubscribe.counters());
         assertEquals("9", unsubscribe.cacheId());
+    }
+
+    @Test
+    void shouldParseBulkFrame() {
+        // Arrange
+        var json = """
+                {"type":"bulk","correlationId":"b1","operations":[
+                  {"operationType":"ADD_ITEM","cacheId":"7","key":"k1","value":"v1","ttl":1000},
+                  {"operationType":"INCREMENT_COUNTER","cacheId":"counters","key":"hits","counterValue":5}]}""";
+
+        // Act
+        var bulk = assertInstanceOf(BidiBulk.class, codec.parse(json));
+
+        // Assert
+        assertEquals("b1", bulk.correlationId());
+        assertEquals(2, bulk.operations().size());
+        var first = bulk.operations().get(0);
+        assertEquals(BulkOperationType.ADD_ITEM, first.operationType());
+        assertEquals("7", first.cacheId());
+        assertEquals("k1", first.key());
+        assertEquals("v1", first.value());
+        assertEquals(1000L, first.ttl());
+        var second = bulk.operations().get(1);
+        assertEquals(BulkOperationType.INCREMENT_COUNTER, second.operationType());
+        assertEquals(5L, second.counterValue());
+    }
+
+    @Test
+    void shouldIgnoreUnknownFields() {
+        // Arrange - the lenient databinding this codec replaced ignored unknown properties, including nested
+        // ones; the streaming decode must keep doing so.
+        var json = """
+                {"type":"command","op":"ADD_CACHE_ENTRY","correlationId":"c1","cacheId":"7","key":"k",
+                 "value":"v","unknownScalar":"x","unknownObject":{"a":1},"unknownArray":[1,2,3]}""";
+
+        // Act
+        var command = assertInstanceOf(BidiCommand.class, codec.parse(json));
+
+        // Assert
+        assertEquals("c1", command.correlationId());
+        assertEquals(WsOp.ADD_CACHE_ENTRY, command.op());
+        assertEquals("v", command.value());
+    }
+
+    @Test
+    void shouldDefaultMissingSelectorModeToNull() {
+        // Arrange
+        var json = """
+                {"type":"subscribe","correlationId":"s2","counters":false,"sendSnapshot":false,
+                 "caches":[{"cacheId":"7","key":"k"}]}""";
+
+        // Act
+        var subscribe = assertInstanceOf(BidiSubscribe.class, codec.parse(json));
+
+        // Assert
+        assertEquals(1, subscribe.caches().size());
+        assertNull(subscribe.caches().get(0).mode());
     }
 
     @Test
