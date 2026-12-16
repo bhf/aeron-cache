@@ -71,7 +71,7 @@ jobs:
         run: >-
           ./gradlew --console=plain
           :cache-cluster:shadowJar
-          :cache-http:http-server-javalin:shadowJar
+          :cache-http:http-server-jooby:shadowJar
 
       - name: Run Jepsen
         working-directory: cache-jepsen/docker

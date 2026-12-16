@@ -49,7 +49,7 @@ echo "==> Building fat jars"
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   (cd "$repo_root" && ./gradlew --console=plain \
       :cache-cluster:shadowJar \
-      :cache-http:http-server-javalin:shadowJar)
+      :cache-http:http-server-jooby:shadowJar)
 fi
 
 echo "==> Ensuring throwaway SSH keypair (gitignored)"

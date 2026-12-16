@@ -153,7 +153,7 @@ jobs:
         # cluster image to reseed the recording log from the snapshot.
         run: |
           .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
-                    :cache-http:http-server-javalin:jibDockerBuild
+                    :cache-http:http-server-jooby:jibDockerBuild
 
       - name: Save Gradle dependency cache
         uses: ./.github/actions/gradle-deps-cache

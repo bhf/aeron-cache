@@ -30,7 +30,7 @@ on:
     # on changes.
     paths:
       - 'cache-http/http-clustertools/**'
-      - 'cache-http/http-server-javalin/**'
+      - 'cache-http/http-server-jooby/**'
       - 'cache-integration/clustered/scheduled-snapshot-tests/**'
       - 'cache-integration/integration-common/**'
       - 'cache-cluster/**'
@@ -62,7 +62,7 @@ jobs:
         run: |
           .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
           .github/scripts/retry-on-network-error.sh ./gradlew :cache-cluster:jibDockerBuild \
-                    :cache-http:http-server-javalin:jibDockerBuild \
+                    :cache-http:http-server-jooby:jibDockerBuild \
                     :cache-http:http-clustertools:jibDockerBuild
 
       - name: Save Gradle dependency cache

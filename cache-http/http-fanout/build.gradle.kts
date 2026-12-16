@@ -13,7 +13,7 @@ val extension = configurations.create("extension")
 
 dependencies {
     // Pure HTTP aggregator: it fans the admin/observability requests out to the downstream
-    // http-server-javalin gateways over HTTP and merges their JSON back into the same response
+    // HTTP gateways over HTTP and merges their JSON back into the same response
     // records those gateways already serve. It therefore depends only on the shared response/record
     // libraries (cache-messages-http, cache-spi) - never on cache-client, Aeron or a near cache.
     implementation(project(":cache-messages-http"))

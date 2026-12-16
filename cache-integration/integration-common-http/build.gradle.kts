@@ -13,7 +13,7 @@ dependencies {
     implementation(libs.jackson.core)
 
     implementation(project(":cache-cluster"))
-    implementation(project(":cache-http:http-server-javalin"))
+    implementation(project(":cache-http:http-server-jooby"))
     implementation(project(":cache-common"))
     implementation(project(":cache-integration:integration-common"))
 

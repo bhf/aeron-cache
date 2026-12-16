@@ -80,7 +80,7 @@ jobs:
           ./gradlew --no-daemon \
             :cache-monolith:jib \
             :cache-cluster:jib \
-            :cache-http:http-server-javalin:jib \
+            :cache-http:http-server-jooby:jib \
             :cache-http:http-fanout:jib \
             :cache-http:http-clustertools:jib \
             :cache-ws:ws-server-javalin:jib \
