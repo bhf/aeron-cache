@@ -8,6 +8,7 @@ import com.bhf.aeroncache.http.handlers.ClusterToolsRouteHandlers;
 import com.bhf.aeroncache.http.handlers.CountersNearCacheRouteHandlers;
 import com.bhf.aeroncache.http.handlers.CountersRouteHandlers;
 import com.bhf.aeroncache.http.handlers.HTTPConsumerUtils;
+import com.bhf.aeroncache.http.handlers.HttpRequestParsers;
 import com.bhf.aeroncache.http.handlers.NearCacheRouteHandlers;
 import com.bhf.aeroncache.http.responses.GatewayApiInfo;
 import com.bhf.aeroncache.http.responses.GatewayInfo;
@@ -15,7 +16,6 @@ import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.RequestErrorResponse;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.ReusableLong;
-import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
 import com.bhf.aeroncache.models.bulk.responses.BulkCacheOpsResponse;
 import com.bhf.aeroncache.models.results.BulkCacheOpsResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
@@ -701,7 +701,7 @@ public class HttpApplication extends Jooby {
      */
     public static Object handleBulkOpsRequest(Context ctx) {
         try {
-            var request = ctx.body(BulkCacheOpsRequest.class);
+            var request = HttpRequestParsers.parseBulkCacheOps(ctx.body().stream());
             log.info("Got bulk cache ops request: {}", request);
 
             var requestId = getRequestId(ctx);

@@ -2,19 +2,13 @@ package com.bhf.aeroncache.http.handlers;
 
 import com.bhf.aeroncache.http.application.HttpApplication;
 import com.bhf.aeroncache.http.requests.CreateCacheRequest;
-import com.bhf.aeroncache.http.requests.PatchItemRequest;
 import com.bhf.aeroncache.http.requests.PutItemRequest;
-import com.bhf.aeroncache.http.requests.PutTimedItemRequest;
 import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.util.JsonRecyclerPools;
-import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.jooby.Context;
 import lombok.extern.log4j.Log4j2;
 
@@ -27,11 +21,6 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
 
     static final Pattern specialCharacters = Pattern.compile("[$&+,:;=\\\\?@#|/'<>.^*()%!]");
     static final Set<String> invalidCacheNames = Set.of("bulkops", "timed");
-
-    private static final ObjectReader PUT_ITEM_READER = JsonMapper.builder(
-                    JsonFactory.builder().recyclerPool(JsonRecyclerPools.newLockFreePool()).build())
-            .build()
-            .readerFor(PutItemRequest.class);
 
     public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher) {
         super(cachePublisher);
@@ -135,7 +124,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public Object handlePutItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            PutItemRequest request = PUT_ITEM_READER.readValue(ctx.body().stream());
+            PutItemRequest request = HttpRequestParsers.parsePutItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}",
                         cacheId, request.key(), request.value());
@@ -170,7 +159,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
         try {
             var cacheId = ctx.path("cacheId").value();
             var key = ctx.path("key").value();
-            var request = ctx.body(PatchItemRequest.class);
+            var request = HttpRequestParsers.parsePatchItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got patch item request on cacheId {}, key {}, value {}",
                         cacheId, key, request.value());
@@ -199,7 +188,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public Object handlePutTimedItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = ctx.body(PutTimedItemRequest.class);
+            var request = HttpRequestParsers.parsePutTimedItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}, ttl {}",
                         cacheId, request.key(), request.value(), request.ttl());
