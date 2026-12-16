@@ -11,8 +11,11 @@ dependencies {
     testImplementation(project(":cache-profiling:profiling-common"))
 
     // The gateway under test (its main is forked as a child JVM) and the backend it runs against.
+    // Jooby + Netty variant (http-server-jooby) rather than the Javalin gateway, so this profiles the
+    // migration candidate. Both modules expose the same HttpApplication main class, so only the dependency
+    // changes; the forked gateway JVM then runs Jooby.
     testImplementation(project(":cache-cluster"))
-    testImplementation(project(":cache-http:http-server-javalin"))
+    testImplementation(project(":cache-http:http-server-jooby"))
 
     // The lean HTTP load driver is built directly on OkHttp + Jackson.
     testImplementation(libs.okhttp)
