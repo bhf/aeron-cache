@@ -51,6 +51,18 @@ public final class WsJsonEncoder {
             .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
             .build();
 
+    // A frame whose encoded size exceeds this leaves its grown buffer out of the reused builder, bounding
+    // per-thread retention after a one-off large frame (values run up to the websocket frame limit); typical
+    // frames are far smaller and keep reusing one builder.
+    private static final int MAX_REUSED_BUILDER_BYTES = 64 * 1024;
+
+    // The generator's own encoding buffers are already pooled, so the ByteArrayBuilder was the last per-frame
+    // allocation on this path. It is reused per sending thread rather than reallocated each call - thread-local
+    // because the encoder is one shared instance called from the agent and request threads. toByteArray() still
+    // returns a fresh copy, so the returned bytes (which the websocket send path wraps into a Netty ByteBuf
+    // without owning their release) are unaffected; the builder is only scratch.
+    private static final ThreadLocal<ByteArrayBuilder> BUILDERS = ThreadLocal.withInitial(ByteArrayBuilder::new);
+
     private final ObjectMapper fallback;
 
     public WsJsonEncoder(ObjectMapper fallback) {
@@ -70,12 +82,15 @@ public final class WsJsonEncoder {
         if (!isStreamable(value)) {
             return fallback.writeValueAsBytes(value);
         }
-        ByteArrayBuilder builder = new ByteArrayBuilder();
+        ByteArrayBuilder builder = BUILDERS.get();
+        builder.reset();
         try (JsonGenerator gen = GEN_FACTORY.createGenerator(builder, JsonEncoding.UTF8)) {
             writeKnown(gen, value);
         }
         byte[] bytes = builder.toByteArray();
-        builder.release();
+        if (bytes.length > MAX_REUSED_BUILDER_BYTES) {
+            BUILDERS.remove();
+        }
         return bytes;
     }
 
