@@ -14,11 +14,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the streaming websocket encoder to the Jackson databinding it replaces: for each hot frame the bytes
@@ -138,6 +145,52 @@ class WsJsonEncoderTest {
                 StandardCharsets.UTF_8);
         assertEquals("{\"cacheId\":\"7\",\"eventType\":\"DELETE_CACHE\",\"itemKey\":null,"
                 + "\"itemValue\":null,\"requestId\":\"sub1\"}", json);
+    }
+
+    // ---------------------------------------------------------------- buffer reuse
+
+    @Test
+    void concurrentEncodesAreThreadIsolated() throws Exception {
+        // The encoder is one shared instance sent from the agent and request threads; the per-thread builder
+        // must keep concurrent encodes from corrupting each other. Each thread encodes its own distinct frames
+        // many times and checks every result still matches Jackson.
+        final int threads = 8;
+        final int iterations = 500;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        var errors = new CopyOnWriteArrayList<Throwable>();
+        var start = new CountDownLatch(1);
+        var done = new CountDownLatch(threads);
+        try {
+            for (int t = 0; t < threads; t++) {
+                final int id = t;
+                pool.execute(() -> {
+                    try {
+                        var update = new CacheUpdateEvent<>("cache" + id, CacheUpdateEvent.EventType.ADD_ITEM,
+                                "k" + id, "v" + id + "-" + "y".repeat(id * 100), "sub" + id);
+                        var response = BidiCommandResponse.of("corr" + id, CacheOperationStatus.SUCCESS,
+                                "cache" + id, "k" + id, "v" + id);
+                        var expectedUpdate = MAPPER.writeValueAsBytes(update);
+                        var expectedResponse = MAPPER.writeValueAsBytes(response);
+                        start.await();
+                        for (int i = 0; i < iterations; i++) {
+                            if (!Arrays.equals(expectedUpdate, ENCODER.encode(update))
+                                    || !Arrays.equals(expectedResponse, ENCODER.encode(response))) {
+                                throw new AssertionError("mismatch on thread " + id);
+                            }
+                        }
+                    } catch (Throwable e) {
+                        errors.add(e);
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+            start.countDown();
+            assertTrue(done.await(30, TimeUnit.SECONDS), "threads did not finish in time");
+        } finally {
+            pool.shutdownNow();
+        }
+        assertTrue(errors.isEmpty(), "concurrent encode errors: " + errors);
     }
 
     // ---------------------------------------------------------------- batched frames fall back
