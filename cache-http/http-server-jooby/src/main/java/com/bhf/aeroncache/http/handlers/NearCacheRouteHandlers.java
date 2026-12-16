@@ -1,0 +1,195 @@
+package com.bhf.aeroncache.http.handlers;
+
+import com.bhf.aeroncache.AeronCache;
+import com.bhf.aeroncache.http.application.HttpApplication;
+import com.bhf.aeroncache.http.responses.CacheDetails;
+import com.bhf.aeroncache.http.responses.CacheItem;
+import com.bhf.aeroncache.http.responses.GetCacheResponse;
+import com.bhf.aeroncache.http.responses.GetItemResponse;
+import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
+import com.bhf.aeroncache.http.responses.RequestErrorResponse;
+import com.bhf.aeroncache.http.responses.StopNearCacheResponse;
+import com.bhf.aeroncache.models.ErrorMessages;
+import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.cache.subscription.NearCacheCoordinator;
+import com.bhf.aeroncache.utils.HTTPStatusUtils;
+import io.jooby.Context;
+import lombok.extern.log4j.Log4j2;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+import static com.bhf.aeroncache.http.handlers.AbstractRouteHandlers.pathValue;
+
+/**
+ * Handlers for near cache.
+ */
+@Log4j2
+public class NearCacheRouteHandlers {
+
+    private final NearCacheManager<Object> nearCacheManager;
+    private final NearCacheCoordinator nearCacheCoordinator;
+    private final Supplier<AeronCache> clusterSupplier;
+
+    /**
+     * @param nearCacheManager     the local near cache store kept warm by subscription updates.
+     * @param nearCacheCoordinator the near cache management API (prime / stop / warm listing), backed by
+     *                             {@code nearCacheManager}.
+     * @param clusterSupplier      supplies the current cluster connection for prime/stop requests.
+     */
+    public NearCacheRouteHandlers(NearCacheManager<Object> nearCacheManager,
+                                  NearCacheCoordinator nearCacheCoordinator,
+                                  Supplier<AeronCache> clusterSupplier) {
+        this.nearCacheManager = nearCacheManager;
+        this.nearCacheCoordinator = nearCacheCoordinator;
+        this.clusterSupplier = clusterSupplier;
+    }
+
+    /**
+     * List the caches currently held warm in the near cache, with their local item counts.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleGetNearCachesRequest(Context ctx) {
+        log.info("Got request to list warm near caches");
+        List<CacheDetails> warmCaches = new ArrayList<>();
+        for (var cacheId : nearCacheCoordinator.warmNearCaches()) {
+            warmCaches.add(new CacheDetails(cacheId, nearCacheCoordinator.nearCacheItemCount(cacheId)));
+        }
+        ctx.setResponseCode(HTTPStatusUtils.OK);
+        return warmCaches;
+    }
+
+    /**
+     * Stop near caching a cache: drop the internal near cache subscription so updates stop flowing and
+     * remove the local copy. Idempotent - stopping a cache that is not currently warm succeeds with
+     * {@code wasCached=false}.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleStopNearCacheRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            log.info("Got request to stop near caching cacheId {}", cacheId);
+
+            var wasCached = nearCacheCoordinator.stopNearCaching(clusterSupplier.get(), cacheId);
+
+            ctx.setResponseCode(HTTPStatusUtils.OK);
+            return new StopNearCacheResponse(cacheId, wasCached, CacheOperationStatus.SUCCESS);
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to stop near caching cacheId " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,
+                    CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+
+    /**
+     * Prime a near cache up front: start the internal near cache subscription (requesting a snapshot) so
+     * the local copy is warmed before any read or hydrating subscription arrives. Idempotent - priming a
+     * cache that is already warm succeeds with {@code wasAlreadyWarm=true} and does not re-subscribe.
+     *
+     * <p>The snapshot that populates the local copy arrives asynchronously over the subscription, so a
+     * {@code SUCCESS} response means priming was started; the item count becomes visible on the warm
+     * caches listing shortly afterwards (the cache itself is listed as warm immediately).
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handlePrimeNearCacheRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            log.info("Got request to prime near caching cacheId {}", cacheId);
+
+            var primed = nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
+
+            ctx.setResponseCode(HTTPStatusUtils.OK);
+            return new PrimeNearCacheResponse(cacheId, !primed, CacheOperationStatus.SUCCESS);
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to prime near caching cacheId " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,
+                    CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+
+    /**
+     * Handle a request to get an item from a cache.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleGetItemRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            var key = ctx.path("key").value();
+            log.info("Got get item request on cacheId {}, key {}", cacheId, key);
+
+            if (nearCacheManager.contains(cacheId)) {
+                var localCache = nearCacheManager.get(cacheId);
+                if (localCache.containsKey(key)) {
+                    var result = localCache.get(key);
+                    ctx.setResponseCode(HTTPStatusUtils.OK);
+                    return new GetItemResponse(cacheId, key, (String) result, CacheOperationStatus.SUCCESS);
+                }
+            }
+
+            nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
+            ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_KEY));
+            return new GetItemResponse(cacheId, key, "", CacheOperationStatus.UNKNOWN_KEY);
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to get item with key " + pathValue(ctx, "key") + " from cache with Id: " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,
+                    CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+
+    /**
+     * Handle a request to get a whole cache snapshot from the local near cache.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleGetCacheRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            log.info("Got get cache content request on cacheId {}", cacheId);
+
+            if (nearCacheManager.contains(cacheId)) {
+                var localCache = nearCacheManager.get(cacheId);
+                var items = localCache.snapshot().entrySet().stream()
+                        .map(e -> new CacheItem(e.getKey(), (String) e.getValue()))
+                        .toList();
+                var response = new GetCacheResponse(cacheId, CacheOperationStatus.SUCCESS, items);
+                ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.SUCCESS));
+                return response;
+            } else {
+                nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
+                ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_CACHE));
+                return new GetCacheResponse(cacheId, CacheOperationStatus.UNKNOWN_CACHE, List.of());
+            }
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to get cache content for cache ID " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,
+                    CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+}
