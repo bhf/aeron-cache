@@ -10,6 +10,7 @@ import com.bhf.aeroncache.http.handlers.CountersRouteHandlers;
 import com.bhf.aeroncache.http.handlers.HTTPConsumerUtils;
 import com.bhf.aeroncache.http.handlers.HttpRequestParsers;
 import com.bhf.aeroncache.http.handlers.NearCacheRouteHandlers;
+import com.bhf.aeroncache.http.encoding.JsonResponseEncoder;
 import com.bhf.aeroncache.http.responses.GatewayApiInfo;
 import com.bhf.aeroncache.http.responses.GatewayInfo;
 import com.bhf.aeroncache.http.responses.GatewayType;
@@ -54,6 +55,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
 import io.jooby.Context;
 import io.jooby.Jooby;
+import io.jooby.MediaType;
 import io.jooby.Route;
 import io.jooby.RouterOptions;
 import io.jooby.ServerOptions;
@@ -181,6 +183,11 @@ public class HttpApplication extends Jooby {
         // with and without a trailing slash.
         setRouterOptions(new RouterOptions().setIgnoreTrailingSlash(true));
         install(new JacksonModule());
+        // Supersede the Jackson module's databinding encoder for JSON output: the hot, fixed-schema response
+        // records are written straight to a streaming generator (see JsonResponseEncoder), mirroring the
+        // streaming request parse. Registered after the module so it wins the application/json slot; the
+        // module stays installed for its decoder and for the response types the encoder delegates back to it.
+        encoder(MediaType.json, new JsonResponseEncoder(JacksonModule.create()));
         // Jooby's CorsHandler reads the Origin header via valueOrNull(), which throws+catches a
         // MissingValueException - allocating a full stack trace via fillInStackTrace() - on every request
         // that has no Origin header, i.e. essentially all non-browser traffic on the hot cache path. Gate it
