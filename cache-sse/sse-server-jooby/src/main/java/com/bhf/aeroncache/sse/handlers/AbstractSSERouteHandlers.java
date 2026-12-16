@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.sse.handlers;
 
+import com.bhf.aeroncache.encoding.CacheUpdateEventEncoder;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
@@ -16,6 +17,7 @@ import io.jooby.exception.TypeMismatchException;
 import io.opentelemetry.api.trace.Span;
 import lombok.extern.log4j.Log4j2;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -36,6 +38,9 @@ import java.util.function.Consumer;
 @Log4j2
 public abstract class AbstractSSERouteHandlers {
 
+    // The hot per-event push path streams the update straight to JSON bytes (no databinding); the
+    // once-per-subscription ack still databinds via the writer. Both are byte-for-byte what Jackson produced.
+    private static final CacheUpdateEventEncoder eventEncoder = new CacheUpdateEventEncoder(new ObjectMapper());
     private static final ObjectWriter writer = new ObjectMapper().writer();
 
     protected final CacheSubscriptionRequestPublisher subscriptionService;
@@ -141,8 +146,8 @@ public abstract class AbstractSSERouteHandlers {
 
         final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
             try {
-                emitter.send(new ServerSentMessage(writer.writeValueAsBytes(cacheUpdateEvent)).setEvent("message"));
-            } catch (JsonProcessingException e) {
+                emitter.send(new ServerSentMessage(eventEncoder.encode(cacheUpdateEvent)).setEvent("message"));
+            } catch (IOException e) {
                 log.error("Error trying to convert {} update event to JSON", entityLabel, e);
             }
         };
