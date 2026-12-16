@@ -1,0 +1,67 @@
+name: Soak Streaming WS (Jooby)
+
+# TEMPORARY - delete at cutover. The Jooby-gateway variant of soak-streaming-ws.yml: the same one-directional
+# streaming soak, but the in-process websocket edge is ws-server-jooby instead of ws-server-javalin
+# (-PwsGateway=jooby). Lets the migration soak the new Jooby + Netty subscription path - the full matrix of
+# subscription variations over real websockets - without a cutover.
+on:
+  workflow_dispatch:
+    inputs:
+      durationSeconds:
+        description: 'Wall-clock duration to drive rounds for (seconds)'
+        type: string
+        default: '1800'
+      seed:
+        description: 'PRNG seed (blank = random; the resolved seed is recorded for reproduction)'
+        type: string
+        default: ''
+      mutationsPerRound:
+        description: 'Live mutations applied per round'
+        type: string
+        default: '8'
+      includeCounters:
+        description: 'Include counter-cache subscription variants in the matrix'
+        type: boolean
+        default: true
+      includeSynthetic:
+        description: 'Include near-cache synthetic patch generation (warm) variants in the matrix'
+        type: boolean
+        default: true
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      # No Docker/jib needed: the cluster, gateway, WS server and client all run in-process in the test JVM.
+      - name: Run streaming WS soak against the Jooby gateway
+        run: >-
+          ./gradlew :cache-integration:soak:streaming-ws-soak-tests:test
+          -PwsGateway=jooby
+          -PskipIntegrationTests=false
+          -Psoak.durationSeconds=${{ inputs.durationSeconds }}
+          -Psoak.seed=${{ inputs.seed }}
+          -Psoak.mutationsPerRound=${{ inputs.mutationsPerRound }}
+          -Psoak.includeCounters=${{ inputs.includeCounters }}
+          -Psoak.includeSynthetic=${{ inputs.includeSynthetic }}
+
+      - name: Upload soak report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-streaming-ws-jooby-report
+          path: |
+            cache-integration/soak/streaming-ws-soak-tests/build/reports/soak/
+            cache-integration/soak/streaming-ws-soak-tests/build/reports/tests/
+            cache-integration/soak/streaming-ws-soak-tests/build/test-results/
+          if-no-files-found: warn

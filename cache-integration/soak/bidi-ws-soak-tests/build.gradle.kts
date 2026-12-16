@@ -6,14 +6,24 @@ plugins {
     id("java")
 }
 
+// Which websocket gateway edge the soak drives, in-process. Default `javalin` (the live gateway, unchanged);
+// `-PwsGateway=jooby` soaks the new ws-server-jooby module without a cutover. Both expose the same
+// WebsocketApplication entry point, so no test code changes.
+val wsGateway = (project.findProperty("wsGateway") as String?)?.takeIf { it.isNotBlank() } ?: "javalin"
+
 dependencies {
     // Shared soak harness (transport-neutral lifecycle, oracle, report, property helpers) + its api deps
     // (junit, awaitility, aeron, log4j, cache-common, gateway-client).
     testImplementation(project(":cache-integration:soak:soak-common"))
 
-    // Backend the soak drives: the in-process RAFT cluster and the Javalin websocket server edge.
+    // Backend the soak drives: the in-process RAFT cluster and the websocket server edge (selected above).
     testImplementation(project(":cache-cluster"))
-    testImplementation(project(":cache-ws:ws-server-javalin"))
+    testImplementation(project(":cache-ws:ws-server-$wsGateway"))
+    // ws-server-jooby's WebsocketApplication extends io.jooby.Jooby, so referencing it needs Jooby on the
+    // compile classpath (the Javalin gateway's did not extend anything exported). jooby-netty brings core.
+    if (wsGateway == "jooby") {
+        testImplementation(libs.jooby.netty)
+    }
 
     // The bidi protocol message vocabulary (WsOp, Bidi{Client,Server}Message discriminators).
     testImplementation(project(":cache-messages-http"))

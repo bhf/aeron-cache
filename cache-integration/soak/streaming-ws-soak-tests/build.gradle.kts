@@ -6,16 +6,26 @@ plugins {
     id("java")
 }
 
+// Which websocket gateway edge the soak drives, in-process. Default `javalin` (the live gateway, unchanged);
+// `-PwsGateway=jooby` soaks the new ws-server-jooby module without a cutover. Both expose the same
+// WebsocketApplication entry point, so no test code changes.
+val wsGateway = (project.findProperty("wsGateway") as String?)?.takeIf { it.isNotBlank() } ?: "javalin"
+
 dependencies {
     // Shared soak harness + the shared URL-streaming workload/SPI + its api deps (junit, awaitility, aeron,
     // log4j, cache-common, gateway-client).
     testImplementation(project(":cache-integration:soak:soak-common"))
 
-    // Backend: the in-process RAFT cluster, the SBE gateway (mutation path), and the Javalin WS server
-    // (subscription path under test).
+    // Backend: the in-process RAFT cluster, the SBE gateway (mutation path), and the WS server
+    // (subscription path under test, selected above).
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-server"))
-    testImplementation(project(":cache-ws:ws-server-javalin"))
+    testImplementation(project(":cache-ws:ws-server-$wsGateway"))
+    // ws-server-jooby's WebsocketApplication extends io.jooby.Jooby, so referencing it needs Jooby on the
+    // compile classpath (the Javalin gateway's did not extend anything exported). jooby-netty brings core.
+    if (wsGateway == "jooby") {
+        testImplementation(libs.jooby.netty)
+    }
 
     // SubscriptionAck / CacheUpdateEvent payload types used to parse the stream frames.
     testImplementation(project(":cache-messages-http"))
