@@ -198,7 +198,10 @@ public class HttpApplication extends Jooby {
             ctx.setResponseType(PROMO_MICROMETER_CONTENT_TYPE);
             return metricsRegistry.scrape();
         });
-        post(CACHE_API_PREFIX + "bulkops/", counted("bulkOps", HttpApplication::handleBulkOpsRequest));
+        // No trailing slash: Jooby's router will not match a request against a route pattern that ends in
+        // "/" even with ignoreTrailingSlash set, so a registered "bulkops/" 404s every POST (see liveness/
+        // readiness). Registering "bulkops" matches both /bulkops and /bulkops/.
+        post(CACHE_API_PREFIX + "bulkops", counted("bulkOps", HttpApplication::handleBulkOpsRequest));
 
         registerCacheRoutes();
         registerCountersRoutes();

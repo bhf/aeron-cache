@@ -34,7 +34,7 @@ services:
     shm_size: '512m'
     depends_on: [cache]
     volumes:
-      - ../../cache-http/http-server-javalin/build/libs:/opt/gateway:ro
+      - ../../cache-http/http-server-jooby/build/libs:/opt/gateway:ro
     environment:
       CACHE_MODE: SINGLE
       EPHEMERAL_REQUEST_ENDPOINT: cache:8075
@@ -47,7 +47,7 @@ services:
     command:
       - /bin/sh
       - -c
-      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-javalin-*-all.jar | head -1)
+      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-jooby-*-all.jar | head -1)
     networks:
       jepsen:
         ipv4_address: 172.31.0.20

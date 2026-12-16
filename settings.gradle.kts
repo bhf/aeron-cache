@@ -19,7 +19,6 @@ include("cache-cluster")
 include("cache-client")
 include("cache-messages-http")
 
-include("cache-http:http-server-javalin")
 include("cache-http:http-server-jooby")
 include("cache-http:http-fanout")
 include("cache-ws:ws-server-javalin")

@@ -43,7 +43,7 @@ jobs:
         # these locally-built images, so build them into the runner's Docker daemon first.
         run: |
           ./gradlew :cache-cluster:jibDockerBuild \
-                    :cache-http:http-server-javalin:jibDockerBuild \
+                    :cache-http:http-server-jooby:jibDockerBuild \
                     :cache-http:http-clustertools:jibDockerBuild
 
       - name: Capture Cache Data Artifact

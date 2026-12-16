@@ -72,7 +72,7 @@ configure<com.google.cloud.tools.jib.gradle.JibExtension> {
     }
     to {
         val reg = project.findProperty("dockerRegistry")?.toString() ?: ""
-        image = if (reg.isEmpty()) "aeroncache-http-jooby" else "$reg/aeroncache-http-jooby"
+        image = if (reg.isEmpty()) "aeroncache-http" else "$reg/aeroncache-http"
         tags = setOf(project.version.toString(), "latest")
     }
     container {

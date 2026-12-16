@@ -75,7 +75,7 @@ services:
   cache-http-client:
     shm_size: '1gb'
     build:
-      context: cache-http/http-server-javalin
+      context: cache-http/http-server-jooby
       dockerfile: ./Dockerfile
     depends_on:
       - node0

@@ -98,7 +98,7 @@ subprojects {
             // must not drag in the jib image builds that the container-based integration suites require.
             val inProcessOnly = project.path.startsWith(":cache-integration:soak:")
             if (!skipIntegrationTests && jibOnBuild && !inProcessOnly) {
-                dependsOn(":cache-http:http-server-javalin:jibDockerBuild")
+                dependsOn(":cache-http:http-server-jooby:jibDockerBuild")
                 dependsOn(":cache-http:http-clustertools:jibDockerBuild")
                 dependsOn(":cache-sse:sse-server-jooby:jibDockerBuild")
                 dependsOn(":cache-ws:ws-server-javalin:jibDockerBuild")
@@ -186,7 +186,7 @@ val coverableBackendModules = listOf(
     ":cache-spi",
     ":cache-spi-impl:map-cache:map-cache-core",
     ":cache-messages-http",
-    ":cache-http:http-server-javalin",
+    ":cache-http:http-server-jooby",
     ":cache-http:http-fanout",
     ":cache-http:http-clustertools",
     ":cache-ws:ws-server-javalin",

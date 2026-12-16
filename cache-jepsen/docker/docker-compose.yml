@@ -53,7 +53,7 @@ services:
     shm_size: '512m'
     depends_on: [n1, n2, n3]
     volumes:
-      - ../../cache-http/http-server-javalin/build/libs:/opt/gateway:ro
+      - ../../cache-http/http-server-jooby/build/libs:/opt/gateway:ro
     environment:
       CLUSTER_ADDRESSES: n1,n2,n3
       EGRESS_IP: 172.30.0.20
@@ -66,7 +66,7 @@ services:
     command:
       - /bin/sh
       - -c
-      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-javalin-*-all.jar | head -1)
+      - exec java --enable-preview --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED -jar $$(ls /opt/gateway/http-server-jooby-*-all.jar | head -1)
     networks:
       jepsen:
         ipv4_address: 172.30.0.20

@@ -2,7 +2,7 @@
 
 HTTP scatter-gather aggregator for a **multi-cache** deployment.
 
-Several independent cache clusters each sit behind their own `http-server-javalin` gateway. The
+Several independent cache clusters each sit behind their own `http-server-jooby` gateway. The
 caches are **partitioned** — a given `cacheId` lives on exactly one cluster. This module fronts all
 of those gateways with a single HTTP interface that **scatters each admin/observability request to
 every downstream gateway and gathers the responses back into one aggregated result with the same
