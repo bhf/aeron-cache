@@ -31,6 +31,9 @@ dependencies {
     implementation(libs.jooby.netty)
     implementation(libs.jooby.jackson)
 
+    testImplementation(libs.junit)
+    testRuntimeOnly(libs.junit.platform.launcher)
+
     agent("io.opentelemetry.javaagent:opentelemetry-javaagent:2.15.0")
     extension("io.opentelemetry.contrib:opentelemetry-samplers:1.46.0-alpha") {
         isTransitive = false
@@ -51,11 +54,16 @@ val copyExtension = tasks.register<Copy>("copyExtension") {
 
 tasks.test {
     useJUnitPlatform()
+    jvmArgs("--enable-preview")
     jvmArgs("--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED")
     jvmArgs("--add-opens", "java.base/java.util.zip=ALL-UNNAMED")
 }
 
 tasks.compileJava{
+    options.compilerArgs.add("--enable-preview")
+}
+
+tasks.compileTestJava{
     options.compilerArgs.add("--enable-preview")
 }
 
