@@ -48,7 +48,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gateway: [bidi-ws, streaming-ws, sse, http, aeron]
+        # Branch-local narrowing for the http-server-jooby evaluation: only the http gateway is of interest
+        # here (it profiles the Jooby variant via the http-gateway-profiling dependency swap). Do NOT carry
+        # this to main - restore the full gateway list [bidi-ws, streaming-ws, sse, http, aeron] at cutover.
+        gateway: [http]
         backend: [clustered, ephemeral]
     runs-on: ubuntu-latest
     timeout-minutes: 30
