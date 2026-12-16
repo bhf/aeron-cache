@@ -136,7 +136,7 @@ services:
   cache-ws-client:
     shm_size: '1gb'
     build:
-      context: cache-ws/ws-server-javalin
+      context: cache-ws/ws-server-jooby
       dockerfile: ./Dockerfile
     depends_on:
       - node0

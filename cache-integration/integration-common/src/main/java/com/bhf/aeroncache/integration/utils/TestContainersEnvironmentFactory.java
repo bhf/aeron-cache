@@ -210,7 +210,7 @@ public class TestContainersEnvironmentFactory {
                 .withEnv("EGRESS_IP", "172.16.202.5")
                 .withEnv("CACHE_MODE", "RAFT")
                 .withEnv("NEAR_CACHE_ENABLED", Boolean.toString(nearCacheEnabled))
-                .waitingFor(Wait.forHttp("/readiness"));
+                .waitingFor(Wait.forHttp("/readiness/"));
     }
 
     /**
@@ -355,7 +355,7 @@ public class TestContainersEnvironmentFactory {
                 .withEnv("EPHEMERAL_REQUEST_ENDPOINT", "node0:8075")
                 .withEnv("EPHEMERAL_RESPONSE_CONTROL_ENDPOINT", "node0:8076")
                 .withEnv("AERON_IMAGE_LIVENESS_TIMEOUT_SECONDS", "2")
-                .waitingFor(Wait.forHttp("/readiness"));
+                .waitingFor(Wait.forHttp("/readiness/"));
     }
 
     /**

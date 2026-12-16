@@ -21,7 +21,6 @@ include("cache-messages-http")
 
 include("cache-http:http-server-jooby")
 include("cache-http:http-fanout")
-include("cache-ws:ws-server-javalin")
 include("cache-ws:ws-server-jooby")
 include("cache-sse:sse-server-jooby")
 include("cache-aeron-gateway:aeron-gateway-server")

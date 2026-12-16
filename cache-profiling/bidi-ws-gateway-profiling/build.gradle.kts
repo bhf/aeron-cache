@@ -11,7 +11,7 @@ dependencies {
 
     // The gateway under test (its main is forked as a child JVM) and the backend it runs against.
     testImplementation(project(":cache-cluster"))
-    testImplementation(project(":cache-ws:ws-server-javalin"))
+    testImplementation(project(":cache-ws:ws-server-jooby"))
 
     // The bidi protocol vocabulary (WsOp, Bidi{Client,Server}Message discriminators).
     testImplementation(project(":cache-messages-http"))

@@ -13,7 +13,7 @@ dependencies {
     implementation(project(":cache-common"))
     implementation(project(":cache-http:http-server-jooby"))
     implementation(project(":cache-http:http-clustertools"))
-    implementation(project(":cache-ws:ws-server-javalin"))
+    implementation(project(":cache-ws:ws-server-jooby"))
     implementation(project(":cache-sse:sse-server-jooby"))
     implementation(project(":cache-aeron-gateway:aeron-gateway-server"))
     runtimeOnly(project(":cache-spi-impl:map-cache:map-cache-core"))

@@ -83,7 +83,7 @@ jobs:
             :cache-http:http-server-jooby:jib \
             :cache-http:http-fanout:jib \
             :cache-http:http-clustertools:jib \
-            :cache-ws:ws-server-javalin:jib \
+            :cache-ws:ws-server-jooby:jib \
             :cache-sse:sse-server-jooby:jib \
             :cache-aeron-gateway:aeron-gateway-server:jib \
             -Pversion=${{ steps.meta.outputs.version }} \

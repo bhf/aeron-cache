@@ -21,8 +21,8 @@ _Last verified against `main` on 2026-12-02._
 | Gateway | Module | Transport | Interaction | Enabled by | Spec |
 |---------|--------|-----------|-------------|-----------|------|
 | **HTTP REST** | `cache-http/http-server-jooby` | HTTP/1.1 | Request/response | Always on (monolith) | `cache-http/openapi.yml`, `cache-http/counters-openapi.yml` |
-| **WS — streaming** (connect-URL, uni-directional) | `cache-ws/ws-server-javalin` | WebSocket | Server→client stream | `WEBSOCKET_GATEWAY_ENABLED=true` | `cache-ws/ws-openapi.yaml`, `cache-ws/counters-ws-openapi.yaml` |
-| **WS — bidi** (`/api/ws/v1/bidi`) | `cache-ws/ws-server-javalin` | WebSocket | Full duplex (cmd + stream) | part of the WS gateway | `cache-ws/bidi-ws-openapi.yaml` |
+| **WS — streaming** (connect-URL, uni-directional) | `cache-ws/ws-server-jooby` | WebSocket | Server→client stream | `WEBSOCKET_GATEWAY_ENABLED=true` | `cache-ws/ws-openapi.yaml`, `cache-ws/counters-ws-openapi.yaml` |
+| **WS — bidi** (`/api/ws/v1/bidi`) | `cache-ws/ws-server-jooby` | WebSocket | Full duplex (cmd + stream) | part of the WS gateway | `cache-ws/bidi-ws-openapi.yaml` |
 | **SSE — streaming** | `cache-sse/sse-server-jooby` | SSE (HTTP) | Server→client stream | `SSE_GATEWAY_ENABLED=true` | `cache-sse/sse-openapi.yaml`, `cache-sse/counters-sse-openapi.yaml` |
 | **Aeron SBE gateway** | `cache-aeron-gateway/aeron-gateway-server` | Aeron (UDP/IPC) + SBE | Full duplex (cmd + stream) | `AERON_GATEWAY_ENABLED=false` | `cache-aeron-gateway/.../sbe/gateway-schema.xml` |
 | **HTTP Fanout** | `cache-http/http-fanout` | HTTP/1.1 | Request/response, multi-cluster aggregation | deployment | _(none)_ |
