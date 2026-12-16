@@ -18,6 +18,7 @@ import com.bhf.aeroncache.ws.bidi.messages.WsOp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -168,6 +169,33 @@ class BidiMessageCodecTest {
         // Assert
         assertEquals(1, subscribe.caches().size());
         assertNull(subscribe.caches().get(0).mode());
+    }
+
+    @Test
+    void shouldParseFromBytesIdenticallyToString() {
+        // Arrange - a value with multibyte UTF-8 characters, to prove the byte parser decodes them correctly.
+        var json = """
+                {"type":"command","op":"ADD_CACHE_ENTRY","correlationId":"c1","cacheId":"7",
+                 "key":"naïve","value":"café ☕","ttl":5000}""";
+
+        // Act
+        var fromString = codec.parse(json);
+        var fromBytes = codec.parse(json.getBytes(StandardCharsets.UTF_8));
+
+        // Assert - records compare by value, so identical decoding means equal frames.
+        assertEquals(fromString, fromBytes);
+        var command = assertInstanceOf(BidiCommand.class, fromBytes);
+        assertEquals("naïve", command.key());
+        assertEquals("café ☕", command.value());
+    }
+
+    @Test
+    void shouldRejectMalformedBytes() {
+        // Arrange
+        var bytes = "{not json".getBytes(StandardCharsets.UTF_8);
+
+        // Act / Assert
+        assertThrows(BidiProtocolException.class, () -> codec.parse(bytes));
     }
 
     @Test
