@@ -181,12 +181,34 @@ public class HttpApplication extends Jooby {
         // with and without a trailing slash.
         setRouterOptions(new RouterOptions().setIgnoreTrailingSlash(true));
         install(new JacksonModule());
-        use(new CorsHandler(new Cors().setOrigin(CorsUtils.getAllowedOrigins("http://localhost:3000",
+        // Jooby's CorsHandler reads the Origin header via valueOrNull(), which throws+catches a
+        // MissingValueException - allocating a full stack trace via fillInStackTrace() - on every request
+        // that has no Origin header, i.e. essentially all non-browser traffic on the hot cache path. Gate it
+        // on a cheap, non-throwing isPresent() check (isMissing() is just `instanceof MissingValue`) so only
+        // genuine cross-origin requests enter the handler. OPTIONS still enters it so preflight is handled.
+        // setRoute must delegate to the CorsHandler: that hook marks routes httpOptions=true, which is what
+        // makes Jooby register them under OPTIONS so preflight requests reach the handler at all.
+        CorsHandler corsHandler = new CorsHandler(new Cors().setOrigin(CorsUtils.getAllowedOrigins(
+                "http://localhost:3000",
                 "http://localhost:3001",
                 "http://localhost:3002",
                 "http://localhost:3003",
                 "http://localhost:3004",
-                "http://localhost:3005", "http://localhost"))));
+                "http://localhost:3005", "http://localhost")));
+        use(new Route.Filter() {
+            @Override
+            public Route.Handler apply(Route.Handler next) {
+                Route.Handler withCors = corsHandler.apply(next);
+                return ctx -> (ctx.header("Origin").isPresent() || ctx.getMethod().equalsIgnoreCase("OPTIONS"))
+                        ? withCors.apply(ctx)
+                        : next.apply(ctx);
+            }
+
+            @Override
+            public void setRoute(Route route) {
+                corsHandler.setRoute(route);
+            }
+        });
 
         get(LIVENESS, HttpApplication::handleGetLiveness);
         get(GATEWAY_INFO, ctx -> gatewayInfo());
