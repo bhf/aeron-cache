@@ -40,6 +40,13 @@ on:
         description: 'Include near-cache synthetic patch generation (warm) variants in the streaming matrix'
         type: boolean
         default: true
+      nearCacheEnabled:
+        description: 'Near caching on the WS edge. On (default) exercises the streaming phase synthetic-patch
+          coverage, but the command/oracle phase then reads through the near cache (no cluster read-through),
+          racing a fresh read against the async prime. For a clean command-focused run set this false together
+          with includeSynthetic=false.'
+        type: boolean
+        default: true
 
 jobs:
   soak:
@@ -67,6 +74,7 @@ jobs:
           -Psoak.mutationsPerRound=${{ inputs.mutationsPerRound }}
           -Psoak.includeCounters=${{ inputs.includeCounters }}
           -Psoak.includeSynthetic=${{ inputs.includeSynthetic }}
+          -Psoak.nearCacheEnabled=${{ inputs.nearCacheEnabled }}
 
       - name: Upload soak report
         if: always()
