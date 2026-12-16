@@ -45,6 +45,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
 import com.bhf.aeroncache.ws.encoding.WsJsonEncoder;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jooby.Body;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
 import io.jooby.WebSocketConfigurer;
@@ -137,7 +138,10 @@ public class BidiWsRouteHandler {
         var session = sessions.computeIfAbsent(sessionId, id -> new BidiSession(ws, id));
         BidiClientMessage message;
         try {
-            message = codec.parse(frame.value());
+            // Decode straight from the frame's UTF-8 bytes when the transport exposes them (it does: Jooby's
+            // websocket message is a byte-array Body), avoiding a per-frame String; fall back to the text
+            // value if a future transport does not.
+            message = frame instanceof Body body ? codec.parse(body.bytes()) : codec.parse(frame.value());
         } catch (BidiProtocolException e) {
             log.warn("Rejecting malformed BIDI frame on sessionId {}: {}", sessionId, e.getMessage());
             session.send(BidiError.of(null, CacheOperationStatus.ERROR, e.getMessage()));

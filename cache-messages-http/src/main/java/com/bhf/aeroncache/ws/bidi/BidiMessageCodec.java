@@ -68,63 +68,91 @@ public class BidiMessageCodec {
      */
     public BidiClientMessage parse(String json) {
         try (JsonParser p = FACTORY.createParser(json)) {
-            if (p.nextToken() != JsonToken.START_OBJECT) {
-                throw new BidiProtocolException("Frame is not a JSON object");
-            }
-
-            String type = null;
-            String correlationId = null;
-            String cacheId = null;
-            String key = null;
-            String value = null;
-            String opName = null;
-            long ttl = 0;
-            long counterValue = 0;
-            boolean counters = false;
-            boolean sendSnapshot = false;
-            List<BidiSubscribe.CacheSelector> caches = null;
-            List<CacheOperationRequest> operations = null;
-
-            while (p.nextToken() != JsonToken.END_OBJECT) {
-                String field = p.currentName();
-                p.nextToken();
-                switch (field) {
-                    case "type" -> type = readString(p);
-                    case "correlationId" -> correlationId = readString(p);
-                    case "op" -> opName = readString(p);
-                    case "cacheId" -> cacheId = readString(p);
-                    case "key" -> key = readString(p);
-                    case "value" -> value = readString(p);
-                    case "ttl" -> ttl = readLong(p);
-                    case "counterValue" -> counterValue = readLong(p);
-                    case "counters" -> counters = readBoolean(p);
-                    case "sendSnapshot" -> sendSnapshot = readBoolean(p);
-                    case "caches" -> caches = readSelectors(p);
-                    case "operations" -> operations = readOperations(p);
-                    // Unknown fields are ignored, matching the lenient databinding this replaces.
-                    default -> p.skipChildren();
-                }
-            }
-
-            if (type == null) {
-                throw new BidiProtocolException("Frame missing 'type' field");
-            }
-            return switch (type) {
-                case BidiClientMessage.COMMAND ->
-                        new BidiCommand(correlationId, parseOp(opName), cacheId, key, value, ttl, counterValue);
-                case BidiClientMessage.SUBSCRIBE ->
-                        new BidiSubscribe(correlationId, counters, sendSnapshot, caches);
-                case BidiClientMessage.UNSUBSCRIBE ->
-                        new BidiUnsubscribe(correlationId, counters, cacheId);
-                case BidiClientMessage.BULK ->
-                        new BidiBulk(correlationId, operations);
-                default -> throw new BidiProtocolException("Unknown frame type '" + type + "'");
-            };
+            return decode(p);
         } catch (BidiProtocolException e) {
             throw e;
         } catch (IOException | RuntimeException e) {
             throw new BidiProtocolException("Malformed JSON frame", e);
         }
+    }
+
+    /**
+     * Decode an inbound client frame straight from its raw UTF-8 bytes, skipping the intermediate
+     * {@code String}.
+     *
+     * <p>Jackson's {@link JsonParser} reads UTF-8 bytes natively (with JSON-spec encoding auto-detection), so
+     * this avoids materialising the whole frame as a {@code String} on the websocket read path while decoding
+     * identically to {@link #parse(String)} - the websocket handler hands the frame's bytes straight through
+     * when the transport exposes them.</p>
+     *
+     * @param json the raw JSON bytes received on the websocket.
+     * @return the decoded frame.
+     * @throws BidiProtocolException if the JSON is malformed, the {@code type} is missing/unknown, or an
+     *                               {@code op} is unknown.
+     */
+    public BidiClientMessage parse(byte[] json) {
+        try (JsonParser p = FACTORY.createParser(json)) {
+            return decode(p);
+        } catch (BidiProtocolException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw new BidiProtocolException("Malformed JSON frame", e);
+        }
+    }
+
+    private static BidiClientMessage decode(JsonParser p) throws IOException {
+        if (p.nextToken() != JsonToken.START_OBJECT) {
+            throw new BidiProtocolException("Frame is not a JSON object");
+        }
+
+        String type = null;
+        String correlationId = null;
+        String cacheId = null;
+        String key = null;
+        String value = null;
+        String opName = null;
+        long ttl = 0;
+        long counterValue = 0;
+        boolean counters = false;
+        boolean sendSnapshot = false;
+        List<BidiSubscribe.CacheSelector> caches = null;
+        List<CacheOperationRequest> operations = null;
+
+        while (p.nextToken() != JsonToken.END_OBJECT) {
+            String field = p.currentName();
+            p.nextToken();
+            switch (field) {
+                case "type" -> type = readString(p);
+                case "correlationId" -> correlationId = readString(p);
+                case "op" -> opName = readString(p);
+                case "cacheId" -> cacheId = readString(p);
+                case "key" -> key = readString(p);
+                case "value" -> value = readString(p);
+                case "ttl" -> ttl = readLong(p);
+                case "counterValue" -> counterValue = readLong(p);
+                case "counters" -> counters = readBoolean(p);
+                case "sendSnapshot" -> sendSnapshot = readBoolean(p);
+                case "caches" -> caches = readSelectors(p);
+                case "operations" -> operations = readOperations(p);
+                // Unknown fields are ignored, matching the lenient databinding this replaces.
+                default -> p.skipChildren();
+            }
+        }
+
+        if (type == null) {
+            throw new BidiProtocolException("Frame missing 'type' field");
+        }
+        return switch (type) {
+            case BidiClientMessage.COMMAND ->
+                    new BidiCommand(correlationId, parseOp(opName), cacheId, key, value, ttl, counterValue);
+            case BidiClientMessage.SUBSCRIBE ->
+                    new BidiSubscribe(correlationId, counters, sendSnapshot, caches);
+            case BidiClientMessage.UNSUBSCRIBE ->
+                    new BidiUnsubscribe(correlationId, counters, cacheId);
+            case BidiClientMessage.BULK ->
+                    new BidiBulk(correlationId, operations);
+            default -> throw new BidiProtocolException("Unknown frame type '" + type + "'");
+        };
     }
 
     /**
