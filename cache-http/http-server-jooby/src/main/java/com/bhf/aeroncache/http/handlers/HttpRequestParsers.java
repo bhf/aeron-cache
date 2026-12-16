@@ -33,10 +33,11 @@ import java.util.List;
  *
  * <p>All parsers share one {@link JsonFactory} configured with a lock-free {@link JsonRecyclerPools}
  * recycler pool, so the parser's internal read buffers are recycled across requests and across the Jooby
- * worker threads that call in here. The parsers are tolerant of field order and ignore unknown fields;
- * they reject a structured value (object/array) where a scalar is expected, matching the databind contract
- * that these fields are scalars. On malformed input they throw {@link IOException}, so the callers' existing
- * catch blocks still map a bad body to a 400.</p>
+ * worker threads that call in here. The parsers are tolerant of field order but, matching the databind
+ * default ({@code FAIL_ON_UNKNOWN_PROPERTIES}) they replace, reject an unknown field; they also reject a
+ * structured value (object/array) where a scalar is expected. On any such malformed input they throw
+ * {@link IOException}, so the callers' existing catch blocks map a bad body to a 400, which the HTTP
+ * contract tests assert.</p>
  */
 public final class HttpRequestParsers {
 
@@ -57,7 +58,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "key" -> key = readString(p);
                     case "value" -> value = readString(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new PutItemRequest(key, value);
@@ -76,7 +77,7 @@ public final class HttpRequestParsers {
                     case "key" -> key = readString(p);
                     case "value" -> value = readString(p);
                     case "ttl" -> ttl = readLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new PutTimedItemRequest(key, value, ttl);
@@ -92,7 +93,7 @@ public final class HttpRequestParsers {
                 if ("value".equals(field)) {
                     value = readString(p);
                 } else {
-                    p.skipChildren();
+                    throw new IOException("Unknown field: " + field);
                 }
             }
             return new PatchItemRequest(value);
@@ -109,7 +110,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "key" -> key = readString(p);
                     case "value" -> value = readBoxedLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new PutCounterRequest(key, value);
@@ -128,7 +129,7 @@ public final class HttpRequestParsers {
                     case "key" -> key = readString(p);
                     case "value" -> value = readBoxedLong(p);
                     case "ttl" -> ttl = readLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new PutTimedCounterRequest(key, value, ttl);
@@ -145,7 +146,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "key" -> key = readString(p);
                     case "amount" -> amount = readBoxedLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new IncrementCounterRequest(key, amount);
@@ -162,7 +163,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "key" -> key = readString(p);
                     case "amount" -> amount = readBoxedLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new DecrementCounterRequest(key, amount);
@@ -179,7 +180,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "key" -> key = readString(p);
                     case "value" -> value = readBoxedLong(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new SetCounterRequest(key, value);
@@ -196,7 +197,7 @@ public final class HttpRequestParsers {
                 switch (field) {
                     case "requestId" -> requestId = readString(p);
                     case "operations" -> operations = parseOperations(p);
-                    default -> p.skipChildren();
+                    default -> throw new IOException("Unknown field: " + field);
                 }
             }
             return new BulkCacheOpsRequest(requestId, operations == null ? List.of() : operations);
@@ -243,7 +244,7 @@ public final class HttpRequestParsers {
                 case "cacheId" -> cacheId = readString(p);
                 case "key" -> key = readString(p);
                 case "value" -> value = readString(p);
-                default -> p.skipChildren();
+                default -> throw new IOException("Unknown field: " + field);
             }
         }
         return new CacheOperationRequest(operationType, ttl, counterValue, requestId, cacheId, key, value);

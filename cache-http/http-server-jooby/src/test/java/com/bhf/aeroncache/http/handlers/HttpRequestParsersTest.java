@@ -116,15 +116,35 @@ class HttpRequestParsersTest {
     }
 
     @Test
-    void toleratesFieldOrderAndUnknownFields() throws Exception {
-        // Arrange: fields reordered and an extra field the schema does not declare.
-        var json = "{\"value\":\"v\",\"unexpected\":123,\"key\":\"k\"}";
+    void toleratesFieldOrder() throws Exception {
+        // Arrange: the declared fields in a different order than the record.
+        var json = "{\"value\":\"v\",\"key\":\"k\"}";
 
         // Act
         var streamed = HttpRequestParsers.parsePutItem(body(json));
 
         // Assert
         assertEquals(new PutItemRequest("k", "v"), streamed);
+    }
+
+    @Test
+    void rejectsUnknownFieldLikeDatabinding() {
+        // Arrange: a body whose only field is unknown, as the HTTP contract tests send to assert a 400.
+        // Jackson databinding (FAIL_ON_UNKNOWN_PROPERTIES) rejected these; the parser must too, so the
+        // handler maps it to a 400 rather than accepting an all-null record (or hanging on a null key).
+        var json = "{\"wrongFieldName\":1}";
+
+        // Act + Assert
+        assertThrows(Exception.class, () -> HttpRequestParsers.parsePutItem(body(json)));
+    }
+
+    @Test
+    void rejectsUnknownFieldInBulkOps() {
+        // Arrange
+        var json = "{\"wrongFieldName\":1}";
+
+        // Act + Assert
+        assertThrows(Exception.class, () -> HttpRequestParsers.parseBulkCacheOps(body(json)));
     }
 
     @Test
