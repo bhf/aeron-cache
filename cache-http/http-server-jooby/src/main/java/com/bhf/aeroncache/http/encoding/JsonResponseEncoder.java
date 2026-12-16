@@ -17,12 +17,13 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.fasterxml.jackson.core.JsonEncoding;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.util.ByteArrayBuilder;
+import com.fasterxml.jackson.core.StreamWriteFeature;
 import com.fasterxml.jackson.core.util.JsonRecyclerPools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jooby.Context;
 import io.jooby.MediaType;
 import io.jooby.MessageEncoder;
+import io.jooby.output.BufferedOutput;
 import io.jooby.output.Output;
 import io.jooby.output.OutputFactory;
 
@@ -49,8 +50,11 @@ import java.io.IOException;
  */
 public final class JsonResponseEncoder implements MessageEncoder {
 
+    // AUTO_CLOSE_TARGET is disabled so closing the generator flushes its bytes into the output buffer
+    // without closing the buffer's stream (which the Jooby send pipeline still owns).
     private static final JsonFactory GEN_FACTORY = JsonFactory.builder()
             .recyclerPool(JsonRecyclerPools.newLockFreePool())
+            .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
             .build();
 
     private final ObjectMapper fallback;
@@ -62,27 +66,49 @@ public final class JsonResponseEncoder implements MessageEncoder {
     @Override
     public Output encode(Context ctx, Object value) throws Exception {
         ctx.setDefaultResponseType(MediaType.json);
-        OutputFactory outputs = ctx.getOutputFactory();
-        byte[] streamed = toJsonBytes(value);
-        return outputs.wrap(streamed != null ? streamed : fallback.writeValueAsBytes(value));
+        return encode(ctx.getOutputFactory(), value, fallback);
     }
 
     /**
-     * Serialise a known hot response record to UTF-8 JSON bytes, or return {@code null} when the value is
-     * not one this encoder handles (the caller then falls back to databinding). Package-visible for the
-     * parity test.
+     * Encode a response to JSON. A hot, fixed-schema record is written straight into a buffer from the
+     * output factory via a streaming generator - no intermediate byte[] and no databinding; the buffer is
+     * returned for the send pipeline to flush and release. Anything else is databound by the fallback
+     * mapper and wrapped. Package-visible and taking the {@link OutputFactory} directly so the parity test
+     * can drive the real buffer path without a {@link Context}.
      */
-    static byte[] toJsonBytes(Object value) throws IOException {
-        ByteArrayBuilder bytes = new ByteArrayBuilder();
-        try (JsonGenerator gen = GEN_FACTORY.createGenerator(bytes, JsonEncoding.UTF8)) {
-            if (!writeKnown(gen, value)) {
-                return null;
-            }
+    static Output encode(OutputFactory outputs, Object value, ObjectMapper fallback) throws IOException {
+        if (!isStreamable(value)) {
+            return outputs.wrap(fallback.writeValueAsBytes(value));
         }
-        return bytes.toByteArray();
+        BufferedOutput out = outputs.allocate();
+        try (JsonGenerator gen = GEN_FACTORY.createGenerator(out.asOutputStream(), JsonEncoding.UTF8)) {
+            writeKnown(gen, value);
+        }
+        return out;
     }
 
-    private static boolean writeKnown(JsonGenerator g, Object value) throws IOException {
+    /**
+     * Whether {@link #writeKnown} handles this type. Gates the buffer allocation so an unhandled type never
+     * allocates (and would then have to leak or release) a pooled output buffer - it takes the wrap path
+     * instead. Kept in step with {@link #writeKnown} by the parity test, which covers every type here.
+     */
+    private static boolean isStreamable(Object v) {
+        return v instanceof GetItemResponse
+                || v instanceof PutItemResponse
+                || v instanceof PatchItemResponse
+                || v instanceof DeleteItemResponse
+                || v instanceof CancelItemRemovalResponse
+                || v instanceof CreateCacheResponse
+                || v instanceof DeleteCacheResponse
+                || v instanceof ClearCacheResponse
+                || v instanceof GetCounterResponse
+                || v instanceof IncrementCounterResponse
+                || v instanceof DecrementCounterResponse
+                || v instanceof SetCounterResponse
+                || v instanceof RequestErrorResponse;
+    }
+
+    private static void writeKnown(JsonGenerator g, Object value) throws IOException {
         switch (value) {
             case GetItemResponse r -> {
                 g.writeStartObject();
@@ -177,11 +203,9 @@ public final class JsonResponseEncoder implements MessageEncoder {
                 status(g, r.operationStatus());
                 g.writeEndObject();
             }
-            default -> {
-                return false;
-            }
+            default -> throw new IllegalStateException(
+                    "Not a streamable response type: " + value.getClass().getName());
         }
-        return true;
     }
 
     /** Write a string field, or {@code "name":null} when the value is null, as databinding would. */
