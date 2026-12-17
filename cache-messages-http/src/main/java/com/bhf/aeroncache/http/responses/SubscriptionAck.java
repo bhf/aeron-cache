@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.http.responses;
 
+import com.dslplatform.json.CompiledJson;
+
 import java.util.List;
 
 /**
@@ -15,6 +17,7 @@ import java.util.List;
  * @param cacheIds the caches the subscription now covers.
  * @param requestId the request id associated with the subscription.
  */
+@CompiledJson
 public record SubscriptionAck(String type, List<String> cacheIds, String requestId) {
 
     /** The {@code type} discriminator value for a subscription-confirmed ack frame. */

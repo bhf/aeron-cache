@@ -1,13 +1,13 @@
 package com.bhf.aeroncache.ws.handlers;
 
+import com.bhf.aeroncache.encoding.StreamCodec;
+import com.bhf.aeroncache.encoding.StreamCodecs;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.ws.application.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.ws.application.WebsocketApplication;
-import com.bhf.aeroncache.ws.encoding.WsJsonEncoder;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jooby.Context;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
@@ -37,7 +37,9 @@ public abstract class AbstractWsRouteHandlers {
     /** The session id is generated on connect and carried on the websocket as this attribute. */
     static final String SESSION_ID = "sessionId";
 
-    private static final WsJsonEncoder ENCODER = new WsJsonEncoder(new ObjectMapper());
+    // The streaming edge only ever pushes the two frames the StreamCodec covers; the implementation (dsl-json by
+    // default, or jackson) is chosen once from STREAM_JSON_IMPL for the allocation A/B.
+    private static final StreamCodec CODEC = StreamCodecs.fromEnv();
 
     protected final CacheSubscriptionRequestPublisher subscriptionService;
     protected final boolean allowPatch;
@@ -166,7 +168,7 @@ public abstract class AbstractWsRouteHandlers {
      */
     private static void send(WebSocket ws, Object frame) {
         try {
-            ws.send(ENCODER.encode(frame), (socket, cause) -> {
+            ws.send(encode(frame), (socket, cause) -> {
                 if (cause != null) {
                     log.warn("Async send failed for ws sessionId {}", socket.attribute(SESSION_ID), cause);
                 }
@@ -174,6 +176,16 @@ public abstract class AbstractWsRouteHandlers {
         } catch (Exception e) {
             log.warn("Failed to encode frame for ws sessionId {}", sessionId(ws), e);
         }
+    }
+
+    private static byte[] encode(Object frame) {
+        if (frame instanceof CacheUpdateEvent<?> event) {
+            return CODEC.encode(event);
+        }
+        if (frame instanceof SubscriptionAck ack) {
+            return CODEC.encode(ack);
+        }
+        throw new IllegalStateException("Not a streamable websocket frame: " + frame.getClass().getName());
     }
 
     private void onParseError(WebSocket ws) {

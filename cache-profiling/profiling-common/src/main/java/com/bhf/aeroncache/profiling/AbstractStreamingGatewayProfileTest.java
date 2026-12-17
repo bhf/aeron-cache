@@ -59,11 +59,15 @@ public abstract class AbstractStreamingGatewayProfileTest {
         // to N connections on the gateway's (single-writer) egress path without changing the write load, which is
         // the knob for profiling read fan-out. Default 1 keeps the historical one-subscriber-per-cache behaviour.
         var subscribersPerCache = ProfileProps.intProp("profile.subscribersPerCache", 1);
+        // Mirror the gateway's runtime default (dsl-json); pass -Pprofile.streamJsonImpl=jackson to profile the
+        // original streaming-Jackson path for the A/B comparison. Covers both the streaming-WS and SSE gateways.
+        var streamJsonImpl = ProfileProps.str("profile.streamJsonImpl", "dsljson");
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so every component shares the external media driver");
 
-        var jfr = Path.of("build", "reports", "profiling", gatewayName() + "-" + backendName + ".jfr").toAbsolutePath();
+        var jfr = Path.of("build", "reports", "profiling",
+                gatewayName() + "-" + backendName + "-" + streamJsonImpl + ".jfr").toAbsolutePath();
         var profiler = new AsyncProfilerControl(asprof, allocInterval);
 
         ExternalMediaDriver mediaDriver = null;
@@ -90,6 +94,9 @@ public abstract class AbstractStreamingGatewayProfileTest {
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
             gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            // Select the gateway's streaming JSON codec (jackson | dsljson) for the allocation A/B.
+            gatewayEnv.put("STREAM_JSON_IMPL", streamJsonImpl);
+            log.info("Profiling {} gateway with STREAM_JSON_IMPL={}", gatewayName(), streamJsonImpl);
             gateway = GatewayLauncher.launch(gatewayMainClass(), gatewayPort(), gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
@@ -131,7 +138,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
             }
 
             new ProfileReport(gatewayName(), backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    Map.of("subscribersPerCache", subscribersPerCache))
+                    Map.of("subscribersPerCache", subscribersPerCache, "streamJsonImpl", streamJsonImpl))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             opened.forEach(CloseHelper::quietClose);
