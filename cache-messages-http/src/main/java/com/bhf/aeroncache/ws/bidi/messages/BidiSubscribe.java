@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
+import com.dslplatform.json.CompiledJson;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.util.List;
@@ -31,6 +32,7 @@ public record BidiSubscribe(String correlationId,
      * @param mode    the subscription mode; {@code null} is treated as {@link SubscriptionMode#FULL}.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
+    @CompiledJson
     public record CacheSelector(String cacheId, String key, SubscriptionMode mode) {
     }
 }

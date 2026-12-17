@@ -38,6 +38,10 @@ on:
         description: 'Reading clients subscribed to each cache (streaming-ws/sse only; fans each write out to N connections)'
         type: string
         default: '1'
+      gateways:
+        description: 'JSON array of gateways to profile (narrow it to e.g. ["bidi-ws"] for a focused A/B run)'
+        type: string
+        default: '["bidi-ws", "streaming-ws", "sse", "http", "aeron"]'
 
 env:
   # 4.x is required for JDK 25: async-profiler 3.0 SIGSEGVs the target JVM on attach under JDK 25.
@@ -48,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gateway: [bidi-ws, streaming-ws, sse, http, aeron]
+        gateway: ${{ fromJSON(inputs.gateways) }}
         backend: [clustered, ephemeral]
     runs-on: ubuntu-latest
     timeout-minutes: 30

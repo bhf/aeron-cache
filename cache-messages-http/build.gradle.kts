@@ -7,6 +7,8 @@ dependencies {
     implementation(project(":cache-spi"))
     implementation(project(":cache-common"))
     implementation(libs.jackson.core)
+    implementation(libs.dsl.json)
+    annotationProcessor(libs.dsl.json)
 }
 
 tasks.test {

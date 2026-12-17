@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
+import com.dslplatform.json.CompiledJson;
+
 import java.util.List;
 
 /**
@@ -14,6 +16,7 @@ import java.util.List;
  * @param correlationId the correlation id echoed from the subscribe request.
  * @param cacheIds      the caches the subscription now covers.
  */
+@CompiledJson
 public record BidiSubscribeAck(String type,
                                String correlationId,
                                List<String> cacheIds) implements BidiServerMessage {

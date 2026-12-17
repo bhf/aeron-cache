@@ -63,6 +63,7 @@ tasks.test {
         "profile.keySpace",
         "profile.valueSizeBytes",
         "profile.mutationsPerSecond",
+        "profile.bidiJsonImpl",
         "aeron.cache.term.length"
     ).forEach { prop -> profileProp(prop)?.let { systemProperty(prop, it) } }
 

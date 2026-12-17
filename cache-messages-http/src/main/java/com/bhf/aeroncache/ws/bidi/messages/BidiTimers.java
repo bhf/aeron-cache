@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.dslplatform.json.CompiledJson;
 
 import java.util.List;
 
@@ -17,6 +18,7 @@ import java.util.List;
  * @param timers        the timer records in this batch.
  * @param endOfBatch    {@code true} when this is the final batch for the request.
  */
+@CompiledJson
 public record BidiTimers(String type,
                          String correlationId,
                          CacheOperationStatus status,
@@ -31,6 +33,7 @@ public record BidiTimers(String type,
      * @param key       the key that will be removed.
      * @param deadline  the epoch time (millis) at which the removal is scheduled to fire.
      */
+    @CompiledJson
     public record TimerEntry(String timerType, String cacheId, String key, long deadline) {
     }
 
