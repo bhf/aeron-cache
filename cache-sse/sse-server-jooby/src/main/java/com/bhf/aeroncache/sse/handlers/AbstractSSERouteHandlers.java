@@ -1,15 +1,13 @@
 package com.bhf.aeroncache.sse.handlers;
 
-import com.bhf.aeroncache.encoding.CacheUpdateEventEncoder;
+import com.bhf.aeroncache.encoding.StreamCodec;
+import com.bhf.aeroncache.encoding.StreamCodecs;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.sse.application.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.sse.application.SSEApplication;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectWriter;
 import io.jooby.Context;
 import io.jooby.ServerSentEmitter;
 import io.jooby.ServerSentMessage;
@@ -17,7 +15,6 @@ import io.jooby.exception.TypeMismatchException;
 import io.opentelemetry.api.trace.Span;
 import lombok.extern.log4j.Log4j2;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -38,10 +35,10 @@ import java.util.function.Consumer;
 @Log4j2
 public abstract class AbstractSSERouteHandlers {
 
-    // The hot per-event push path streams the update straight to JSON bytes (no databinding); the
-    // once-per-subscription ack still databinds via the writer. Both are byte-for-byte what Jackson produced.
-    private static final CacheUpdateEventEncoder eventEncoder = new CacheUpdateEventEncoder(new ObjectMapper());
-    private static final ObjectWriter writer = new ObjectMapper().writer();
+    // Both pushed frames (the hot per-event update and the once-per-subscription ack) go through the StreamCodec;
+    // the implementation (dsl-json by default, or jackson) is chosen once from STREAM_JSON_IMPL for the allocation
+    // A/B. Both arms are byte-for-byte what Jackson produced.
+    private static final StreamCodec CODEC = StreamCodecs.fromEnv();
 
     protected final CacheSubscriptionRequestPublisher subscriptionService;
     protected final boolean allowPatch;
@@ -146,8 +143,8 @@ public abstract class AbstractSSERouteHandlers {
 
         final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
             try {
-                emitter.send(new ServerSentMessage(eventEncoder.encode(cacheUpdateEvent)).setEvent("message"));
-            } catch (IOException e) {
+                emitter.send(new ServerSentMessage(CODEC.encode(cacheUpdateEvent)).setEvent("message"));
+            } catch (Exception e) {
                 log.error("Error trying to convert {} update event to JSON", entityLabel, e);
             }
         };
@@ -174,9 +171,9 @@ public abstract class AbstractSSERouteHandlers {
     private Runnable subscriptionAck(ServerSentEmitter emitter, List<String> caches, String requestId) {
         return () -> {
             try {
-                emitter.send(new ServerSentMessage(writer.writeValueAsBytes(SubscriptionAck.of(caches, requestId)))
+                emitter.send(new ServerSentMessage(CODEC.encode(SubscriptionAck.of(caches, requestId)))
                         .setEvent(SubscriptionAck.SUBSCRIBED));
-            } catch (JsonProcessingException e) {
+            } catch (Exception e) {
                 log.error("Error trying to convert subscription ack to JSON", e);
             }
         };
