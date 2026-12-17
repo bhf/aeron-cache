@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.dslplatform.json.CompiledJson;
 
 /**
  * An error correlated to a client frame.
@@ -13,6 +14,7 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
  * @param status        the error status.
  * @param message       a human readable error message.
  */
+@CompiledJson
 public record BidiError(String type,
                         String correlationId,
                         CacheOperationStatus status,

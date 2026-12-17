@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.dslplatform.json.CompiledJson;
 
 import java.util.Map;
 
@@ -19,6 +20,7 @@ import java.util.Map;
  * @param items         the key/value pairs in this batch (may be empty on a terminal frame).
  * @param endOfBatch    {@code true} when this is the final batch for the request.
  */
+@CompiledJson
 public record BidiEntries(String type,
                           String correlationId,
                           CacheOperationStatus status,

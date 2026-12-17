@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.dslplatform.json.CompiledJson;
 
 import java.util.List;
 
@@ -16,6 +17,7 @@ import java.util.List;
  * @param stats         the stats records in this batch.
  * @param endOfBatch    {@code true} when this is the final batch for the request.
  */
+@CompiledJson
 public record BidiStats(String type,
                         String correlationId,
                         CacheOperationStatus status,
@@ -31,6 +33,7 @@ public record BidiStats(String type,
      * @param clearedCount the number of clear operations over the cache's lifetime.
      * @param size         the current number of entries.
      */
+    @CompiledJson
     public record StatEntry(String cacheId, long addedCount, long removedCount, long clearedCount, long size) {
     }
 

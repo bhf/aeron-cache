@@ -48,12 +48,16 @@ class BidiWsGatewayProfileTest {
         var keySpace = ProfileProps.intProp("profile.keySpace", 256);
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var mutationsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
+        // Mirror the gateway's runtime default (dsl-json); pass -Pprofile.bidiJsonImpl=jackson to profile the
+        // original streaming-Jackson path for the A/B comparison.
+        var bidiJsonImpl = ProfileProps.str("profile.bidiJsonImpl", "dsljson");
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so the shared external media driver and the "
                 + "gateway agree on a directory");
 
-        var jfr = Path.of("build", "reports", "profiling", "bidi-ws-" + backendName + ".jfr").toAbsolutePath();
+        var jfr = Path.of("build", "reports", "profiling", "bidi-ws-" + backendName + "-" + bidiJsonImpl + ".jfr")
+                .toAbsolutePath();
         var profiler = new AsyncProfilerControl(asprof, allocInterval);
 
         ExternalMediaDriver mediaDriver = null;
@@ -71,6 +75,9 @@ class BidiWsGatewayProfileTest {
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
             gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            // Select the gateway's bidi JSON codec (jackson | dsljson) for the allocation A/B.
+            gatewayEnv.put("BIDI_JSON_IMPL", bidiJsonImpl);
+            log.info("Profiling bidi-ws gateway with BIDI_JSON_IMPL={}", bidiJsonImpl);
             gateway = GatewayLauncher.launch(GATEWAY_MAIN, GATEWAY_PORT, gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
@@ -85,7 +92,8 @@ class BidiWsGatewayProfileTest {
             driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
             profiler.stop(gateway.pid());
 
-            new ProfileReport("bidi-ws", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString())
+            new ProfileReport("bidi-ws", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
+                    java.util.Map.of("bidiJsonImpl", bidiJsonImpl))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);

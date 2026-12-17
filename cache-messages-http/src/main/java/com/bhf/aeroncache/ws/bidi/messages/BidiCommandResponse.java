@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.dslplatform.json.CompiledJson;
 
 /**
  * The response to a {@link BidiCommand}, correlated via {@code correlationId}.
@@ -15,6 +16,7 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
  * @param key           the entry key, where applicable.
  * @param value         the entry value, where applicable.
  */
+@CompiledJson
 public record BidiCommandResponse(String type,
                                   String correlationId,
                                   CacheOperationStatus status,

@@ -43,8 +43,6 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiStreamUpdate;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
-import com.bhf.aeroncache.ws.encoding.WsJsonEncoder;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jooby.Body;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
@@ -82,15 +80,14 @@ public class BidiWsRouteHandler {
     /** The session id is generated on connect and carried on the websocket as this attribute. */
     private static final String SESSION_ID = "sessionId";
 
-    /** Outbound frames are serialized here; the hot flat frames stream, the batched frames databind. */
-    private static final WsJsonEncoder ENCODER = new WsJsonEncoder(new ObjectMapper());
-
     private final CacheSubscriptionRequestPublisher cacheSubs;
     private final CacheSubscriptionRequestPublisher countersSubs;
     private final NearCacheManager<Object> cacheNearCache;
     private final NearCacheManager<Object> countersNearCache;
     private final WebGatewayMetrics metrics;
-    private final BidiMessageCodec codec = new BidiMessageCodec();
+    // The codec implementation is selected by BIDI_JSON_IMPL (default jackson) so an allocation A/B can run both
+    // the hand-rolled streaming-Jackson path and the dsl-json path from one build; both are byte-identical.
+    private final BidiCodec codec = BidiCodecs.fromEnv();
     private final Map<String, BidiSession> sessions = new ConcurrentHashMap<>();
 
     public BidiWsRouteHandler(CacheSubscriptionRequestPublisher cacheSubs,
@@ -128,14 +125,14 @@ public class BidiWsRouteHandler {
         // per-session Jetty tuning to do here.
         var sessionId = UUID.randomUUID().toString();
         ws.attribute(SESSION_ID, sessionId);
-        sessions.put(sessionId, new BidiSession(ws, sessionId));
+        sessions.put(sessionId, new BidiSession(ws, sessionId, codec));
         WebsocketApplication.registerSession(sessionId, ws);
         log.info("BIDI websocket connected, sessionId: {}", sessionId);
     }
 
     private void onMessage(WebSocket ws, WebSocketMessage frame) {
         var sessionId = sessionId(ws);
-        var session = sessions.computeIfAbsent(sessionId, id -> new BidiSession(ws, id));
+        var session = sessions.computeIfAbsent(sessionId, id -> new BidiSession(ws, id, codec));
         BidiClientMessage message;
         try {
             // Decode straight from the frame's UTF-8 bytes when the transport exposes them (it does: Jooby's
@@ -507,18 +504,19 @@ public class BidiWsRouteHandler {
      * <p>Sends are asynchronous so a slow client never blocks the cluster egress thread; Netty queues frames
      * and delivers them in submission order. Submission is synchronized because command result callbacks
      * arrive on the cluster egress thread while an inline protocol error may be sent from the websocket
-     * receive thread. Frames are serialized through {@link #ENCODER}: the hot flat frames stream through a
-     * generator, the batched frames databind.</p>
+     * receive thread. Frames are serialized through the connection's {@link BidiCodec}.</p>
      */
     private static final class BidiSession {
         private final WebSocket ws;
         private final String sessionId;
+        private final BidiCodec codec;
         private final Object sendLock = new Object();
         private final WebSocket.WriteCallback writeCallback;
 
-        BidiSession(WebSocket ws, String sessionId) {
+        BidiSession(WebSocket ws, String sessionId, BidiCodec codec) {
             this.ws = ws;
             this.sessionId = sessionId;
+            this.codec = codec;
             this.writeCallback = (socket, cause) -> {
                 if (cause != null) {
                     log.warn("Failed to send BIDI frame on sessionId {}: {}", sessionId, cause.getMessage());
@@ -533,7 +531,7 @@ public class BidiWsRouteHandler {
         void send(BidiServerMessage message) {
             synchronized (sendLock) {
                 try {
-                    ws.send(ENCODER.encode(message), writeCallback);
+                    ws.send(codec.encode(message), writeCallback);
                 } catch (Exception e) {
                     log.warn("Failed to send BIDI frame on sessionId {}: {}", sessionId, e.getMessage());
                 }
