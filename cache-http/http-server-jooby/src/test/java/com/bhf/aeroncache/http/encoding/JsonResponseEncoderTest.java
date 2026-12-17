@@ -28,18 +28,24 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Pins the streaming response encoder to the Jackson databinding it replaces: for each hot response record
- * the bytes written into the output buffer must be identical to {@code ObjectMapper.writeValueAsBytes}, so
- * the wire contract (field names, field order, null fields and the enum-as-name status) is unchanged. The
- * encoder is exercised through its real {@link OutputFactory} buffer path - over both heap and direct
- * buffers, since the server uses direct buffers at its heap size. A type the encoder does not special-case
- * must take the databinding fallback.
+ * Pins the streaming response encoder to the Jackson databinding it replaces: for each hot response record the
+ * bytes written into the output buffer must be identical to {@code ObjectMapper.writeValueAsBytes}, so the wire
+ * contract (field names, field order, null fields and the enum-as-name status) is unchanged. Every case runs
+ * through <b>both</b> arms of the {@code HTTP_JSON_IMPL} A/B - the hand-written Jackson writer and the dsl-json
+ * writer - since the two must be byte-for-byte interchangeable in production. The encoder is exercised through
+ * its real {@link OutputFactory} buffer path over both heap and direct buffers, since the server uses direct
+ * buffers at its heap size. A type no writer special-cases must take the databinding fallback.
  */
 class JsonResponseEncoderTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final OutputFactory HEAP = OutputFactory.create(new OutputOptions().setDirectBuffers(false).setSize(256));
     private static final OutputFactory DIRECT = OutputFactory.create(new OutputOptions().setDirectBuffers(true).setSize(256));
+
+    private static final HttpResponseWriter[] WRITERS = {
+            new JacksonHttpResponseWriter(),
+            new DslJsonHttpResponseWriter(),
+    };
 
     private static byte[] bytesOf(Output output) {
         ByteBuffer buffer = output.asByteBuffer();
@@ -48,23 +54,26 @@ class JsonResponseEncoderTest {
         return bytes;
     }
 
-    private static byte[] encode(OutputFactory outputs, Object response) throws Exception {
-        return bytesOf(JsonResponseEncoder.encode(outputs, response, MAPPER));
+    private static byte[] encode(OutputFactory outputs, HttpResponseWriter writer, Object response) throws Exception {
+        return bytesOf(JsonResponseEncoder.encode(outputs, response, writer, MAPPER));
     }
 
     private void assertMatchesJackson(Object response) throws Exception {
-        // Act - over both buffer kinds.
-        var heap = encode(HEAP, response);
-        var direct = encode(DIRECT, response);
+        // Arrange
         var databound = MAPPER.writeValueAsBytes(response);
 
-        // Assert
-        assertArrayEquals(databound, heap,
-                "heap: expected " + new String(databound, StandardCharsets.UTF_8)
-                        + " but was " + new String(heap, StandardCharsets.UTF_8));
-        assertArrayEquals(databound, direct,
-                "direct: expected " + new String(databound, StandardCharsets.UTF_8)
-                        + " but was " + new String(direct, StandardCharsets.UTF_8));
+        // Act + Assert - every arm, over both buffer kinds, must match databinding exactly.
+        for (HttpResponseWriter writer : WRITERS) {
+            var arm = writer.getClass().getSimpleName();
+            var heap = encode(HEAP, writer, response);
+            var direct = encode(DIRECT, writer, response);
+            assertArrayEquals(databound, heap,
+                    arm + " heap: expected " + new String(databound, StandardCharsets.UTF_8)
+                            + " but was " + new String(heap, StandardCharsets.UTF_8));
+            assertArrayEquals(databound, direct,
+                    arm + " direct: expected " + new String(databound, StandardCharsets.UTF_8)
+                            + " but was " + new String(direct, StandardCharsets.UTF_8));
+        }
     }
 
     @Test
@@ -119,24 +128,25 @@ class JsonResponseEncoderTest {
         // Arrange
         var response = new PutItemResponse("c", "k", CacheOperationStatus.UNKNOWN_CACHE);
 
-        // Act
-        var json = new String(encode(HEAP, response), StandardCharsets.UTF_8);
-
-        // Assert
-        assertEquals("{\"cacheId\":\"c\",\"key\":\"k\",\"operationStatus\":\"UNKNOWN_CACHE\"}", json);
+        // Act + Assert - both arms produce the exact expected JSON.
+        for (HttpResponseWriter writer : WRITERS) {
+            var json = new String(encode(HEAP, writer, response), StandardCharsets.UTF_8);
+            assertEquals("{\"cacheId\":\"c\",\"key\":\"k\",\"operationStatus\":\"UNKNOWN_CACHE\"}", json,
+                    writer.getClass().getSimpleName());
+        }
     }
 
     @Test
     void unhandledTypeFallsBackToDatabinding() throws Exception {
-        // Arrange: a type the encoder does not special-case must be databound, byte-identical to Jackson.
+        // Arrange: a type no writer special-cases must be databound, byte-identical to Jackson.
         var value = new java.util.LinkedHashMap<String, Object>();
         value.put("a", 1);
         value.put("b", "x");
 
-        // Act
-        var streamed = encode(HEAP, value);
-
-        // Assert
-        assertArrayEquals(MAPPER.writeValueAsBytes(value), streamed);
+        // Act + Assert - the fallback is independent of the arm.
+        for (HttpResponseWriter writer : WRITERS) {
+            var streamed = encode(HEAP, writer, value);
+            assertArrayEquals(MAPPER.writeValueAsBytes(value), streamed, writer.getClass().getSimpleName());
+        }
     }
 }
