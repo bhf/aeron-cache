@@ -33,8 +33,13 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
     protected final CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher;
 
-    protected AbstractRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher) {
+    /** The selected inbound-body parser (Jackson or dsl-json arm of the {@code HTTP_JSON_IMPL} A/B). */
+    protected final HttpRequestParser requestParser;
+
+    protected AbstractRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher,
+                                    HttpRequestParser requestParser) {
         this.publisher = publisher;
+        this.requestParser = requestParser;
     }
 
     /**

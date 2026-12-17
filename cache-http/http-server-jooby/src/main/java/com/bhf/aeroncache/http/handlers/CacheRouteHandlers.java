@@ -22,8 +22,9 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     static final Pattern specialCharacters = Pattern.compile("[$&+,:;=\\\\?@#|/'<>.^*()%!]");
     static final Set<String> invalidCacheNames = Set.of("bulkops", "timed");
 
-    public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher) {
-        super(cachePublisher);
+    public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher,
+                              HttpRequestParser requestParser) {
+        super(cachePublisher, requestParser);
     }
 
     @Override
@@ -124,7 +125,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public Object handlePutItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            PutItemRequest request = HttpRequestParsers.parsePutItem(ctx.body().stream());
+            PutItemRequest request = requestParser.parsePutItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}",
                         cacheId, request.key(), request.value());
@@ -159,7 +160,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
         try {
             var cacheId = ctx.path("cacheId").value();
             var key = ctx.path("key").value();
-            var request = HttpRequestParsers.parsePatchItem(ctx.body().stream());
+            var request = requestParser.parsePatchItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got patch item request on cacheId {}, key {}, value {}",
                         cacheId, key, request.value());
@@ -188,7 +189,7 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     public Object handlePutTimedItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parsePutTimedItem(ctx.body().stream());
+            var request = requestParser.parsePutTimedItem(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put item request on cacheId {}, key {}, value {}, ttl {}",
                         cacheId, request.key(), request.value(), request.ttl());

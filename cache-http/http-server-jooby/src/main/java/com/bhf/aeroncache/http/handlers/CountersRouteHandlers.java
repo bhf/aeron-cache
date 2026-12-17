@@ -23,8 +23,9 @@ import static com.bhf.aeroncache.http.handlers.CacheRouteHandlers.specialCharact
 @Log4j2
 public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, Long> {
 
-    public CountersRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher) {
-        super(countersPublisher);
+    public CountersRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher,
+                                 HttpRequestParser requestParser) {
+        super(countersPublisher, requestParser);
     }
 
     @Override
@@ -172,7 +173,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public Object handlePutItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parsePutCounter(ctx.body().stream());
+            var request = requestParser.parsePutCounter(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
             }
@@ -200,7 +201,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public Object handleIncrementItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parseIncrementCounter(ctx.body().stream());
+            var request = requestParser.parseIncrementCounter(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got increment counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
             }
@@ -239,7 +240,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public Object handleDecrementItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parseDecrementCounter(ctx.body().stream());
+            var request = requestParser.parseDecrementCounter(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got decrement counter request on cacheId {}, key {}, amount {}", cacheId, request.key(), request.amount());
             }
@@ -278,7 +279,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public Object handleSetItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parseSetCounter(ctx.body().stream());
+            var request = requestParser.parseSetCounter(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got set counter request on cacheId {}, key {}, value {}", cacheId, request.key(), request.value());
             }
@@ -318,7 +319,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
     public Object handlePutTimedItemRequest(Context ctx) {
         try {
             var cacheId = ctx.path("cacheId").value();
-            var request = HttpRequestParsers.parsePutTimedCounter(ctx.body().stream());
+            var request = requestParser.parsePutTimedCounter(ctx.body().stream());
             if (log.isDebugEnabled()) {
                 log.debug("Got put timed counter request on cacheId {}, key {}, value {}, ttl {}",
                         cacheId, request.key(), request.value(), request.ttl());

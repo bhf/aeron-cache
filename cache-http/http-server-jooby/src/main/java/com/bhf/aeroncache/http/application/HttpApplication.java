@@ -8,8 +8,8 @@ import com.bhf.aeroncache.http.handlers.ClusterToolsRouteHandlers;
 import com.bhf.aeroncache.http.handlers.CountersNearCacheRouteHandlers;
 import com.bhf.aeroncache.http.handlers.CountersRouteHandlers;
 import com.bhf.aeroncache.http.handlers.HTTPConsumerUtils;
-import com.bhf.aeroncache.http.handlers.HttpRequestParsers;
 import com.bhf.aeroncache.http.handlers.NearCacheRouteHandlers;
+import com.bhf.aeroncache.http.encoding.HttpJsonCodecs;
 import com.bhf.aeroncache.http.encoding.JsonResponseEncoder;
 import com.bhf.aeroncache.http.responses.GatewayApiInfo;
 import com.bhf.aeroncache.http.responses.GatewayInfo;
@@ -152,6 +152,12 @@ public class HttpApplication extends Jooby {
     private static final AtomicBoolean clusterConnected = new AtomicBoolean(false);
     private static NearCacheReconnectCoordinator coordinator;
     public static final CacheStatsTracker statsTracker = new CacheStatsTracker();
+    /**
+     * The HTTP gateway's JSON codec arms (inbound parser + outbound response writer), selected once at class
+     * load from {@code HTTP_JSON_IMPL} (default dsl-json). Initialised here so it is available both to the
+     * instance init block that installs the encoder and to the statically wired request handlers.
+     */
+    private static final HttpJsonCodecs jsonCodecs = HttpJsonCodecs.fromEnv();
     private static PrometheusMeterRegistry metricsRegistry;
     private static WebGatewayMetrics metrics;
     public static final Set<String> allCaches = new ConcurrentSkipListSet<>();
@@ -187,7 +193,7 @@ public class HttpApplication extends Jooby {
         // records are written straight to a streaming generator (see JsonResponseEncoder), mirroring the
         // streaming request parse. Registered after the module so it wins the application/json slot; the
         // module stays installed for its decoder and for the response types the encoder delegates back to it.
-        encoder(MediaType.json, new JsonResponseEncoder(JacksonModule.create()));
+        encoder(MediaType.json, new JsonResponseEncoder(jsonCodecs.writer(), JacksonModule.create()));
         // Jooby's CorsHandler reads the Origin header via valueOrNull(), which throws+catches a
         // MissingValueException - allocating a full stack trace via fillInStackTrace() - on every request
         // that has no Origin header, i.e. essentially all non-browser traffic on the hot cache path. Gate it
@@ -507,8 +513,8 @@ public class HttpApplication extends Jooby {
         coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), clusterConnected::set,
                 NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
-        cacheHandlers = new CacheRouteHandlers(cacheRequestPublisher);
-        countersHandlers = new CountersRouteHandlers(countersRequestPublisher);
+        cacheHandlers = new CacheRouteHandlers(cacheRequestPublisher, jsonCodecs.parser());
+        countersHandlers = new CountersRouteHandlers(countersRequestPublisher, jsonCodecs.parser());
         clusterToolsHandlers = new ClusterToolsRouteHandlers(hostArray, clusteredMode, () -> CLUSTER_TOOLS_PORT);
     }
 
@@ -708,7 +714,7 @@ public class HttpApplication extends Jooby {
      */
     public static Object handleBulkOpsRequest(Context ctx) {
         try {
-            var request = HttpRequestParsers.parseBulkCacheOps(ctx.body().stream());
+            var request = jsonCodecs.parser().parseBulkCacheOps(ctx.body().stream());
             log.info("Got bulk cache ops request: {}", request);
 
             var requestId = getRequestId(ctx);
