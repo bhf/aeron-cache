@@ -411,7 +411,9 @@ public final class SnapshotClusterHarness {
                 .withEnv("CLUSTER_FOLDER", DATA_MOUNT + "/" + CLUSTER_DIR_IN_DATA)
                 .withEnv("ARCHIVE_DIR", DATA_MOUNT + "/node0/archive")
                 .withEnv("SNAPSHOT_RETENTION_COUNT", Integer.toString(retentionCount))
-                .waitingFor(Wait.forLogMessage(".*Listening on.*", 1)
+                // Jooby/Netty logs a lowercase "listening on:" banner when the HTTP server binds (the former
+                // Javalin sidecar logged "Listening on http://..."); wait on that to know the sidecar is up.
+                .waitingFor(Wait.forLogMessage(".*listening on.*", 1)
                         .withStartupTimeout(Duration.ofMinutes(1))));
         if (aeronDir != null) {
             sidecar.withEnv("AERON_DIR", aeronDir);
@@ -690,7 +692,9 @@ public final class SnapshotClusterHarness {
                 .withFileSystemBind(nodeHostPath(node), DATA_MOUNT, BindMode.READ_WRITE)
                 .withEnv("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS)
                 .withEnv("CLUSTER_FOLDER", DATA_MOUNT + "/" + CLUSTER_DIR_IN_DATA)
-                .waitingFor(Wait.forLogMessage(".*Listening on.*", 1)
+                // Jooby/Netty logs a lowercase "listening on:" banner when the HTTP server binds (the former
+                // Javalin sidecar logged "Listening on http://..."); wait on that to know the sidecar is up.
+                .waitingFor(Wait.forLogMessage(".*listening on.*", 1)
                         .withStartupTimeout(Duration.ofMinutes(1))));
     }
 
