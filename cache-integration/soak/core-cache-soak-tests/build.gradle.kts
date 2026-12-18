@@ -14,6 +14,9 @@ dependencies {
     // Backend the gateway runs against: the in-process RAFT cluster and the gateway server edge.
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-server"))
+    // GatewayApplication extends io.jooby.Jooby, so referencing it needs Jooby on the compile classpath.
+    // jooby-netty brings core.
+    testImplementation(libs.jooby.netty)
 
     // Cache SPI implementation so the gateway's ServiceLoader can find a CacheClientFactory.
     testRuntimeOnly(project(":cache-spi-impl:map-cache:map-cache-core"))

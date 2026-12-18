@@ -2,24 +2,29 @@ package com.bhf.aeroncache.fanout.handlers;
 
 import com.bhf.aeroncache.fanout.aggregate.Aggregators;
 import com.bhf.aeroncache.fanout.client.GatewayFanoutClient;
+import com.bhf.aeroncache.fanout.client.GatewayResult;
 import com.bhf.aeroncache.http.responses.AggregatedPurgeResponse;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.CacheStats;
 import com.bhf.aeroncache.http.responses.ClusterToolsResponse;
 import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfoFanoutResponse;
 import com.bhf.aeroncache.http.responses.GetTimersResponse;
 import com.bhf.aeroncache.models.counters.AeronCountersFanoutResponse;
 import com.bhf.aeroncache.models.snapshot.SnapshotInfoResponse;
 import com.fasterxml.jackson.core.type.TypeReference;
-import io.javalin.http.Context;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.List;
 
 /**
- * Javalin handlers for the fan-out aggregator. Each handler scatters the matching request to every
+ * Handlers for the fan-out aggregator. Each handler scatters the matching request to every
  * downstream gateway via {@link GatewayFanoutClient} and gathers the responses with {@link Aggregators}
- * into a single result that keeps the same JSON shape the single {@code http-server-javalin} serves.
+ * into a single result that keeps the same JSON shape the single {@code http-server-jooby} serves.
+ *
+ * <p>The handlers are web-framework-agnostic: each returns the aggregated response record and the Jooby
+ * route (see {@code FanoutHttpApplication}) renders it as JSON. Nothing here touches the HTTP context, so
+ * the aggregation logic is unit-testable directly on the returned value.
  */
 @Log4j2
 public class FanoutRouteHandlers {
@@ -59,38 +64,38 @@ public class FanoutRouteHandlers {
      * interfaces, as a per-gateway list with a reachable/total summary. Fanned out to the dedicated
      * gateway-info target set rather than the admin gateways.
      */
-    public void handleGetGatewayInfo(Context ctx) {
-        ctx.json(Aggregators.mergeGatewayInfo(infoClient.getAll("/gatewayInfo", GATEWAY_INFO)));
+    public GatewayInfoFanoutResponse handleGetGatewayInfo() {
+        return Aggregators.mergeGatewayInfo(infoClient.getAll("/gatewayInfo", GATEWAY_INFO));
     }
 
     /** GET /api/v1/caches - union of every gateway's caches. */
-    public void handleGetCaches(Context ctx) {
-        ctx.json(Aggregators.mergeCacheDetails(client.getAll("/api/v1/caches", CACHE_DETAILS_LIST)));
+    public List<CacheDetails> handleGetCaches() {
+        return Aggregators.mergeCacheDetails(client.getAll("/api/v1/caches", CACHE_DETAILS_LIST));
     }
 
     /** GET /api/v1/counters-caches - union of every gateway's counter caches. */
-    public void handleGetCounterCaches(Context ctx) {
-        ctx.json(Aggregators.mergeCacheDetails(client.getAll("/api/v1/counters-caches", CACHE_DETAILS_LIST)));
+    public List<CacheDetails> handleGetCounterCaches() {
+        return Aggregators.mergeCacheDetails(client.getAll("/api/v1/counters-caches", CACHE_DETAILS_LIST));
     }
 
     /** GET /api/v1/stats - field-wise sum of every gateway's cache stats. */
-    public void handleGetStats(Context ctx) {
-        ctx.json(Aggregators.mergeStats(client.getAll("/api/v1/stats", CACHE_STATS)));
+    public CacheStats handleGetStats() {
+        return Aggregators.mergeStats(client.getAll("/api/v1/stats", CACHE_STATS));
     }
 
     /** GET /api/v1/counters-stats - field-wise sum of every gateway's counter stats. */
-    public void handleGetCounterStats(Context ctx) {
-        ctx.json(Aggregators.mergeStats(client.getAll("/api/v1/counters-stats", CACHE_STATS)));
+    public CacheStats handleGetCounterStats() {
+        return Aggregators.mergeStats(client.getAll("/api/v1/counters-stats", CACHE_STATS));
     }
 
     /** GET /api/v1/timers - union of every gateway's pending timers. */
-    public void handleGetTimers(Context ctx) {
-        ctx.json(Aggregators.mergeTimers(client.getAll("/api/v1/timers", TIMERS)));
+    public GetTimersResponse handleGetTimers() {
+        return Aggregators.mergeTimers(client.getAll("/api/v1/timers", TIMERS));
     }
 
     /** GET /api/v1/snapshot-info - a representative snapshot-info across gateways. */
-    public void handleGetSnapshotInfo(Context ctx) {
-        ctx.json(Aggregators.representativeSnapshotInfo(client.getAll("/api/v1/snapshot-info", SNAPSHOT_INFO)));
+    public SnapshotInfoResponse handleGetSnapshotInfo() {
+        return Aggregators.representativeSnapshotInfo(client.getAll("/api/v1/snapshot-info", SNAPSHOT_INFO));
     }
 
     /**
@@ -98,19 +103,19 @@ public class FanoutRouteHandlers {
      * {@code [{gateway, ok, value, error}, ...]}, rather than the single representative picked by
      * {@link #handleGetSnapshotInfo}. Lets a multi-cache client show every backend's snapshot state.
      */
-    public void handleGetSnapshotInfoMulti(Context ctx) {
-        ctx.json(client.getAll("/api/v1/snapshot-info", SNAPSHOT_INFO));
+    public List<GatewayResult<SnapshotInfoResponse>> handleGetSnapshotInfoMulti() {
+        return client.getAll("/api/v1/snapshot-info", SNAPSHOT_INFO);
     }
 
     /** GET /api/v1/aeron-counters - every gateway's per-node driver counters, flattened. */
-    public void handleGetAeronCounters(Context ctx) {
-        ctx.json(Aggregators.mergeAeronCounters(client.getAll("/api/v1/aeron-counters", AERON_COUNTERS)));
+    public AeronCountersFanoutResponse handleGetAeronCounters() {
+        return Aggregators.mergeAeronCounters(client.getAll("/api/v1/aeron-counters", AERON_COUNTERS));
     }
 
     /** POST /api/v1/snapshot - trigger a snapshot on every gateway's cluster. */
-    public void handleSnapshot(Context ctx) {
-        ctx.json(Aggregators.representativeClusterTools(
-                client.postAll("/api/v1/snapshot", "", CLUSTER_TOOLS), "snapshot", null));
+    public ClusterToolsResponse handleSnapshot() {
+        return Aggregators.representativeClusterTools(
+                client.postAll("/api/v1/snapshot", "", CLUSTER_TOOLS), "snapshot", null);
     }
 
     /**
@@ -119,20 +124,20 @@ public class FanoutRouteHandlers {
      * than the single representative collapsed by {@link #handleSnapshot}, so a multi-cache client can
      * see which backend failed to snapshot.
      */
-    public void handleSnapshotMulti(Context ctx) {
-        ctx.json(client.postAll("/api/v1/snapshot", "", CLUSTER_TOOLS));
+    public List<GatewayResult<ClusterToolsResponse>> handleSnapshotMulti() {
+        return client.postAll("/api/v1/snapshot", "", CLUSTER_TOOLS);
     }
 
     /** POST /api/v1/shutdown - shut down every gateway's cluster. */
-    public void handleShutdown(Context ctx) {
-        ctx.json(Aggregators.representativeClusterTools(
-                client.postAll("/api/v1/shutdown", "", CLUSTER_TOOLS), "shutdown", null));
+    public ClusterToolsResponse handleShutdown() {
+        return Aggregators.representativeClusterTools(
+                client.postAll("/api/v1/shutdown", "", CLUSTER_TOOLS), "shutdown", null);
     }
 
     /** POST /api/v1/snapshot-and-purge - snapshot-and-purge every gateway's cluster, aggregated. */
-    public void handleSnapshotAndPurge(Context ctx) {
-        ctx.json(Aggregators.mergeSnapshotAndPurge(
-                client.postAll("/api/v1/snapshot-and-purge", "", AGGREGATED_PURGE)));
+    public AggregatedPurgeResponse handleSnapshotAndPurge() {
+        return Aggregators.mergeSnapshotAndPurge(
+                client.postAll("/api/v1/snapshot-and-purge", "", AGGREGATED_PURGE));
     }
 
     /**
@@ -142,7 +147,7 @@ public class FanoutRouteHandlers {
      * {@link #handleSnapshotAndPurge}, so a multi-cache client can see each backend's reclaimed bytes
      * and node breakdown separately.
      */
-    public void handleSnapshotAndPurgeMulti(Context ctx) {
-        ctx.json(client.postAll("/api/v1/snapshot-and-purge", "", AGGREGATED_PURGE));
+    public List<GatewayResult<AggregatedPurgeResponse>> handleSnapshotAndPurgeMulti() {
+        return client.postAll("/api/v1/snapshot-and-purge", "", AGGREGATED_PURGE);
     }
 }

@@ -18,7 +18,6 @@ dependencies {
     // libraries (cache-messages-http, cache-spi) - never on cache-client, Aeron or a near cache.
     implementation(project(":cache-messages-http"))
     implementation(project(":cache-spi"))
-    implementation(libs.javalin)
     implementation(libs.log4j.api)
     implementation(libs.log4j.core)
     implementation(libs.slf4j)
@@ -26,8 +25,11 @@ dependencies {
     implementation(libs.opentelemetry.api)
     implementation(libs.opentelemetry.sdk)
     implementation(libs.opentelemetry.exporter.otlp)
+    implementation(libs.micrometer.core)
     implementation(libs.micrometer.prometheus)
-    implementation(libs.micrometer.javalin)
+    implementation(libs.jooby.kotlin)
+    implementation(libs.jooby.netty)
+    implementation(libs.jooby.jackson)
     implementation(libs.fabric8.kubernetes.client)
 
     agent("io.opentelemetry.javaagent:opentelemetry-javaagent:2.15.0")

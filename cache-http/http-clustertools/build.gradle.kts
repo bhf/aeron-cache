@@ -8,13 +8,15 @@ application {
 }
 
 dependencies {
-    implementation(libs.javalin)
     implementation(libs.log4j.api)
     implementation(libs.log4j.core)
     implementation(libs.slf4j)
     implementation(libs.jackson.core)
+    implementation(libs.micrometer.core)
     implementation(libs.micrometer.prometheus)
-    implementation(libs.micrometer.javalin)
+    implementation(libs.jooby.kotlin)
+    implementation(libs.jooby.netty)
+    implementation(libs.jooby.jackson)
     implementation(libs.aeron)
     implementation(project(":cache-common"))
     implementation(project(":cache-messages-http"))

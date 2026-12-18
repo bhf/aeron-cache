@@ -22,6 +22,9 @@ dependencies {
     // GatewayApplication, both hosted (unprofiled) in the orchestrator. Needed by MutationGateway.
     api(project(":cache-aeron-gateway:aeron-gateway-client"))
     api(project(":cache-aeron-gateway:aeron-gateway-server"))
+    // MutationGateway references GatewayApplication, which extends io.jooby.Jooby, so Jooby must be on the
+    // compile classpath. jooby-netty brings core.
+    implementation(libs.jooby.netty)
 }
 
 tasks.withType<JavaCompile>().configureEach {

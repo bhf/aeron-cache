@@ -20,7 +20,7 @@ import java.util.Set;
 
 /**
  * Pure functions that merge the per-gateway {@link GatewayResult}s into a single response with the
- * same JSON shape the single {@code http-server-javalin} gateway already serves.
+ * same JSON shape the single {@code http-server-jooby} gateway already serves.
  *
  * <p>The topology is partitioned: a given {@code cacheId} lives on exactly one gateway, so lists are
  * concatenated (unioned) and scalar stats are summed. A failed gateway is excluded from sums, or

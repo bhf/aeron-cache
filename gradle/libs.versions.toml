@@ -11,7 +11,6 @@ lombokplugin = "8.11"
 jmhplugin = "0.7.2"
 mockito = "5.21.0"
 shadow = "9.4.1"
-javalin = "6.4.0"
 restassured = "5.5.1"
 slf4j = "2.0.16"
 jackson = "2.17.2"
@@ -20,7 +19,6 @@ json = "20240303"
 hamcrest = "2.1"
 opentelemetry = "1.49.0"
 micrometer = "1.14.6"
-micrometer-javalin = "6.6.0"
 lmax-disruptor = "3.4.2"
 jooby = "4.0.4"
 awaitility = "4.3.0"
@@ -43,7 +41,6 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 junit-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit" }
 mockito = { module = "org.mockito:mockito-core", version.ref = "mockito" }
 mockito-junit = { module = "org.mockito:mockito-junit-jupiter", version.ref = "mockito" }
-javalin = { module = "io.javalin:javalin", version.ref = "javalin" }
 restassured = { module = "io.rest-assured:rest-assured", version.ref = "restassured"}
 json = { module = "org.json:json", version.ref = "json" }
 hamcrest = { module = "org.hamcrest:hamcrest", version.ref = "hamcrest" }
@@ -54,7 +51,6 @@ opentelemetry-sdk = { module = "io.opentelemetry:opentelemetry-sdk", version.ref
 opentelemetry-exporter-otlp = { module = "io.opentelemetry:opentelemetry-exporter-otlp", version.ref = "opentelemetry"}
 micrometer-core = { module = "io.micrometer:micrometer-core", version.ref = "micrometer"}
 micrometer-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version.ref = "micrometer"}
-micrometer-javalin = { module = "io.javalin:javalin-micrometer", version.ref = "micrometer-javalin"}
 lmax-disruptor = { module = "com.lmax:disruptor", version.ref = "lmax-disruptor"}
 jooby-kotlin = { module = "io.jooby:jooby-kotlin", version.ref = "jooby"}
 jooby-netty = { module = "io.jooby:jooby-netty", version.ref = "jooby"}

@@ -10,6 +10,9 @@ dependencies {
     testImplementation(project(":cache-integration:soak:soak-common"))
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-server"))
+    // GatewayApplication extends io.jooby.Jooby, so referencing it needs Jooby on the compile classpath.
+    // jooby-netty brings core.
+    testImplementation(libs.jooby.netty)
     testImplementation(project(":cache-http:http-clustertools"))
     testImplementation(project(":cache-spi"))
     testRuntimeOnly(project(":cache-spi-impl:map-cache:map-cache-core"))

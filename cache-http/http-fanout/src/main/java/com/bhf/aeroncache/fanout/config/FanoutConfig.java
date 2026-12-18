@@ -16,7 +16,7 @@ import java.util.function.Function;
  * {@link GatewayEndpointSource} so the endpoints can later be discovered dynamically rather than only
  * read from the environment:
  * <ul>
- *   <li>{@code adminGateways} - the {@code http-server-javalin} gateways (each in front of its own,
+ *   <li>{@code adminGateways} - the {@code http-server-jooby} gateways (each in front of its own,
  *       disjoint cache cluster) whose admin/observability endpoints are scattered and gathered. Read
  *       from {@code GATEWAY_ADDRESSES}, mirroring how the HTTP gateway reads {@code CLUSTER_ADDRESSES}.</li>
  *   <li>{@code infoGateways} - every gateway instance across all four interfaces (HTTP, WS, SSE,
