@@ -29,6 +29,7 @@ public class RBCacheRequestPublisher extends AbstractRBRequestPublisher<String> 
     @Override protected int deleteCacheMsgId() { return CacheRequestMessageTypes.DELETE_CACHE_MSG_ID; }
     @Override protected int removeCacheEntryMsgId() { return CacheRequestMessageTypes.REMOVE_CACHE_ENTRY_MSG_ID; }
     @Override protected int getCacheEntriesMsgId() { return CacheRequestMessageTypes.GET_CACHE_ENTRIES_MSG_ID; }
+    @Override protected int getCacheHashMsgId() { return CacheRequestMessageTypes.GET_CACHE_HASH_MSG_ID; }
     @Override protected int getCacheStatsMsgId() { return CacheRequestMessageTypes.GET_CACHE_STATS_MSG_ID; }
     @Override protected int getAllTimersMsgId() { return CacheRequestMessageTypes.GET_TIMERS_MSG_ID; }
     @Override protected int subscribeToCacheMsgId() { return CacheRequestMessageTypes.SUBSCRIBE_TO_CACHE_MSG_ID; }

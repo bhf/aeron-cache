@@ -105,6 +105,28 @@ class MapCacheManagerTest {
     }
 
     @Test
+    @DisplayName("getCacheHash returns the cache's content hash for an existing cache")
+    void getCacheHashReturnsContentHash() {
+        manager.createCache(ReusableString.build(CACHE_ID));
+        addEntry(CACHE_ID, "k1", "v1");
+        addEntry(CACHE_ID, "k2", "v2");
+
+        var result = manager.getCacheHash(ReusableString.build(CACHE_ID));
+
+        assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
+        assertEquals(CACHE_ID, result.getCacheId().value());
+        assertEquals(manager.getCache(ReusableString.build(CACHE_ID)).getContentHash(), result.getHash());
+    }
+
+    @Test
+    @DisplayName("getCacheHash on an unknown cache reports UNKNOWN_CACHE")
+    void getCacheHashUnknownCache() {
+        var result = manager.getCacheHash(ReusableString.build("missing"));
+
+        assertEquals(CacheOperationStatus.UNKNOWN_CACHE, result.getStatus());
+    }
+
+    @Test
     @DisplayName("removeCacheEntry removes an existing entry")
     void removeCacheEntrySucceeds() {
         manager.createCache(ReusableString.build(CACHE_ID));

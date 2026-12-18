@@ -21,7 +21,7 @@ final class LoggingListener implements GatewayClientListener {
     }
 
     @Override
-    public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+    public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
         log.info("Entries [{}] status={} cacheId={} items={} endOfBatch={}", correlationId, status, cacheId, items, endOfBatch);
     }
 

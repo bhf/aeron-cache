@@ -9,6 +9,8 @@ public interface CacheResponseDecoder<I extends Reusable, K extends Reusable, V 
 
     void decodeAllCacheEntriesResult(DirectBuffer buffer, int offset, GetAllCacheEntriesResult<I, K, V> getCacheEntriesResult);
 
+    void decodeCacheHashResult(DirectBuffer buffer, int offset, GetCacheHashResult<I> getCacheHashResult);
+
     void decodeGetCacheEntryResult(DirectBuffer buffer, int offset, GetCacheEntryResult<I, K, V> getCacheEntryResult);
 
     void decodeAddCacheEntryResult(DirectBuffer buffer, int offset, AddCacheEntryResult<I, K> addCacheEntryResult);

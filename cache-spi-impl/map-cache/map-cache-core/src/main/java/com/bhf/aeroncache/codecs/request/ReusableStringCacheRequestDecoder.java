@@ -18,6 +18,7 @@ public class ReusableStringCacheRequestDecoder implements CacheRequestDecoder<Re
     private final PatchCacheEntryDecoder patchCacheEntryDecoder = new PatchCacheEntryDecoder();
     private final GetCacheEntryDecoder getCacheEntryDecoder = new GetCacheEntryDecoder();
     private final GetAllCacheEntriesDecoder getAllCacheEntriesDecoder = new GetAllCacheEntriesDecoder();
+    private final GetCacheHashDecoder getCacheHashDecoder = new GetCacheHashDecoder();
     private final DeleteCacheDecoder deleteCacheDecoder = new DeleteCacheDecoder();
     private final GetCacheStatsDecoder getCacheStatsDecoder = new GetCacheStatsDecoder();
     private final GetAllTimersDecoder getAllTimersDecoder = new GetAllTimersDecoder();
@@ -144,6 +145,16 @@ public class ReusableStringCacheRequestDecoder implements CacheRequestDecoder<Re
         var requestId = getAllCacheEntriesDecoder.requestId();
         getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheId);
         getAllCacheEntriesRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableString> getCacheHashRequestDetails) {
+        getCacheHashRequestDetails.clear();
+        getCacheHashDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = getCacheHashDecoder.cacheId();
+        var requestId = getCacheHashDecoder.requestId();
+        getCacheHashRequestDetails.getCacheId().copyFrom(cacheId);
+        getCacheHashRequestDetails.setRequestId(requestId);
     }
 
     @Override

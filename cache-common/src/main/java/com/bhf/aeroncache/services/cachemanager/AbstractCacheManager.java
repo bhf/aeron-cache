@@ -21,6 +21,7 @@ public abstract class AbstractCacheManager<I extends Reusable, K extends Reusabl
     final PatchValueResult<I, K, V> patchValueResult;
     final GetCacheEntryResult<I, K, V> getCacheEntryResult;
     final GetAllCacheEntriesResult<I, K, V> getAllCacheEntriesResult;
+    final GetCacheHashResult<I> getCacheHashResult;
     final CacheStatsResult<I> allCacheStatsResult;
     final Supplier<I> indexSupplier;
     final Supplier<K> keySupplier;
@@ -34,10 +35,25 @@ public abstract class AbstractCacheManager<I extends Reusable, K extends Reusabl
         this.patchValueResult = new PatchValueResult<>(cacheIndexSupplier.get(), cacheKeySupplier.get(), cacheValueSupplier.get());
         this.getCacheEntryResult = new GetCacheEntryResult<>(cacheIndexSupplier.get(), cacheKeySupplier.get(), cacheValueSupplier.get());
         this.getAllCacheEntriesResult = new GetAllCacheEntriesResult<>(cacheIndexSupplier.get());
+        this.getCacheHashResult = new GetCacheHashResult<>(cacheIndexSupplier.get());
         this.allCacheStatsResult = new CacheStatsResult();
         this.indexSupplier = cacheIndexSupplier;
         this.keySupplier = cacheKeySupplier;
         this.valueSupplier = cacheValueSupplier;
+    }
+
+    @Override
+    public GetCacheHashResult<I> getCacheHash(I cacheId) {
+        getCacheHashResult.clear();
+        getCacheHashResult.getCacheId().copyFrom(cacheId);
+        var cache = getCache(cacheId);
+        if (cache != null) {
+            getCacheHashResult.setStatus(CacheOperationStatus.SUCCESS);
+            getCacheHashResult.setHash(cache.getContentHash());
+        } else {
+            getCacheHashResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
+        }
+        return getCacheHashResult;
     }
 
 }

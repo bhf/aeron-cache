@@ -29,6 +29,7 @@ public abstract class AbstractRBRequestPublisher<BV> implements CacheRequestPubl
     protected abstract int deleteCacheMsgId();
     protected abstract int removeCacheEntryMsgId();
     protected abstract int getCacheEntriesMsgId();
+    protected abstract int getCacheHashMsgId();
     protected abstract int getCacheStatsMsgId();
     protected abstract int getAllTimersMsgId();
     protected abstract int subscribeToCacheMsgId();
@@ -328,6 +329,39 @@ public abstract class AbstractRBRequestPublisher<BV> implements CacheRequestPubl
         } catch (Exception e) {
             rb.abort(claimIndex);
             log.error("Error whilst trying to write get cache entries request to RingBuffer", e);
+        }
+    }
+
+    @Override
+    public void getCacheHash(String requestId, String cacheId) {
+        byte[] requestIdBytes = requestId.getBytes(StandardCharsets.UTF_8);
+        byte[] cacheIdBytes = cacheId.getBytes(StandardCharsets.UTF_8);
+        var desiredLength = (requestIdBytes.length + 4) + (cacheIdBytes.length + 4);
+        log.trace("DESIRED LENGTH=" + desiredLength);
+
+        var claimIndex = -1;
+        while ((claimIndex = rb.tryClaim(getCacheHashMsgId(), desiredLength)) < 0) {
+        }
+
+        try {
+            var buffer = rb.buffer();
+            int writeCursor = claimIndex;
+
+            buffer.putInt(writeCursor, requestIdBytes.length);
+            writeCursor += 4;
+            buffer.putBytes(writeCursor, requestIdBytes);
+            writeCursor += requestIdBytes.length;
+
+            buffer.putInt(writeCursor, cacheIdBytes.length);
+            writeCursor += 4;
+            buffer.putBytes(writeCursor, cacheIdBytes);
+            writeCursor += cacheIdBytes.length;
+
+            log.trace("TOTAL WRITTEN=" + (writeCursor - claimIndex));
+            rb.commit(claimIndex);
+        } catch (Exception e) {
+            rb.abort(claimIndex);
+            log.error("Error whilst trying to write get cache hash request to RingBuffer", e);
         }
     }
 

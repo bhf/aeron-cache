@@ -101,6 +101,9 @@ class AeronCacheClusterListenerTest {
 
         onMessageWithTemplateId(schema.bulkOperationsResponseId());
         verify(cacheCallbacks).handleBulkOperationsResult(any());
+
+        onMessageWithTemplateId(schema.getCacheHashResultId());
+        verify(cacheCallbacks).handleCacheHash(any());
     }
 
     @Test
@@ -151,6 +154,9 @@ class AeronCacheClusterListenerTest {
 
         onMessageWithTemplateId(schema.getAllCounterCacheStatsResultId());
         verify(counterCallbacks).handleAllCacheStats(any());
+
+        onMessageWithTemplateId(schema.getCounterCacheHashResultId());
+        verify(counterCallbacks).handleCacheHash(any());
     }
 
     @Test
@@ -198,6 +204,8 @@ class AeronCacheClusterListenerTest {
         public int getCacheUnsubscribeResponseId() { return 13; }
         public int getCacheEntryUpdateId() { return 14; }
         public int bulkOperationsResponseId() { return 15; }
+        public int getCacheHashResultId() { return 31; }
+        public int getCounterCacheHashResultId() { return 32; }
         public int getCounterCacheCreatedId() { return 16; }
         public int getCounterCacheEntryCreatedId() { return 17; }
         public int getCounterCacheEntryResultId() { return 18; }

@@ -103,6 +103,14 @@ public interface CacheManager<I extends Reusable, K extends Reusable, V extends 
     GetAllCacheEntriesResult<I, K, V> getAllCacheEntries(I cacheId);
 
     /**
+     * Get the content hash of a cache, recomputing it only if it has gone stale since it was last computed.
+     *
+     * @param cacheId The id of the cache we want the content hash of.
+     * @return The result of getting the cache's content hash.
+     */
+    GetCacheHashResult<I> getCacheHash(I cacheId);
+
+    /**
      * Get stats from all caches.
      * @return The cache stats.
      */

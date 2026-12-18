@@ -27,6 +27,7 @@ public class CacheResponseObservers<I extends Reusable, K extends Reusable, V ex
     final List<IdentifiableConsumer<String, CancelItemRemovalResult<I, K>>> itemRemovalCancelledObservers = new CopyOnWriteArrayList<>();
     final List<IdentifiableConsumer<String, ClearCacheResult<I>>> clearCacheObservers = new CopyOnWriteArrayList<>();
     final List<IdentifiableConsumer<String, GetAllCacheEntriesResult<I, K, V>>> getCacheEntriesObservers = new CopyOnWriteArrayList<>();
+    final List<IdentifiableConsumer<String, GetCacheHashResult<I>>> getCacheHashObservers = new CopyOnWriteArrayList<>();
     final List<IdentifiableConsumer<String, CacheStatsResult<I>>> allCacheStatsObservers = new CopyOnWriteArrayList<>();
     final List<IdentifiableConsumer<String, AllTimersResult<I, K>>> allTimersObservers = new CopyOnWriteArrayList<>();
     final List<IdentifiableConsumer<String, CacheSubscriptionResult<I,K,V>>> cacheSubscribeObservers = new CopyOnWriteArrayList<>();
@@ -166,6 +167,21 @@ public class CacheResponseObservers<I extends Reusable, K extends Reusable, V ex
     }
 
     @Override
+    public void getCacheHash(String requestId, String cacheId, Consumer<GetCacheHashResult<I>> c) {
+        getCacheHashObservers.add(new IdentifiableConsumer<>() {
+            @Override
+            public String getId() {
+                return requestId;
+            }
+
+            @Override
+            public void accept(GetCacheHashResult<I> getCacheHashResult) {
+                c.accept(getCacheHashResult);
+            }
+        });
+    }
+
+    @Override
     public void getAllCacheStats(String requestId, Consumer<CacheStatsResult<I>> c) {
         allCacheStatsObservers.add(new IdentifiableConsumer<>() {
             @Override
@@ -260,6 +276,13 @@ public class CacheResponseObservers<I extends Reusable, K extends Reusable, V ex
         if (getCacheEntriesConsumer != null) {
             getCacheEntriesConsumer.accept(getCacheEntriesResult);
         }
+    }
+
+    @Override
+    public void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {
+        var targetId = getCacheHashResult.getRequestId();
+        getCacheHashObservers.stream().filter(p -> targetId.equals(p.getId())).forEach(c -> c.accept(getCacheHashResult));
+        getCacheHashObservers.removeIf(p -> p.getId().equals(targetId));
     }
 
     @Override

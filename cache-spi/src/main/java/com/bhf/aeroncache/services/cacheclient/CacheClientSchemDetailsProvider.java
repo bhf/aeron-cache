@@ -20,6 +20,8 @@ public interface CacheClientSchemDetailsProvider {
 
     int getAllCacheEntriesResultId();
 
+    int getCacheHashResultId();
+
     int getAllCacheStatsResultId();
 
     int getAllTimersResultId();
@@ -49,6 +51,8 @@ public interface CacheClientSchemDetailsProvider {
     int getCounterItemRemovalCancelledId();
 
     int getAllCounterCacheEntriesResultId();
+
+    int getCounterCacheHashResultId();
 
     int getCounterCacheSubscriptionResponseId();
 

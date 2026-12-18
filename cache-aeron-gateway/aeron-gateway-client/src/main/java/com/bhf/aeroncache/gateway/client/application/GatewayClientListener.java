@@ -44,8 +44,20 @@ public interface GatewayClientListener {
      * @param cacheId       the cache the entries belong to.
      * @param items         the key/value pairs in this batch (may be empty on a terminal frame).
      * @param endOfBatch    {@code true} when this is the final batch for the request.
+     * @param hash          the content hash: the running hash on earlier batches, the full hash on the final batch.
      */
-    void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch);
+    void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash);
+
+    /**
+     * The content hash of a cache, in response to a getCacheHash command. A single frame (mirroring the
+     * cluster {@code CacheHashResult}). Default is a no-op for listeners that do not issue hash requests.
+     *
+     * @param correlationId the correlation id echoed from the originating command.
+     * @param status        the operation status.
+     * @param cacheId       the cache the hash belongs to.
+     * @param hash          the content hash, computed in canonical (sorted-key) order.
+     */
+    default void onHash(String correlationId, OperationStatus status, String cacheId, long hash) {}
 
     /**
      * A batch of cache stats streamed in response to a getStats command.

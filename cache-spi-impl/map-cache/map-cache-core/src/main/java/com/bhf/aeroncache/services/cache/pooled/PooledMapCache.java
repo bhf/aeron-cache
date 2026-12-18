@@ -8,6 +8,7 @@ import com.bhf.aeroncache.services.cache.AbstractCache;
 import com.bhf.aeroncache.services.cache.snapshot.CacheEntrySnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
 import io.aeron.ExclusivePublication;
 import io.aeron.cluster.service.Cluster;
@@ -66,6 +67,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     final ReusableObjectPool<V> valuePool;
     final ReusableObjectPool<PooledMapEntry<K, V>> entryPool;
     private final Map<K, V> entriesView;
+    private final StreamingHasher<String> contentHasher;
 
     /**
      * Create a pooled cache using the {@link #DEFAULT_INITIAL_POOL_SIZE default pool size} and
@@ -73,9 +75,10 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
      */
     public PooledMapCache(Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier,
                           Supplier<Map<K, PooledMapEntry<K, V>>> mapSupplier, CacheIdSnapshotCodec<I> cacheIdSnapshotCodec,
-                          CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider) {
+                          CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider,
+                          StreamingHasher<String> contentHasher) {
         this(indexSupplier, keySupplier, valueSupplier, mapSupplier, cacheIdSnapshotCodec, cacheEntrySnapshotCodec,
-                patchProvider, DEFAULT_INITIAL_POOL_SIZE, true);
+                patchProvider, contentHasher, DEFAULT_INITIAL_POOL_SIZE, true);
     }
 
     /**
@@ -89,7 +92,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     public PooledMapCache(Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier,
                           Supplier<Map<K, PooledMapEntry<K, V>>> mapSupplier, CacheIdSnapshotCodec<I> cacheIdSnapshotCodec,
                           CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider,
-                          int initialPoolSize, boolean recycleNewObjects) {
+                          StreamingHasher<String> contentHasher, int initialPoolSize, boolean recycleNewObjects) {
         super(indexSupplier, keySupplier, valueSupplier);
         this.cache = mapSupplier.get();
         this.emptyValue = valueSupplier.get();
@@ -97,6 +100,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         this.cacheIdSnapshotCodec = cacheIdSnapshotCodec;
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
         this.patchProvider = patchProvider;
+        this.contentHasher = contentHasher;
         this.keyPool = new DequeReusableObjectPool<>(keySupplier, initialPoolSize, recycleNewObjects);
         this.valuePool = new DequeReusableObjectPool<>(valueSupplier, initialPoolSize, recycleNewObjects);
         this.entryPool = new DequeReusableObjectPool<>(PooledMapEntry<K, V>::new, initialPoolSize, recycleNewObjects);
@@ -112,6 +116,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         addCacheEntryResult.setStatus(CacheOperationStatus.SUCCESS);
         stats.addedCount++;
         stats.size = cache.size();
+        recordMutation();
         return addCacheEntryResult;
     }
 
@@ -193,6 +198,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
             if (patchProvider.applyPatch(patch, existingValue)) {
                 patchValueResult.getEntryValue().copyFrom(existingValue);
                 patchValueResult.setStatus(CacheOperationStatus.SUCCESS);
+                recordMutation();
             } else {
                 patchValueResult.getEntryValue().copyFrom(existingValue);
                 patchValueResult.setStatus(CacheOperationStatus.ERROR);
@@ -220,6 +226,9 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
                 CacheOperationStatus.SUCCESS : CacheOperationStatus.UNKNOWN_KEY);
         stats.removedCount++;
         stats.size = cache.size();
+        if (removed) {
+            recordMutation();
+        }
         return removeCacheEntryResult;
     }
 
@@ -233,6 +242,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         clearCacheResult.setStatus(CacheOperationStatus.SUCCESS);
         stats.clearedCount++;
         stats.size = 0;
+        recordMutation();
         return clearCacheResult;
     }
 
@@ -250,6 +260,16 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     @Override
     public Map<K, V> getAllEntries() {
         return entriesView;
+    }
+
+    @Override
+    protected long computeContentHash() {
+        contentHasher.reset();
+        for (var key : getSortedKeys()) {
+            V value = cache.get(key).getValue();
+            contentHasher.addToHash(String.valueOf(key.value())).addToHash(String.valueOf(value.value()));
+        }
+        return contentHasher.getHash();
     }
 
     @Override

@@ -50,6 +50,11 @@ public class MapCacheClientSchemDetailsProvider implements CacheClientSchemDetai
     }
 
     @Override
+    public int getCacheHashResultId() {
+        return CacheHashResultDecoder.TEMPLATE_ID;
+    }
+
+    @Override
     public int getAllCacheStatsResultId() {
         return AllCacheStatsResultDecoder.TEMPLATE_ID;
     }
@@ -117,6 +122,11 @@ public class MapCacheClientSchemDetailsProvider implements CacheClientSchemDetai
     @Override
     public int getAllCounterCacheEntriesResultId() {
         return AllCounterCacheEntriesResultDecoder.TEMPLATE_ID;
+    }
+
+    @Override
+    public int getCounterCacheHashResultId() {
+        return CounterCacheHashResultDecoder.TEMPLATE_ID;
     }
 
     @Override

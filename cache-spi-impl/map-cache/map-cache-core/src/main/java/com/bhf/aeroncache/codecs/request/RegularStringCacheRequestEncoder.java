@@ -21,6 +21,7 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
     private final CancelCacheItemRemovalEncoder cancelCacheItemRemovalEncoder = new CancelCacheItemRemovalEncoder();
     private final PatchCacheEntryEncoder patchCacheEntryEncoder = new PatchCacheEntryEncoder();
     private final GetAllCacheEntriesEncoder getAllCacheEntriesEncoder = new GetAllCacheEntriesEncoder();
+    private final GetCacheHashEncoder getCacheHashEncoder = new GetCacheHashEncoder();
     private final CacheSubscriptionRequestEncoder cacheSubscriptionRequestEncoder = new CacheSubscriptionRequestEncoder();
     private final CacheUnsubscribeRequestEncoder cacheUnsubscribeRequestEncoder = new CacheUnsubscribeRequestEncoder();
     private final GetCacheStatsEncoder getCacheStatsEncoder = new GetCacheStatsEncoder();
@@ -95,6 +96,13 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
     public int encodeGetCacheEntries(String requestId, String cacheId, MutableDirectBuffer msgBuffer) {        getAllCacheEntriesEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
                 .cacheId(cacheId).requestId(requestId);
         return getAllCacheEntriesEncoder.encodedLength()+ headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer msgBuffer) {
+        getCacheHashEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .cacheId(cacheId).requestId(requestId);
+        return getCacheHashEncoder.encodedLength()+ headerEncoder.encodedLength();
     }
 
     @Override

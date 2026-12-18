@@ -22,6 +22,7 @@ public class CacheRequestMessageTypes {
     public static final int PATCH_CACHE_ENTRY_MSG_ID = 12;
     public static final int CANCEL_CACHE_ITEM_REMOVAL_MSG_ID = 13;
     public static final int GET_TIMERS_MSG_ID = 14;
+    public static final int GET_CACHE_HASH_MSG_ID = 15;
 
     public static final int CREATE_COUNTER_CACHE_MSG_ID = 101;
     public static final int ADD_COUNTER_ENTRY_MSG_ID = 102;
@@ -37,4 +38,5 @@ public class CacheRequestMessageTypes {
     public static final int DECREMENT_COUNTER_ENTRY_MSG_ID = 112;
     public static final int SET_COUNTER_ENTRY_MSG_ID = 113;
     public static final int CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID = 114;
+    public static final int GET_COUNTER_HASH_MSG_ID = 115;
 }

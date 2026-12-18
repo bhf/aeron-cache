@@ -224,6 +224,9 @@ public class MapCacheManager<I extends Reusable, K extends Reusable, V extends R
         if (cache != null) {
             getAllCacheEntriesResult.setStatus(CacheOperationStatus.SUCCESS);
             getAllCacheEntriesResult.setValues(cache.getAllEntries());
+            // Compute-and-cache the content hash now so a subsequent get-hash request is served without
+            // recomputation while the cache is unchanged.
+            getAllCacheEntriesResult.setHash(cache.getContentHash());
         } else {
             getAllCacheEntriesResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
         }

@@ -10,6 +10,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiCommand;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
 import com.bhf.aeroncache.ws.bidi.messages.BidiError;
+import com.bhf.aeroncache.ws.bidi.messages.BidiHash;
 import com.bhf.aeroncache.ws.bidi.messages.BidiStats;
 import com.bhf.aeroncache.ws.bidi.messages.BidiStreamUpdate;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
@@ -305,7 +306,7 @@ class BidiMessageCodecTest {
         Map<String, String> items = new LinkedHashMap<>();
         items.put("a", "1");
         items.put("b", "2");
-        var frame = BidiEntries.of("c4", CacheOperationStatus.SUCCESS, "7", items, true);
+        var frame = BidiEntries.of("c4", CacheOperationStatus.SUCCESS, "7", items, true, 0xABCDL);
 
         // Act
         var node = mapper.readTree(codec.write(frame));
@@ -315,6 +316,7 @@ class BidiMessageCodecTest {
         assertEquals("c4", node.get("correlationId").asText());
         assertEquals("7", node.get("cacheId").asText());
         assertTrue(node.get("endOfBatch").asBoolean());
+        assertEquals(0xABCDL, node.get("hash").asLong());
         assertEquals("1", node.get("items").get("a").asText());
         assertEquals("2", node.get("items").get("b").asText());
     }
@@ -338,6 +340,22 @@ class BidiMessageCodecTest {
         assertEquals(3, stat.get("removedCount").asLong());
         assertEquals(1, stat.get("clearedCount").asLong());
         assertEquals(7, stat.get("size").asLong());
+    }
+
+    @Test
+    void shouldWriteHashFrame() throws Exception {
+        // Arrange
+        var frame = BidiHash.of("c6", CacheOperationStatus.SUCCESS, "7", 0xDEADBEEFL);
+
+        // Act
+        var node = mapper.readTree(codec.write(frame));
+
+        // Assert
+        assertEquals("hash", node.get("type").asText());
+        assertEquals("c6", node.get("correlationId").asText());
+        assertEquals("SUCCESS", node.get("status").asText());
+        assertEquals("7", node.get("cacheId").asText());
+        assertEquals(0xDEADBEEFL, node.get("hash").asLong());
     }
 
     // ------------------------------------------------------------------ vocabulary

@@ -231,6 +231,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
             handleDeleteCache(session, buffer, offset, decoder, encoder, cacheManager, subscriptionService);
         } else if (templateId == schemaDetails.getGetAllCacheEntriesId()) {
             handleGetAllCacheEntries(session, buffer, offset, decoder, encoder, cacheManager);
+        } else if (templateId == schemaDetails.getGetCacheHashId()) {
+            handleGetCacheHash(session, buffer, offset, decoder, encoder, cacheManager);
         } else if (templateId == schemaDetails.getGetCacheStatsId()) {
             handleGetCacheStats(session, buffer, offset, decoder, encoder, cacheManager);
         } else if (templateId == schemaDetails.getGetAllTimersId()) {
@@ -260,6 +262,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
             handleDeleteCache(session, buffer, offset, countersRequestDecoder, countersResponseEncoder, countersCacheManager, countersSubscriptionService);
         } else if (templateId == schemaDetails.getGetAllCounterCacheEntriesId()) {
             handleGetAllCacheEntries(session, buffer, offset, countersRequestDecoder, countersResponseEncoder, countersCacheManager);
+        } else if (templateId == schemaDetails.getGetCounterCacheHashId()) {
+            handleGetCacheHash(session, buffer, offset, countersRequestDecoder, countersResponseEncoder, countersCacheManager);
         } else if (templateId == schemaDetails.getCounterCacheSubscriptionRequestId()) {
             handleCacheSubscriptionRequest(session, buffer, offset, countersRequestDecoder, countersResponseEncoder, countersSubscriptionService, null, countersCacheManager);
         } else if (templateId == schemaDetails.getCounterCacheUnsubscribeRequestId()) {
@@ -757,6 +761,30 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         getAllCacheEntriesResult.getCacheId().copyFrom(cacheId);
         handlePostGetAllCacheEntries(cacheId, getAllCacheEntriesResult, session, encoder);
         tracingService.endGetAllCacheEntries(requestDetails);
+    }
+
+    /**
+     * Handle a request for a cache's content hash, recomputed by the cache only if it has gone stale.
+     * The decode reuses the {@link GetAllCacheEntriesRequestDetails} flyweight since the request carries
+     * the same cacheId + requestId shape.
+     *
+     * @param session Session requesting the content hash.
+     * @param buffer  Buffer containing the message.
+     * @param offset  Offset in the buffer at which the message is encoded.
+     * @param decoder The request decoder to use.
+     * @param encoder The response encoder to use.
+     */
+    private <VT extends Reusable> void handleGetCacheHash(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> encoder, CacheManager<I, K, VT> cacheManager) {
+        decoder.decodeGetCacheHashRequest(buffer, offset, getAllCacheEntriesRequestDetails);
+        I cacheId = getAllCacheEntriesRequestDetails.getCacheId();
+        var requestId = getAllCacheEntriesRequestDetails.getRequestId();
+        log.info("Got get cache hash for cache id {}, requestId {}", cacheId, requestId);
+
+        var getCacheHashResult = cacheManager.getCacheHash(cacheId);
+        getCacheHashResult.setRequestId(requestId);
+        getCacheHashResult.getCacheId().copyFrom(cacheId);
+        var length = encoder.encodeCacheHashResult(cacheId, getCacheHashResult, egressBuffer);
+        sendMessage(session, egressBuffer, length);
     }
 
     /**

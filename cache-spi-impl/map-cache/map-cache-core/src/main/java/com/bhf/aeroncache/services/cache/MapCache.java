@@ -5,6 +5,7 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.snapshot.CacheEntrySnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
 import io.aeron.ExclusivePublication;
 import io.aeron.Publication;
@@ -36,16 +37,19 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
     private final MutableDirectBuffer buffer = new ExpandableArrayBuffer();
     private final CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec;
     private final ValuePatchProvider<I,K,V> patchProvider;
+    private final StreamingHasher<String> contentHasher;
 
     public MapCache(Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier,
                     Supplier<Map<K, V>> mapSupplier, CacheIdSnapshotCodec<I> cacheIdSnapshotCodec,
-                    CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider) {
+                    CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider,
+                    StreamingHasher<String> contentHasher) {
         super(indexSupplier, keySupplier, valueSupplier);
         this.cache = mapSupplier.get();
         this.emptyValue = valueSupplier.get();
         this.cacheIdSnapshotCodec = cacheIdSnapshotCodec;
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
         this.patchProvider = patchProvider;
+        this.contentHasher = contentHasher;
     }
 
     @Override
@@ -61,6 +65,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         addCacheEntryResult.setStatus(CacheOperationStatus.SUCCESS);
         stats.addedCount++;
         stats.size = cache.size();
+        recordMutation();
         return addCacheEntryResult;
     }
 
@@ -109,6 +114,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
             if (patchProvider.applyPatch(patch, existingValue)) {
                 patchValueResult.getEntryValue().copyFrom(existingValue);
                 patchValueResult.setStatus(CacheOperationStatus.SUCCESS);
+                recordMutation();
             } else {
                 patchValueResult.getEntryValue().copyFrom(existingValue);
                 patchValueResult.setStatus(CacheOperationStatus.ERROR);
@@ -133,6 +139,9 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
                 CacheOperationStatus.SUCCESS : CacheOperationStatus.UNKNOWN_KEY);
         stats.removedCount++;
         stats.size = cache.size();
+        if (removed != null) {
+            recordMutation();
+        }
         return removeCacheEntryResult;
     }
 
@@ -143,12 +152,23 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         clearCacheResult.setStatus(CacheOperationStatus.SUCCESS);
         stats.clearedCount++;
         stats.size = 0;
+        recordMutation();
         return clearCacheResult;
     }
 
     @Override
     public Map<K, V> getAllEntries() {
         return cache;
+    }
+
+    @Override
+    protected long computeContentHash() {
+        contentHasher.reset();
+        for (var key : getSortedKeys(cache)) {
+            V value = cache.get(key);
+            contentHasher.addToHash(String.valueOf(key.value())).addToHash(String.valueOf(value.value()));
+        }
+        return contentHasher.getHash();
     }
 
     @Override

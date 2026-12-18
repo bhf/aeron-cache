@@ -44,6 +44,7 @@ public class MapCountersCacheManager<I extends Reusable, K extends Reusable> ext
                 long latestValue = value.increment(amount);
                 operationResult.setCounterValue(latestValue);
                 operationResult.setStatus(CacheOperationStatus.SUCCESS);
+                cache.recordMutation();
             } else {
                 operationResult.setStatus(CacheOperationStatus.UNKNOWN_KEY);
             }
@@ -67,6 +68,7 @@ public class MapCountersCacheManager<I extends Reusable, K extends Reusable> ext
                 long latestValue = value.decrement(amount);
                 operationResult.setCounterValue(latestValue);
                 operationResult.setStatus(CacheOperationStatus.SUCCESS);
+                cache.recordMutation();
             } else {
                 operationResult.setStatus(CacheOperationStatus.UNKNOWN_KEY);
             }
@@ -90,6 +92,7 @@ public class MapCountersCacheManager<I extends Reusable, K extends Reusable> ext
                 storedValue.copyFrom(value);
                 operationResult.setCounterValue(storedValue.value());
                 operationResult.setStatus(CacheOperationStatus.SUCCESS);
+                cache.recordMutation();
             } else {
                 operationResult.setStatus(CacheOperationStatus.UNKNOWN_KEY);
             }

@@ -51,6 +51,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private final PatchValueResult<I, K, V> patchValueResult;
     private final GetCacheEntryResult<I, K, V> getCacheEntryResult;
     private final GetAllCacheEntriesResult<I, K, V> getCacheEntriesResult;
+    private final GetCacheHashResult<I> getCacheHashResult;
     private final CacheSubscriptionResult<I,K,V> cacheSubscriptionResult;
     private final CacheUnsubscribeResult<I> cacheUnsubscribeResult;
     private final CacheEntryUpdateResult<I, K, V> cacheEntryUpdateResult;
@@ -65,6 +66,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private final SetCounterResult<I, K> setCounterResult;
     private final GetCacheEntryResult<I, K, ReusableLong> counterCacheEntryResult;
     private final GetAllCacheEntriesResult<I, K, ReusableLong> counterCacheEntriesResult;
+    private final GetCacheHashResult<I> counterCacheHashResult;
     private final CacheSubscriptionResult<I, K, ReusableLong> counterSubscriptionResult;
 
     public AeronCacheClusterListener(CacheResponseDecoder<I,K,V> cacheResponseDecoder, CacheClientSchemDetailsProvider schemaDetails, Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier) {
@@ -79,6 +81,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         patchValueResult = new PatchValueResult<>(indexSupplier.get(), keySupplier.get(), valueSupplier.get());
         getCacheEntryResult = new GetCacheEntryResult<>(indexSupplier.get(), keySupplier.get(), valueSupplier.get());
         getCacheEntriesResult = new GetAllCacheEntriesResult<>(indexSupplier.get());
+        getCacheHashResult = new GetCacheHashResult<>(indexSupplier.get());
         cacheSubscriptionResult = new CacheSubscriptionResult<>(indexSupplier.get());
         cacheUnsubscribeResult = new CacheUnsubscribeResult<>(indexSupplier.get());
         cacheEntryUpdateResult = new CacheEntryUpdateResult<>(indexSupplier.get(), keySupplier.get(), valueSupplier.get());
@@ -89,6 +92,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         setCounterResult = new SetCounterResult<>(indexSupplier.get(), keySupplier.get());
         counterCacheEntryResult = new GetCacheEntryResult<>(indexSupplier.get(), keySupplier.get(), new ReusableLong());
         counterCacheEntriesResult = new GetAllCacheEntriesResult<>(indexSupplier.get());
+        counterCacheHashResult = new GetCacheHashResult<>(indexSupplier.get());
         counterSubscriptionResult = new CacheSubscriptionResult<>(indexSupplier.get());
 
         counterCacheEntryUpdateResult = new CacheEntryUpdateResult<>(indexSupplier.get(), keySupplier.get(), new ReusableLong());
@@ -125,6 +129,8 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
             handleCacheEntryPatched(buffer, offset, cacheResponseDecoder, cacheResultsCallbacks);
         } else if (templateId == schemaDetails.getAllCacheEntriesResultId()) {
             handleAllCacheEntriesResult(buffer, offset, cacheResponseDecoder, cacheResultsCallbacks);
+        } else if (templateId == schemaDetails.getCacheHashResultId()) {
+            handleCacheHashResult(buffer, offset, cacheResponseDecoder, cacheResultsCallbacks, getCacheHashResult);
         } else if (templateId == schemaDetails.getAllCacheStatsResultId()) {
             handleAllCacheStatsResult(buffer, offset, cacheResponseDecoder, cacheResultsCallbacks);
         } else if (templateId == schemaDetails.getAllTimersResultId()) {
@@ -157,6 +163,8 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
             handleCounterCacheEntryResult(buffer, offset, countersCacheResponseDecoder);
         } else if (templateId == schemaDetails.getAllCounterCacheEntriesResultId()) {
             handleAllCounterCacheEntriesResult(buffer, offset, countersCacheResponseDecoder);
+        } else if (templateId == schemaDetails.getCounterCacheHashResultId()) {
+            handleCacheHashResult(buffer, offset, countersCacheResponseDecoder, countersResultsCallbacks, counterCacheHashResult);
         } else if (templateId == schemaDetails.getCounterCacheSubscriptionResponseId()) {
             handleCounterCacheSubscribeResult(buffer, offset, countersCacheResponseDecoder);
         } else if (templateId == schemaDetails.getIncrementCounterResponseId()) {
@@ -210,6 +218,27 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleAllCacheEntries(getCacheEntriesResult);
+        }
+    }
+
+    /**
+     * Handle a cache content-hash result by decoding it and delegating to the {@link CacheResponseHandler}.
+     * Shared by the cache and counter-cache paths; the caller passes the matching decoder, callbacks and
+     * result flyweight.
+     *
+     * @param buffer                The buffer to decode from.
+     * @param offset                The offset at which to start decoding.
+     * @param decoder               The decoder to use.
+     * @param cacheResultsCallbacks Callbacks for the cache results.
+     * @param result                The result flyweight to decode into.
+     */
+    private <VT extends Reusable> void handleCacheHashResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, VT> decoder, CacheResponseHandler<I, K, VT> cacheResultsCallbacks, GetCacheHashResult<I> result) {
+        decoder.decodeCacheHashResult(buffer, offset, result);
+        log.info("Got cache hash result from cache {}, requestId: {}, status {}, hash {}",
+                result.getCacheId(), result.getRequestId(), result.getStatus(), result.getHash());
+
+        if (cacheResultsCallbacks != null) {
+            cacheResultsCallbacks.handleCacheHash(result);
         }
     }
 

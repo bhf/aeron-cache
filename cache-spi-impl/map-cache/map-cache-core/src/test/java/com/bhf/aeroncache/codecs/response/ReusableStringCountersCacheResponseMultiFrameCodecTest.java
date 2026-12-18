@@ -6,6 +6,7 @@ import com.bhf.aeroncache.models.results.AllTimersResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
 import com.bhf.aeroncache.models.results.GetAllCacheEntriesResult;
+import com.bhf.aeroncache.models.results.GetCacheHashResult;
 import com.bhf.aeroncache.models.results.TimerDetails;
 import com.bhf.aeroncache.models.results.TimerType;
 import com.bhf.aeroncache.types.ReusableString;
@@ -56,6 +57,7 @@ class ReusableStringCountersCacheResponseMultiFrameCodecTest {
         result.setStatus(CacheOperationStatus.SUCCESS);
         result.setRequestId(REQUEST_ID);
         result.setEndOfBatch(true);
+        result.setHash(0xBEEFL);
         result.getValues().put(ReusableString.build("k1"), counter(11L));
         result.getValues().put(ReusableString.build("k2"), counter(22L));
 
@@ -73,9 +75,33 @@ class ReusableStringCountersCacheResponseMultiFrameCodecTest {
         assertEquals(CACHE_ID, decoded.getCacheId().value());
         assertEquals(REQUEST_ID, decoded.getRequestId());
         assertTrue(decoded.isEndOfBatch());
+        assertEquals(0xBEEFL, decoded.getHash());
         assertEquals(2, decoded.getValues().size());
         assertEquals(11L, decoded.getValues().get(ReusableString.build("k1")).value());
         assertEquals(22L, decoded.getValues().get(ReusableString.build("k2")).value());
+    }
+
+    @Test
+    @DisplayName("counter cache hash result round-trips status, hash, cache id and request id")
+    void cacheHashResultRoundTrips() {
+        // Arrange
+        var result = new GetCacheHashResult<>(new ReusableString());
+        result.getCacheId().copyFrom(ReusableString.build(CACHE_ID));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setRequestId(REQUEST_ID);
+        result.setHash(0xDEADBEEFL);
+
+        var decoded = new GetCacheHashResult<>(new ReusableString());
+
+        // Act
+        encoder.encodeCacheHashResult(ReusableString.build(CACHE_ID), result, buffer);
+        decoder.decodeCacheHashResult(buffer, 0, decoded);
+
+        // Assert
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+        assertEquals(0xDEADBEEFL, decoded.getHash());
     }
 
     @Test

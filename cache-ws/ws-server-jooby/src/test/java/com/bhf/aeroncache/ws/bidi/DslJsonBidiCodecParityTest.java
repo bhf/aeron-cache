@@ -7,6 +7,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
 import com.bhf.aeroncache.ws.bidi.messages.BidiError;
+import com.bhf.aeroncache.ws.bidi.messages.BidiHash;
 import com.bhf.aeroncache.ws.bidi.messages.BidiServerMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiStats;
 import com.bhf.aeroncache.ws.bidi.messages.BidiStreamUpdate;
@@ -90,14 +91,20 @@ class DslJsonBidiCodecParityTest {
 
     @Test
     void entriesEncodeParity() {
-        assertEncodeParity(BidiEntries.of("c4", CacheOperationStatus.SUCCESS, "7", Map.of("k1", "v1"), true));
-        assertEncodeParity(BidiEntries.of("c4", CacheOperationStatus.UNKNOWN_CACHE, "7", Map.of(), true));
+        assertEncodeParity(BidiEntries.of("c4", CacheOperationStatus.SUCCESS, "7", Map.of("k1", "v1"), true, 0xABCDL));
+        assertEncodeParity(BidiEntries.of("c4", CacheOperationStatus.UNKNOWN_CACHE, "7", Map.of(), true, 0L));
     }
 
     @Test
     void statsEncodeParity() {
         assertEncodeParity(BidiStats.of("c5", CacheOperationStatus.SUCCESS,
                 List.of(new BidiStats.StatEntry("7", 10, 3, 1, 7)), true));
+    }
+
+    @Test
+    void hashEncodeParity() {
+        assertEncodeParity(BidiHash.of("c6", CacheOperationStatus.SUCCESS, "7", 0xDEADBEEFL));
+        assertEncodeParity(BidiHash.of("c6", CacheOperationStatus.UNKNOWN_CACHE, "missing", 0L));
     }
 
     @Test

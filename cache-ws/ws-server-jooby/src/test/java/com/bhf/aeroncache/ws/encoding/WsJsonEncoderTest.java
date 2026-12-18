@@ -198,7 +198,7 @@ class WsJsonEncoderTest {
     @Test
     void bidiEntriesFallsBackToDatabinding() throws Exception {
         var entries = BidiEntries.of("corr1", CacheOperationStatus.SUCCESS, "7",
-                Map.of("k1", "v1"), true);
+                Map.of("k1", "v1"), true, 0L);
         assertMatchesJackson(entries);
         assertMatchesCodec(entries);
     }

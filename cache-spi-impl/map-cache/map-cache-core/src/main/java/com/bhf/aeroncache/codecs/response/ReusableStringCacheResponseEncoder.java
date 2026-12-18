@@ -4,6 +4,8 @@ import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
 import com.bhf.aeroncache.messages.*;
 import com.bhf.aeroncache.models.results.*;
+import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.types.ReusableString;
 import org.agrona.MutableDirectBuffer;
 import org.apache.logging.log4j.util.Strings;
@@ -17,6 +19,13 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
 
     private static final int RESPONSE_BATCH_SIZE = 10;
 
+    /**
+     * Streams the content hash across a get-all response: reset once, fed every entry in canonical
+     * (sorted-key) order, with its running value stamped on each non-final batch. NoOp for now; swap for
+     * a real streaming hasher - matching the one wired into the caches - to turn content hashing on.
+     */
+    private final StreamingHasher<String> batchHasher = new NoOpStreamingHasher<>();
+
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final CacheCreatedEncoder cacheCreatedEncoder = new CacheCreatedEncoder();
     private final CacheEntryCreatedEncoder entryCreatedEncoder = new CacheEntryCreatedEncoder();
@@ -29,6 +38,7 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
     private final CacheClearedEncoder cacheClearedEncoder = new CacheClearedEncoder();
     private final CacheDeletedEncoder cacheDeletedEncoder = new CacheDeletedEncoder();
     private final AllCacheStatsResultEncoder cacheStatsResultEncoder = new AllCacheStatsResultEncoder();
+    private final CacheHashResultEncoder cacheHashResultEncoder = new CacheHashResultEncoder();
     private final AllTimersResultEncoder allTimersResultEncoder = new AllTimersResultEncoder();
     private final CacheSubscriptionResponseEncoder cacheSubscriptionResponseEncoder = new CacheSubscriptionResponseEncoder();
     private final CacheUnsubscribeResponseEncoder cacheUnsubscribeResponseEncoder = new CacheUnsubscribeResponseEncoder();
@@ -112,31 +122,48 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
     @Override
     public <VT extends Reusable> void encodeAllCacheEntriesResult(ReusableString cacheId, GetAllCacheEntriesResult<ReusableString, ReusableString, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
         var entries = new ArrayList<>(getAllCacheEntriesResult.getValues().entrySet());
+        // Canonical (sorted-key) order so the streamed running hash is deterministic and matches the
+        // cache's content hash and a near cache holding the same entries.
+        entries.sort(Comparator.comparing(e -> e.getKey().value()));
         var status = getOperationStatus(getAllCacheEntriesResult.getStatus());
         var requestId = getAllCacheEntriesResult.getRequestId();
         var cacheIdValue = cacheId.value();
         boolean isResultEob = getAllCacheEntriesResult.isEndOfBatch();
+        long finalHash = getAllCacheEntriesResult.getHash();
         int totalSize = entries.size();
 
+        batchHasher.reset();
+
         if (totalSize == 0) {
-            encodeEntriesBatch(egressBuffer, consumer, status, isResultEob, requestId, cacheIdValue, entries, 0, 0);
+            encodeEntriesBatch(egressBuffer, consumer, status, isResultEob, isResultEob ? finalHash : batchHasher.getHash(),
+                    requestId, cacheIdValue, entries, 0, 0);
             return;
         }
 
         for (int i = 0; i < totalSize; i += RESPONSE_BATCH_SIZE) {
             int currentBatchSize = Math.min(RESPONSE_BATCH_SIZE, totalSize - i);
             boolean isLastBatch = (i + currentBatchSize) == totalSize;
-            encodeEntriesBatch(egressBuffer, consumer, status, isLastBatch && isResultEob, requestId, cacheIdValue, entries, i, currentBatchSize);
+            for (int j = 0; j < currentBatchSize; j++) {
+                var entry = entries.get(i + j);
+                batchHasher.addToHash(String.valueOf(entry.getKey().value()))
+                        .addToHash(String.valueOf(entry.getValue().value()));
+            }
+            boolean frameEob = isLastBatch && isResultEob;
+            // The final frame carries the authoritative content hash (already cached on the cache); earlier
+            // frames carry the running hash so a client sees progress.
+            long frameHash = frameEob ? finalHash : batchHasher.getHash();
+            encodeEntriesBatch(egressBuffer, consumer, status, frameEob, frameHash, requestId, cacheIdValue, entries, i, currentBatchSize);
         }
     }
 
     private <VT extends Reusable> void encodeEntriesBatch(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status,
-                                                          boolean endOfBatch, String requestId, String cacheId,
+                                                          boolean endOfBatch, long hash, String requestId, String cacheId,
                                                           List<Map.Entry<ReusableString, VT>> entries, int fromIndex, int count) {
         allCacheEntriesResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         allCacheEntriesResultEncoder
                 .status(status)
-                .endOfBatch(endOfBatch ? BooleanType.T : BooleanType.F);
+                .endOfBatch(endOfBatch ? BooleanType.T : BooleanType.F)
+                .hash(hash);
 
         var itemsEncoder = allCacheEntriesResultEncoder.itemsCount(count);
         for (int j = 0; j < count; j++) {
@@ -220,6 +247,17 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
         cacheStatsResultEncoder.requestId(cacheStatsResult.getRequestId());
 
         return cacheStatsResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCacheHashResult(ReusableString cacheId, GetCacheHashResult<ReusableString> getCacheHashResult, MutableDirectBuffer egressBuffer) {
+        cacheHashResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheHashResultEncoder
+                .status(getOperationStatus(getCacheHashResult.getStatus()))
+                .hash(getCacheHashResult.getHash())
+                .cacheId(cacheId.value())
+                .requestId(getCacheHashResult.getRequestId());
+        return cacheHashResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
     @Override

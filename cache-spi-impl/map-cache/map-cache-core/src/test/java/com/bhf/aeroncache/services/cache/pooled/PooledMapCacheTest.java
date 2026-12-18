@@ -40,7 +40,7 @@ class PooledMapCacheTest extends AbstractMapCacheContractTest<PooledMapCache<Reu
                 SupplierUtils.stringSupplier, pooledMapSupplier,
                 new ReusableStringCacheIdSnapshotCodec(new NoOpStreamingHasher<>()),
                 new ReusableStringCacheEntrySnapshotCodec(new NoOpStreamingHasher<>()), new JSONPatchProvider<>(),
-                initialPoolSize, recycleNewObjects);
+                new NoOpStreamingHasher<>(), initialPoolSize, recycleNewObjects);
     }
 
     @Override

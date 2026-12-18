@@ -25,6 +25,7 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     private final IncrementCounterRequestDecoder incrementCounterRequestDecoder = new IncrementCounterRequestDecoder();
     private final DecrementCounterRequestDecoder decrementCounterRequestDecoder = new DecrementCounterRequestDecoder();
     private final SetCounterRequestDecoder setCounterRequestDecoder = new SetCounterRequestDecoder();
+    private final GetCounterCacheHashDecoder getCacheHashDecoder = new GetCounterCacheHashDecoder();
 
     @Override
     public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableString, ReusableString, VT> patchValueRequestDetails) {
@@ -134,6 +135,16 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         var requestId = getAllCacheEntriesDecoder.requestId();
         getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheId);
         getAllCacheEntriesRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableString> getCacheHashRequestDetails) {
+        getCacheHashRequestDetails.clear();
+        getCacheHashDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = getCacheHashDecoder.cacheId();
+        var requestId = getCacheHashDecoder.requestId();
+        getCacheHashRequestDetails.getCacheId().copyFrom(cacheId);
+        getCacheHashRequestDetails.setRequestId(requestId);
     }
 
     @Override

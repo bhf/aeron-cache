@@ -39,6 +39,14 @@ public class GetAllCacheEntriesResult<I extends Reusable, K extends Reusable, V 
     CacheOperationStatus status = CacheOperationStatus.NONE;
     boolean endOfBatch = true;
 
+    /**
+     * The content hash of the cache these entries belong to, computed over the whole cache in canonical
+     * (sorted-key) order. On the server read path it is set to the cache's cached content hash; on a
+     * decoded batch it carries the running hash stamped on that batch (the {@code endOfBatch} batch
+     * carries the complete hash).
+     */
+    long hash = 0L;
+
     public String getRequestId() {
         return requestId.getRequestId();
     }
@@ -56,6 +64,7 @@ public class GetAllCacheEntriesResult<I extends Reusable, K extends Reusable, V 
         requestId.clear();
         status = CacheOperationStatus.NONE;
         endOfBatch = true;
+        hash = 0L;
     }
 
     @Override
@@ -65,6 +74,7 @@ public class GetAllCacheEntriesResult<I extends Reusable, K extends Reusable, V 
         this.requestId.copyFrom(source.requestId);
         this.status = source.status;
         this.endOfBatch = source.endOfBatch;
+        this.hash = source.hash;
     }
 
     @Override

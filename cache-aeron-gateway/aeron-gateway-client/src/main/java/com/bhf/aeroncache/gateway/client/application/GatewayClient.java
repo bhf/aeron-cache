@@ -86,6 +86,7 @@ public class GatewayClient implements Agent, AutoCloseable {
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
     private final GatewayCommandResponseDecoder commandResponseDecoder = new GatewayCommandResponseDecoder();
     private final GatewayEntriesDecoder entriesDecoder = new GatewayEntriesDecoder();
+    private final com.bhf.aeroncache.gateway.messages.GatewayHashDecoder hashDecoder = new com.bhf.aeroncache.gateway.messages.GatewayHashDecoder();
     private final GatewayStatsDecoder statsDecoder = new GatewayStatsDecoder();
     private final GatewayTimersDecoder timersDecoder = new GatewayTimersDecoder();
     private final GatewayStreamUpdateDecoder streamUpdateDecoder = new GatewayStreamUpdateDecoder();
@@ -233,6 +234,10 @@ public class GatewayClient implements Agent, AutoCloseable {
         return sendCommand(CacheRequestMessageTypes.GET_CACHE_ENTRIES_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
     }
 
+    public long getCacheHash(String correlationId, String cacheId) {
+        return sendCommand(CacheRequestMessageTypes.GET_CACHE_HASH_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
+    }
+
     public long clearCache(String correlationId, String cacheId) {
         return sendCommand(CacheRequestMessageTypes.CLEAR_CACHE_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
     }
@@ -273,6 +278,10 @@ public class GatewayClient implements Agent, AutoCloseable {
 
     public long getCounterEntries(String correlationId, String cacheId) {
         return sendCommand(CacheRequestMessageTypes.GET_COUNTER_ENTRIES_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
+    }
+
+    public long getCounterCacheHash(String correlationId, String cacheId) {
+        return sendCommand(CacheRequestMessageTypes.GET_COUNTER_HASH_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
     }
 
     public long clearCounterCache(String correlationId, String cacheId) {
@@ -417,6 +426,8 @@ public class GatewayClient implements Agent, AutoCloseable {
             decodeCommandResponse(buffer, bodyOffset, blockLength, version);
         } else if (templateId == GatewayEntriesDecoder.TEMPLATE_ID) {
             decodeEntries(buffer, bodyOffset, blockLength, version);
+        } else if (templateId == com.bhf.aeroncache.gateway.messages.GatewayHashDecoder.TEMPLATE_ID) {
+            decodeHash(buffer, bodyOffset, blockLength, version);
         } else if (templateId == GatewayStatsDecoder.TEMPLATE_ID) {
             decodeStats(buffer, bodyOffset, blockLength, version);
         } else if (templateId == GatewayTimersDecoder.TEMPLATE_ID) {
@@ -481,6 +492,8 @@ public class GatewayClient implements Agent, AutoCloseable {
         entriesDecoder.wrap(buffer, offset, blockLength, version);
         final var status = entriesDecoder.status();
         final boolean endOfBatch = entriesDecoder.endOfBatch() == com.bhf.aeroncache.gateway.messages.BooleanType.T;
+        // Read the fixed-length hash before iterating the var-length items group (SBE field order).
+        final long hash = entriesDecoder.hash();
         entriesItems.clear();
         for (GatewayEntriesDecoder.ItemsDecoder item : entriesDecoder.items()) {
             final String key = item.key();
@@ -490,7 +503,19 @@ public class GatewayClient implements Agent, AutoCloseable {
         final String correlationId = entriesDecoder.correlationId();
         final String cacheId = entriesDecoder.cacheId();
         for (GatewayClientListener listener : listeners) {
-            listener.onEntries(correlationId, status, cacheId, entriesItems, endOfBatch);
+            listener.onEntries(correlationId, status, cacheId, entriesItems, endOfBatch, hash);
+        }
+    }
+
+    private void decodeHash(DirectBuffer buffer, int offset, int blockLength, int version) {
+        hashDecoder.wrap(buffer, offset, blockLength, version);
+        // Read the fixed-length fields (status, hash) before the var-length data fields (SBE field order).
+        final var status = hashDecoder.status();
+        final long hash = hashDecoder.hash();
+        final String correlationId = hashDecoder.correlationId();
+        final String cacheId = hashDecoder.cacheId();
+        for (GatewayClientListener listener : listeners) {
+            listener.onHash(correlationId, status, cacheId, hash);
         }
     }
 

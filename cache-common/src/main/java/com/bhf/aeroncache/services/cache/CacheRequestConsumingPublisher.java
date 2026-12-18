@@ -103,6 +103,15 @@ public interface CacheRequestConsumingPublisher<RI extends Reusable, RK extends 
     void getCacheEntries(String requestId, BI cacheId, Consumer<GetAllCacheEntriesResult<RI, RK, RV>> c);
 
     /**
+     * Send a message to get the content hash of a cache, recomputed by the cluster if it is stale.
+     *
+     * @param requestId The request ID.
+     * @param cacheId   The ID of the cache whose content hash we want.
+     * @param c         The consumer that will handle the result.
+     */
+    void getCacheHash(String requestId, BI cacheId, Consumer<GetCacheHashResult<RI>> c);
+
+    /**
      * Send a message to get all cache stats.
      *
      * @param requestId The request ID.

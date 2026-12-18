@@ -165,7 +165,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         }
 
         @Override
-        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
             completed.incrementAndGet();
         }
 

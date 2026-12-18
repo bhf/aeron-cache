@@ -165,6 +165,13 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
     }
 
     @Override
+    public void getCacheHash(String requestId, BI cacheId) {
+        var length = cacheRequestEncoder.encodeGetCacheHash(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+        log.info("Sent get cache hash request on cache {} with request Id {}", cacheId, requestId);
+    }
+
+    @Override
     public void sendCacheSubscribeBlocking(String requestId, List<BI> cacheId, boolean sendSnapshot) {
         sendCacheSubscribe(requestId, cacheId, sendSnapshot);
         waitForResult(cluster);

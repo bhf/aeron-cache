@@ -180,13 +180,24 @@ public class HTTPConsumerUtils {
             }
             var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
             if (noCache) {
-                future.complete(new GetCacheResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of()));
+                future.complete(new GetCacheResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of(), 0L));
                 return;
             }
             addItems(accumulated, c);
             if (c.isEndOfBatch()) {
-                future.complete(new GetCacheResponse(c.getCacheId().toString(), c.getStatus(), new ArrayList<>(accumulated)));
+                future.complete(new GetCacheResponse(c.getCacheId().toString(), c.getStatus(), new ArrayList<>(accumulated), c.getHash()));
             }
+        };
+    }
+
+    @NotNull
+    public static Consumer<GetCacheHashResult<ReusableString>> getGetCacheHashResultConsumer(CompletableFuture<GetCacheHashResponse> future) {
+        return c -> {
+            if (log.isDebugEnabled()) {
+                log.debug("Got cache hash response from cluster on cacheId {}, status {}, hash {}", c.getCacheId(), c.getStatus(), c.getHash());
+            }
+            var response = new GetCacheHashResponse(c.getCacheId().value().toString(), c.getStatus(), c.getHash());
+            future.complete(response);
         };
     }
 

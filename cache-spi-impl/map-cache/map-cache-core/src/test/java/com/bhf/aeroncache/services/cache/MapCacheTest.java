@@ -18,7 +18,8 @@ class MapCacheTest extends AbstractMapCacheContractTest<MapCache<ReusableString,
         return new MapCache<>(SupplierUtils.stringSupplier, SupplierUtils.stringSupplier,
                 SupplierUtils.stringSupplier, SupplierUtils.mapSupplier,
                 new ReusableStringCacheIdSnapshotCodec(new NoOpStreamingHasher<>()),
-                new ReusableStringCacheEntrySnapshotCodec(new NoOpStreamingHasher<>()), new JSONPatchProvider<>());
+                new ReusableStringCacheEntrySnapshotCodec(new NoOpStreamingHasher<>()), new JSONPatchProvider<>(),
+                new NoOpStreamingHasher<>());
     }
 
     @Override

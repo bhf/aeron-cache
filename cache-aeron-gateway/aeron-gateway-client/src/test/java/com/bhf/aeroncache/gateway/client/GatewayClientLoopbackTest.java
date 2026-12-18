@@ -168,6 +168,23 @@ class GatewayClientLoopbackTest {
     }
 
     @Test
+    @DisplayName("Should route a get-hash request and deliver the decoded hash to the client")
+    void shouldRouteGetHashAndDeliverHash() {
+        // Arrange
+        final String correlationId = "hash-1";
+
+        // Act
+        await().atMost(TIMEOUT).until(() -> client.getCacheHash(correlationId, "cacheA") > 0);
+
+        // Assert
+        await().atMost(TIMEOUT).until(() -> listener.hash(correlationId) != null);
+        RecordingListener.HashRecord hash = listener.hash(correlationId);
+        assertEquals(OperationStatus.SUCCESS, hash.status());
+        assertEquals("cacheA", hash.cacheId());
+        assertEquals(0x1234L, hash.hash());
+    }
+
+    @Test
     @DisplayName("Should deliver an error frame to the client for an unsupported command")
     void shouldDeliverErrorForUnsupportedCommand() {
         // Arrange
@@ -202,6 +219,7 @@ class GatewayClientLoopbackTest {
         private final List<StreamUpdate> streamUpdates = new CopyOnWriteArrayList<>();
         private final List<ErrorRecord> errors = new CopyOnWriteArrayList<>();
         private final List<SubscribeAck> subscribeAcks = new CopyOnWriteArrayList<>();
+        private final List<HashRecord> hashes = new CopyOnWriteArrayList<>();
 
         void clear() {
             commandResponses.clear();
@@ -210,6 +228,7 @@ class GatewayClientLoopbackTest {
             streamUpdates.clear();
             errors.clear();
             subscribeAcks.clear();
+            hashes.clear();
         }
 
         @Override
@@ -218,7 +237,7 @@ class GatewayClientLoopbackTest {
         }
 
         @Override
-        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+        public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
             entriesBatches.add(new EntriesBatch(correlationId, status, cacheId, new LinkedHashMap<>(items), endOfBatch));
         }
 
@@ -240,6 +259,11 @@ class GatewayClientLoopbackTest {
         @Override
         public void onError(String correlationId, OperationStatus status, String message) {
             errors.add(new ErrorRecord(correlationId, status, message));
+        }
+
+        @Override
+        public void onHash(String correlationId, OperationStatus status, String cacheId, long hash) {
+            hashes.add(new HashRecord(correlationId, status, cacheId, hash));
         }
 
         CommandResponse commandResponse(String correlationId) {
@@ -270,6 +294,10 @@ class GatewayClientLoopbackTest {
             return errors.stream().filter(e -> e.correlationId().equals(correlationId)).findFirst().orElse(null);
         }
 
+        HashRecord hash(String correlationId) {
+            return hashes.stream().filter(h -> h.correlationId().equals(correlationId)).findFirst().orElse(null);
+        }
+
         record CommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
         }
 
@@ -286,6 +314,9 @@ class GatewayClientLoopbackTest {
         }
 
         record ErrorRecord(String correlationId, OperationStatus status, String message) {
+        }
+
+        record HashRecord(String correlationId, OperationStatus status, String cacheId, long hash) {
         }
     }
 }

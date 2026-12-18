@@ -76,6 +76,8 @@ abstract class AbstractStringCacheRequestCodecTest {
 
     protected abstract int encodeGetEntries(String requestId, String cacheId, MutableDirectBuffer b);
 
+    protected abstract int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer b);
+
     protected abstract int encodeSubscribe(String requestId, List<String> cacheIds, List<String> keys,
                                             List<SubscriptionMode> modes, boolean sendSnapshot, MutableDirectBuffer b);
 
@@ -207,6 +209,19 @@ abstract class AbstractStringCacheRequestCodecTest {
         encodeGetEntries(REQUEST_ID, CACHE_ID, buffer);
         var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
         decoder.decodeGetAllCacheEntriesRequest(buffer, 0, details);
+
+        // Assert
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(REQUEST_ID, details.getRequestId());
+    }
+
+    @Test
+    @DisplayName("get cache hash request round-trips cache id and request id")
+    void getCacheHashRoundTrips() {
+        // Arrange + Act
+        encodeGetCacheHash(REQUEST_ID, CACHE_ID, buffer);
+        var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
+        decoder.decodeGetCacheHashRequest(buffer, 0, details);
 
         // Assert
         assertEquals(CACHE_ID, details.getCacheId().value());
