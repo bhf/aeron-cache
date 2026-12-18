@@ -215,7 +215,7 @@ public class ClusterToolsHTTPApplication extends Jooby {
 
         return switch (request.tool()) {
             case "snapshot" -> runClusterTool(request, ctx, "snapshot");
-            case "shutdown" -> runClusterTool(request, ctx, "shutdown");
+            case "shutdown" -> handleShutdown(request, ctx);
             case "purge" -> handlePurge(ctx);
             case "snapshot-and-purge" -> handleSnapshotAndPurge(ctx);
             default -> {
@@ -223,6 +223,24 @@ public class ClusterToolsHTTPApplication extends Jooby {
                 yield "Unknown tool: " + request.tool();
             }
         };
+    }
+
+    /**
+     * Run the cluster {@code shutdown} tool, unless it has been disabled via
+     * {@code SHUTDOWN_ENDPOINT_ENABLED=false}. When disabled the request is rejected with a 403 so the
+     * destructive cluster shutdown cannot be triggered over HTTP.
+     *
+     * @param request The request to run the shutdown tool.
+     * @param ctx     The context.
+     * @return the cluster-tools response, or a 403 error when the endpoint is disabled.
+     */
+    private static Object handleShutdown(ClusterToolsRequest request, Context ctx) {
+        if (!CONFIG.isShutdownEndpointEnabled()) {
+            log.warn("Rejected shutdown request: shutdown endpoint is disabled (SHUTDOWN_ENDPOINT_ENABLED=false)");
+            ctx.setResponseCode(HTTPStatusUtils.FORBIDDEN);
+            return "Shutdown endpoint is disabled";
+        }
+        return runClusterTool(request, ctx, "shutdown");
     }
 
     /**

@@ -80,6 +80,13 @@ public class ClusterToolsConfig {
     private final boolean scheduleEnabled;
 
     /**
+     * Whether the cluster {@code shutdown} tool command is served. Defaults to true; set
+     * {@code SHUTDOWN_ENDPOINT_ENABLED=false} to reject shutdown requests so the destructive action
+     * cannot be triggered over HTTP.
+     */
+    private final boolean shutdownEndpointEnabled;
+
+    /**
      * How often the scheduled snapshot + purge runs when {@link #scheduleEnabled} is true.
      */
     private final Duration snapshotInterval;
@@ -120,6 +127,7 @@ public class ClusterToolsConfig {
             final String aeronDirectoryName,
             final String archiveControlChannel,
             final boolean scheduleEnabled,
+            final boolean shutdownEndpointEnabled,
             final Duration snapshotInterval,
             final int snapshotRetentionCount,
             final SnapshotCheckStrategy snapshotCheckStrategy,
@@ -131,6 +139,7 @@ public class ClusterToolsConfig {
         this.aeronDirectoryName = aeronDirectoryName;
         this.archiveControlChannel = archiveControlChannel;
         this.scheduleEnabled = scheduleEnabled;
+        this.shutdownEndpointEnabled = shutdownEndpointEnabled;
         this.snapshotInterval = snapshotInterval;
         this.snapshotRetentionCount = snapshotRetentionCount;
         this.snapshotCheckStrategy = snapshotCheckStrategy;
@@ -160,6 +169,9 @@ public class ClusterToolsConfig {
         final boolean scheduleEnabled = Boolean.parseBoolean(
                 orDefault(trimToNull(System.getenv("SNAPSHOT_SCHEDULE_ENABLED")), "false"));
 
+        final boolean shutdownEndpointEnabled = Boolean.parseBoolean(
+                orDefault(trimToNull(System.getenv("SHUTDOWN_ENDPOINT_ENABLED")), "true"));
+
         final Duration snapshotInterval = parseInterval(trimToNull(System.getenv("SNAPSHOT_INTERVAL")));
 
         final int retentionCount = parseRetention(trimToNull(System.getenv("SNAPSHOT_RETENTION_COUNT")));
@@ -178,13 +190,14 @@ public class ClusterToolsConfig {
 
         final ClusterToolsConfig config = new ClusterToolsConfig(
                 clusterFolder, archiveDir, aeronDir, archiveControlChannel,
-                scheduleEnabled, snapshotInterval, retentionCount,
+                scheduleEnabled, shutdownEndpointEnabled, snapshotInterval, retentionCount,
                 checkStrategy, checkPollInterval, stateChangeThreshold, archiveGrowthBytes);
         log.info("Resolved cluster tools config: clusterFolder={}, archiveDir={}, aeronDir={}, " +
-                        "archiveControlChannel={}, scheduleEnabled={}, snapshotInterval={}, retentionCount={}, " +
+                        "archiveControlChannel={}, scheduleEnabled={}, shutdownEndpointEnabled={}, " +
+                        "snapshotInterval={}, retentionCount={}, " +
                         "checkStrategy={}, checkPollInterval={}, stateChangeThreshold={}, archiveGrowthBytes={}",
                 clusterFolder, archiveDir, aeronDir, archiveControlChannel,
-                scheduleEnabled, snapshotInterval, retentionCount,
+                scheduleEnabled, shutdownEndpointEnabled, snapshotInterval, retentionCount,
                 checkStrategy, checkPollInterval, stateChangeThreshold, archiveGrowthBytes);
         return config;
     }
