@@ -6,6 +6,7 @@ import com.bhf.aeroncache.http.responses.CreateCacheResponse;
 import com.bhf.aeroncache.http.responses.DecrementCounterResponse;
 import com.bhf.aeroncache.http.responses.DeleteCacheResponse;
 import com.bhf.aeroncache.http.responses.DeleteItemResponse;
+import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
 import com.bhf.aeroncache.http.responses.GetItemResponse;
 import com.bhf.aeroncache.http.responses.IncrementCounterResponse;
@@ -116,6 +117,12 @@ class JsonResponseEncoderTest {
         assertMatchesJackson(new IncrementCounterResponse("c", "k", 7L, CacheOperationStatus.SUCCESS));
         assertMatchesJackson(new DecrementCounterResponse("c", "k", -3L, CacheOperationStatus.SUCCESS));
         assertMatchesJackson(new SetCounterResponse("c", "k", 0L, CacheOperationStatus.SUCCESS));
+    }
+
+    @Test
+    void cacheHashResponseMatchesJackson() throws Exception {
+        assertMatchesJackson(new GetCacheHashResponse("c", CacheOperationStatus.SUCCESS, 0xDEADBEEFL));
+        assertMatchesJackson(new GetCacheHashResponse("c", CacheOperationStatus.UNKNOWN_CACHE, 0L));
     }
 
     @Test

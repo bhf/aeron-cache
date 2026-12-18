@@ -349,8 +349,12 @@ public class HttpApplication extends Jooby {
         Route.Handler getCache = nearCacheEnabled
                 ? onNearCacheAgentThread(ctx -> nearCacheHandlers.handleGetCacheRequest(ctx))
                 : ctx -> cacheHandlers.handleGetCacheRequest(ctx);
+        Route.Handler getCacheHash = nearCacheEnabled
+                ? onNearCacheAgentThread(ctx -> nearCacheHandlers.handleGetCacheHashRequest(ctx))
+                : ctx -> cacheHandlers.handleGetCacheHashRequest(ctx);
 
         put(CACHE_API_PREFIX + "{cacheId}", counted("createCache", ctx -> cacheHandlers.handleCreateCacheRequest(ctx)));
+        get(CACHE_API_PREFIX + "hash/{cacheId}", counted("getCacheHash", getCacheHash));
         get(CACHE_API_PREFIX + "{cacheId}/{key}", counted("getItem", getItem));
         get(CACHE_API_PREFIX + "{cacheId}", counted("getCache", getCache));
         post(CACHE_API_PREFIX + "timed/{cacheId}", counted("putTimedItem", ctx -> cacheHandlers.handlePutTimedItemRequest(ctx)));
@@ -372,8 +376,12 @@ public class HttpApplication extends Jooby {
         Route.Handler getCache = nearCacheEnabled
                 ? onNearCacheAgentThread(ctx -> countersNearCacheHandlers.handleGetCacheRequest(ctx))
                 : ctx -> countersHandlers.handleGetCacheRequest(ctx);
+        Route.Handler getCacheHash = nearCacheEnabled
+                ? onNearCacheAgentThread(ctx -> countersNearCacheHandlers.handleGetCacheHashRequest(ctx))
+                : ctx -> countersHandlers.handleGetCacheHashRequest(ctx);
 
         put(COUNTERS_API_PREFIX + "{cacheId}", counted("createCounterCache", ctx -> countersHandlers.handleCreateCacheRequest(ctx)));
+        get(COUNTERS_API_PREFIX + "hash/{cacheId}", counted("getCounterCacheHash", getCacheHash));
         get(COUNTERS_API_PREFIX + "{cacheId}/{key}", counted("getCounter", getItem));
         get(COUNTERS_API_PREFIX + "{cacheId}", counted("getCounterCache", getCache));
         post(COUNTERS_API_PREFIX + "timed/{cacheId}", counted("putTimedCounter", ctx -> countersHandlers.handlePutTimedItemRequest(ctx)));

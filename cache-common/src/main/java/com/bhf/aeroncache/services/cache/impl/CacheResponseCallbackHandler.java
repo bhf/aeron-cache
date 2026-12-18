@@ -22,6 +22,11 @@ public class CacheResponseCallbackHandler<I extends Reusable, K extends Reusable
     }
 
     @Override
+    public void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {
+        observerGroup.handleCacheHash(getCacheHashResult);
+    }
+
+    @Override
     public void handleCacheCreated(CreateCacheResult<I> createCacheResult) {
         observerGroup.handleCacheCreated(createCacheResult);
     }

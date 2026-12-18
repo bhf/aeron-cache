@@ -23,6 +23,8 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     void decodeGetAllCacheEntriesRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getAllCacheEntriesRequestDetails);
 
+    void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getCacheHashRequestDetails);
+
     void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<I> deleteCacheRequestDetails);
 
     void decodeGetCacheStatsRequest(DirectBuffer buffer, int offset, GetCacheStatsRequestDetails getCacheStatsRequestDetails);

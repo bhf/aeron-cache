@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cachemanager;
 
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.services.cache.AbstractCache;
 import com.bhf.aeroncache.services.cache.snapshot.CountersCacheEntrySnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.ReusableStringCacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
@@ -16,6 +17,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("MapCountersCacheManager")
 class MapCountersCacheManagerTest {
@@ -128,5 +130,45 @@ class MapCountersCacheManagerTest {
         var result = manager.setCounter(ReusableString.build("missing"), ReusableString.build(KEY), 1L);
 
         assertEquals(CacheOperationStatus.UNKNOWN_CACHE, result.getStatus());
+    }
+
+    @Test
+    @DisplayName("in-place counter mutations bump the cache's mutation version so a cached hash is invalidated")
+    void inPlaceMutationsBumpVersion() {
+        // Arrange: counter mutations change the stored value in place, bypassing MapCache's own mutators,
+        // so the manager must bump the version itself.
+        createCacheWithCounter(CACHE_ID, KEY, 10L);
+        long afterCreate = mutationVersion();
+
+        // Act + Assert
+        manager.incrementCounter(ReusableString.build(CACHE_ID), ReusableString.build(KEY), 1L);
+        long afterIncrement = mutationVersion();
+        assertTrue(afterIncrement > afterCreate, "increment must bump the version");
+
+        manager.decrementCounter(ReusableString.build(CACHE_ID), ReusableString.build(KEY), 1L);
+        long afterDecrement = mutationVersion();
+        assertTrue(afterDecrement > afterIncrement, "decrement must bump the version");
+
+        manager.setCounter(ReusableString.build(CACHE_ID), ReusableString.build(KEY), 99L);
+        long afterSet = mutationVersion();
+        assertTrue(afterSet > afterDecrement, "set must bump the version");
+    }
+
+    @Test
+    @DisplayName("a failed (unknown key) counter mutation does not bump the version")
+    void failedMutationDoesNotBumpVersion() {
+        // Arrange
+        createCacheWithCounter(CACHE_ID, KEY, 10L);
+        long before = mutationVersion();
+
+        // Act
+        manager.incrementCounter(ReusableString.build(CACHE_ID), ReusableString.build("missing"), 1L);
+
+        // Assert
+        assertEquals(before, mutationVersion());
+    }
+
+    private long mutationVersion() {
+        return ((AbstractCache<?, ?, ?>) manager.getCache(ReusableString.build(CACHE_ID))).getMutationVersion();
     }
 }

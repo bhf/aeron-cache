@@ -234,6 +234,38 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
     }
 
     /**
+     * Handle a request to get the content hash of a cache (or counter cache), recomputed by the cluster
+     * only if it has gone stale. Shared by both cache flavours.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleGetCacheHashRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            if (log.isDebugEnabled()) {
+                log.debug("Got get cache hash request for cacheId {}", cacheId);
+            }
+
+            var requestId = getRequestId(ctx);
+            CompletableFuture<GetCacheHashResponse> future = new CompletableFuture<>();
+            Consumer<GetCacheHashResult<ReusableString>> consumer = HTTPConsumerUtils.getGetCacheHashResultConsumer(future);
+            publisher.getCacheHash(requestId, cacheId, consumer);
+
+            var response = future.get();
+            ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
+            return response;
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to get cache hash for cache ID " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES, CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+
+    /**
      * Handle a request to delete an item from a cache.
      *
      * @param ctx The context.

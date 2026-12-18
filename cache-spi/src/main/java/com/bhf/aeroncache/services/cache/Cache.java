@@ -89,6 +89,29 @@ public interface Cache<I extends Reusable, K extends Reusable, V extends Reusabl
     CacheStats<I> getCacheStats();
 
     /**
+     * A content hash over every entry in this cache, computed in a deterministic (sorted-key) order so
+     * that it is reproducible and directly comparable with a hash computed over the same contents
+     * elsewhere (for example a near cache holding the same entries).
+     *
+     * <p>The hash is cached and only recomputed when the cache's content has changed since it was last
+     * calculated (see {@link #recordMutation()}), so repeated calls with no intervening mutation return
+     * the cached value without re-hashing.
+     *
+     * @return the content hash of this cache.
+     */
+    long getContentHash();
+
+    /**
+     * Record that this cache's content has changed, invalidating any cached {@link #getContentHash() hash}.
+     *
+     * <p>Mutating operations on this cache call this for themselves. It is exposed for paths that change
+     * stored values <em>in place</em> without going through this cache's own mutators - notably counter
+     * increment/decrement/set, which mutate the stored value directly.
+     */
+    default void recordMutation() {
+    }
+
+    /**
      * Take a snapshot of this cache.
      *
      * @param snapshotPublication

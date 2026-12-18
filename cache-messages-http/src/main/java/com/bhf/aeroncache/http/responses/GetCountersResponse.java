@@ -10,6 +10,7 @@ import java.util.List;
  * @param cacheId         The cache ID.
  * @param operationStatus The status of the operation.
  * @param items           The counter items.
+ * @param hash            The content hash of the counter cache, computed in canonical (sorted-key) order.
  */
-public record GetCountersResponse(String cacheId, CacheOperationStatus operationStatus, List<CounterItem> items) {
+public record GetCountersResponse(String cacheId, CacheOperationStatus operationStatus, List<CounterItem> items, long hash) {
 }

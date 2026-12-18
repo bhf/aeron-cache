@@ -51,6 +51,7 @@ public class RingBufferInboundCacheRequestSource implements InboundCacheRequestS
             case CLEAR_CACHE_MSG_ID -> handleClearCache(buffer, index, cacheOpsPublisher);
             case DELETE_CACHE_MSG_ID -> handleDeleteCache(buffer, index, cacheOpsPublisher);
             case GET_CACHE_ENTRIES_MSG_ID -> handleGetCacheEntries(buffer, index, cacheOpsPublisher);
+            case GET_CACHE_HASH_MSG_ID -> handleGetCacheHash(buffer, index, cacheOpsPublisher);
             case SUBSCRIBE_TO_CACHE_MSG_ID -> handleSubscribeToCache(buffer, index, cacheOpsPublisher);
             case UNSUBSCRIBE_TO_CACHE_MSG_ID -> handleUnsubscribeToCache(buffer, index, cacheOpsPublisher);
             case GET_CACHE_STATS_MSG_ID -> handleGetCacheStats(buffer, index, cacheOpsPublisher);
@@ -66,6 +67,7 @@ public class RingBufferInboundCacheRequestSource implements InboundCacheRequestS
             case CLEAR_COUNTER_CACHE_MSG_ID -> handleClearCache(buffer, index, counterOpsPublisher);
             case DELETE_COUNTER_CACHE_MSG_ID -> handleDeleteCache(buffer, index, counterOpsPublisher);
             case GET_COUNTER_ENTRIES_MSG_ID -> handleGetCacheEntries(buffer, index, counterOpsPublisher);
+            case GET_COUNTER_HASH_MSG_ID -> handleGetCacheHash(buffer, index, counterOpsPublisher);
             case SUBSCRIBE_TO_COUNTER_CACHE_MSG_ID -> handleSubscribeToCache(buffer, index, counterOpsPublisher);
             case UNSUBSCRIBE_TO_COUNTER_CACHE_MSG_ID -> handleUnsubscribeToCache(buffer, index, counterOpsPublisher);
             case GET_COUNTER_STATS_MSG_ID -> handleGetCacheStats(buffer, index, counterOpsPublisher);
@@ -196,6 +198,14 @@ public class RingBufferInboundCacheRequestSource implements InboundCacheRequestS
         var cacheId = buffer.getStringUtf8(cumulativeReadPosition);
         log.debug("GET CACHE ENTRIES Request has ID " + requestId + ", on cache ID " + cacheId);
         cacheOpsPublisher.getCacheEntries(requestId, cacheId);
+    }
+
+    private <BV> void handleGetCacheHash(MutableDirectBuffer buffer, int index, ClusterMessagePublisher<String, String, BV> cacheOpsPublisher) {
+        var requestId = buffer.getStringUtf8(index);
+        var cumulativeReadPosition = index + (buffer.getInt(index) + 4);
+        var cacheId = buffer.getStringUtf8(cumulativeReadPosition);
+        log.debug("GET CACHE HASH Request has ID " + requestId + ", on cache ID " + cacheId);
+        cacheOpsPublisher.getCacheHash(requestId, cacheId);
     }
 
     private <BV> void handleDeleteCache(MutableDirectBuffer buffer, int index, ClusterMessagePublisher<String, String, BV> cacheOpsPublisher) {

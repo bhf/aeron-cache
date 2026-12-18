@@ -6,6 +6,7 @@ import com.bhf.aeroncache.gateway.messages.GatewayCommandDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandResponseEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewayEntriesEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewayErrorEncoder;
+import com.bhf.aeroncache.gateway.messages.GatewayHashEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewayStatsEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewayStreamUpdateEncoder;
 import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckEncoder;
@@ -67,6 +68,7 @@ class LoopbackGatewayServer implements Agent {
     private final GatewayStreamUpdateEncoder streamUpdateEncoder = new GatewayStreamUpdateEncoder();
     private final GatewayErrorEncoder errorEncoder = new GatewayErrorEncoder();
     private final GatewaySubscribeAckEncoder subscribeAckEncoder = new GatewaySubscribeAckEncoder();
+    private final GatewayHashEncoder hashEncoder = new GatewayHashEncoder();
     private final MutableDirectBuffer scratch = new ExpandableArrayBuffer(4096);
     private final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
 
@@ -178,6 +180,9 @@ class LoopbackGatewayServer implements Agent {
             enqueueEntries(response, correlationId, cacheId, Map.of("c", "3"), true);
         } else if (msgType == CacheRequestMessageTypes.GET_CACHE_STATS_MSG_ID) {
             enqueueStats(response, correlationId);
+        } else if (msgType == CacheRequestMessageTypes.GET_CACHE_HASH_MSG_ID
+                || msgType == CacheRequestMessageTypes.GET_COUNTER_HASH_MSG_ID) {
+            enqueueHash(response, correlationId, cacheId, 0x1234L);
         } else {
             enqueueError(response, correlationId, "Unknown msgType " + msgType);
         }
@@ -246,6 +251,15 @@ class LoopbackGatewayServer implements Agent {
                 .cacheId("cacheStats");
         enc.correlationId(correlationId);
         enqueue(response, statsEncoder.limit());
+    }
+
+    private void enqueueHash(Publication response, String correlationId, String cacheId, long hash) {
+        hashEncoder.wrapAndApplyHeader(scratch, 0, headerEncoder)
+                .status(OperationStatus.SUCCESS)
+                .hash(hash)
+                .correlationId(correlationId)
+                .cacheId(cacheId);
+        enqueue(response, hashEncoder.limit());
     }
 
     private void enqueueStreamUpdate(Publication response, String correlationId, String cacheId,

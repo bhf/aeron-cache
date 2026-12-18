@@ -25,6 +25,13 @@ public interface CacheResponseHandler<I extends Reusable, K extends Reusable, V 
     void handleAllCacheEntries(GetAllCacheEntriesResult<I, K, V> getCacheEntriesResult);
 
     /**
+     * Handle a message carrying the content hash of a cache and delegate it to any relevant consumer.
+     *
+     * @param getCacheHashResult The result of getting a cache's content hash.
+     */
+    default void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {}
+
+    /**
      * Handle a message indicating a cache has been created and delegate it
      * to any relevant consumer.
      *

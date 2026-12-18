@@ -5,6 +5,8 @@ import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.integrity.ContentHashes;
+import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
 import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -23,6 +25,7 @@ import com.bhf.aeroncache.models.results.DecrementCounterResult;
 import com.bhf.aeroncache.models.results.DeleteCacheResult;
 import com.bhf.aeroncache.models.results.GetAllCacheEntriesResult;
 import com.bhf.aeroncache.models.results.GetCacheEntryResult;
+import com.bhf.aeroncache.models.results.GetCacheHashResult;
 import com.bhf.aeroncache.models.results.IncrementCounterResult;
 import com.bhf.aeroncache.models.results.PatchValueResult;
 import com.bhf.aeroncache.models.results.RemoveCacheEntryResult;
@@ -36,6 +39,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiCommand;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
 import com.bhf.aeroncache.ws.bidi.messages.BidiError;
+import com.bhf.aeroncache.ws.bidi.messages.BidiHash;
 import com.bhf.aeroncache.ws.bidi.messages.BidiServerMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiStats;
 import com.bhf.aeroncache.ws.bidi.messages.BidiTimers;
@@ -256,6 +260,14 @@ public class BidiWsRouteHandler {
                             (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(session, correlationId, (GetAllCacheEntriesResult) o));
                 }
             }
+            case GET_CACHE_HASH -> {
+                if (cacheNearCache != null) {
+                    nearGetHash(session, correlationId, cacheNearCache, cacheSubs, cacheId);
+                } else {
+                    cacheSubs.getCacheHash(correlationId, cacheId,
+                            (Consumer<GetCacheHashResult>) o -> streamHash(session, correlationId, (GetCacheHashResult) o));
+                }
+            }
             case GET_CACHE_STATS -> cacheSubs.getAllCacheStats(correlationId,
                     (Consumer<CacheStatsResult>) o -> streamStats(session, correlationId, (CacheStatsResult) o));
             case GET_TIMERS -> cacheSubs.getAllTimers(correlationId,
@@ -287,6 +299,14 @@ public class BidiWsRouteHandler {
                 } else {
                     countersSubs.getCacheEntries(correlationId, cacheId,
                             (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(session, correlationId, (GetAllCacheEntriesResult) o));
+                }
+            }
+            case GET_COUNTER_HASH -> {
+                if (countersNearCache != null) {
+                    nearGetHash(session, correlationId, countersNearCache, countersSubs, cacheId);
+                } else {
+                    countersSubs.getCacheHash(correlationId, cacheId,
+                            (Consumer<GetCacheHashResult>) o -> streamHash(session, correlationId, (GetCacheHashResult) o));
                 }
             }
             case GET_COUNTER_STATS -> countersSubs.getAllCacheStats(correlationId,
@@ -445,11 +465,41 @@ public class BidiWsRouteHandler {
             NearCache<String, Object> local = near.get(cacheId);
             final Map<String, String> items = new HashMap<>();
             local.snapshot().forEach((k, v) -> items.put(k, v == null ? null : String.valueOf(v)));
-            session.send(BidiEntries.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, items, true));
+            // Hash the local copy the same way the cluster hashes its cache, so the two are comparable.
+            final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
+            session.send(BidiEntries.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, items, true, hash));
             return;
         }
         publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
-        session.send(BidiEntries.of(correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, Map.of(), true));
+        session.send(BidiEntries.of(correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, Map.of(), true, 0L));
+    }
+
+    /**
+     * Serve a cache content-hash request from the local near cache, hashing its snapshot the same way the
+     * cluster hashes its cache so the two are comparable. A miss primes the near cache and replies
+     * {@code UNKNOWN_CACHE} rather than reading through to the cluster.
+     */
+    private void nearGetHash(BidiSession session, String correlationId, NearCacheManager<Object> near,
+                             CacheSubscriptionRequestPublisher publisher, String cacheId) {
+        if (near.contains(cacheId)) {
+            NearCache<String, Object> local = near.get(cacheId);
+            final Map<String, String> items = new HashMap<>();
+            local.snapshot().forEach((k, v) -> items.put(k, v == null ? null : String.valueOf(v)));
+            final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
+            session.send(BidiHash.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, hash));
+            return;
+        }
+        publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
+        session.send(BidiHash.of(correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, 0L));
+    }
+
+    /**
+     * Forward a cache content-hash result to the client as a single hash frame (mirroring the cluster
+     * {@code CacheHashResult}).
+     */
+    private void streamHash(BidiSession session, String correlationId, GetCacheHashResult result) {
+        final String cacheId = String.valueOf(result.getCacheId().value());
+        session.send(BidiHash.of(correlationId, result.getStatus(), cacheId, result.getHash()));
     }
 
     /**
@@ -463,7 +513,7 @@ public class BidiWsRouteHandler {
         result.getValues().forEach((k, v) -> items.put(
                 String.valueOf(((Reusable) k).value()),
                 v == null ? null : String.valueOf(((Reusable) v).value())));
-        session.send(BidiEntries.of(correlationId, result.getStatus(), cacheId, items, result.isEndOfBatch()));
+        session.send(BidiEntries.of(correlationId, result.getStatus(), cacheId, items, result.isEndOfBatch(), result.getHash()));
     }
 
     /**

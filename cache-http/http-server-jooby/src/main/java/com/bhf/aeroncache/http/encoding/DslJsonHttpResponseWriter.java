@@ -6,6 +6,7 @@ import com.bhf.aeroncache.http.responses.CreateCacheResponse;
 import com.bhf.aeroncache.http.responses.DecrementCounterResponse;
 import com.bhf.aeroncache.http.responses.DeleteCacheResponse;
 import com.bhf.aeroncache.http.responses.DeleteItemResponse;
+import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
 import com.bhf.aeroncache.http.responses.GetItemResponse;
 import com.bhf.aeroncache.http.responses.IncrementCounterResponse;
@@ -51,6 +52,7 @@ public final class DslJsonHttpResponseWriter implements HttpResponseWriter {
     private static final byte[] OPEN_ERROR_MSG = {'{', '"', 'e', 'r', 'r', 'o', 'r', 'M', 's', 'g', '"', ':'};
     private static final byte[] COMMA_KEY = {',', '"', 'k', 'e', 'y', '"', ':'};
     private static final byte[] COMMA_VALUE = {',', '"', 'v', 'a', 'l', 'u', 'e', '"', ':'};
+    private static final byte[] COMMA_HASH = {',', '"', 'h', 'a', 's', 'h', '"', ':'};
     private static final byte[] COMMA_HELP_MSG = {',', '"', 'h', 'e', 'l', 'p', 'M', 's', 'g', '"', ':'};
     private static final byte[] COMMA_STATUS =
             {',', '"', 'o', 'p', 'e', 'r', 'a', 't', 'i', 'o', 'n', 'S', 't', 'a', 't', 'u', 's', '"', ':'};
@@ -89,6 +91,14 @@ public final class DslJsonHttpResponseWriter implements HttpResponseWriter {
             case IncrementCounterResponse r -> counter(w, r.cacheId(), r.key(), r.value(), r.operationStatus());
             case DecrementCounterResponse r -> counter(w, r.cacheId(), r.key(), r.value(), r.operationStatus());
             case SetCounterResponse r -> counter(w, r.cacheId(), r.key(), r.value(), r.operationStatus());
+            case GetCacheHashResponse r -> {
+                w.writeAscii(OPEN_CACHE_ID);
+                str(w, r.cacheId());
+                status(w, r.operationStatus());
+                w.writeAscii(COMMA_HASH);
+                NumberConverter.serialize(r.hash(), w);
+                w.writeByte((byte) '}');
+            }
             case RequestErrorResponse r -> {
                 w.writeAscii(OPEN_ERROR_MSG);
                 str(w, r.errorMsg());

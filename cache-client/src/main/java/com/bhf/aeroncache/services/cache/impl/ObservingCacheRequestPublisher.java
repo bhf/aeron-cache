@@ -175,6 +175,17 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
     }
 
     @Override
+    public void getCacheHash(String requestId, BI cacheId) {
+        rbPublisher.getCacheHash(requestId, cacheId);
+    }
+
+    @Override
+    public void getCacheHash(String requestId, BI cacheId, Consumer<GetCacheHashResult<I>> c) {
+        cacheResponseObservers.getCacheHash(requestId, cacheId, c);
+        rbPublisher.getCacheHash(requestId, cacheId);
+    }
+
+    @Override
     public void getAllCacheStats(String requestId) {
         rbPublisher.getAllCacheStats(requestId);
     }
@@ -281,6 +292,11 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
     @Override
     public void handleAllCacheEntries(GetAllCacheEntriesResult<I, K, V> getCacheEntriesResult) {
         cacheResponseHandler.handleAllCacheEntries(getCacheEntriesResult);
+    }
+
+    @Override
+    public void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {
+        cacheResponseHandler.handleCacheHash(getCacheHashResult);
     }
 
     @Override

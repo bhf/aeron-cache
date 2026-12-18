@@ -57,6 +57,11 @@ class RegularStringCountersCacheRequestCodecTest extends AbstractCountersCacheRe
     }
 
     @Override
+    protected int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer b) {
+        return encoder.encodeGetCacheHash(requestId, cacheId, b);
+    }
+
+    @Override
     protected int encodeIncrement(String requestId, String cacheId, String counterId, long amount, long ttl, MutableDirectBuffer b) {
         return encoder.encodeIncrementCounterRequest(requestId, cacheId, counterId, amount, ttl, b);
     }

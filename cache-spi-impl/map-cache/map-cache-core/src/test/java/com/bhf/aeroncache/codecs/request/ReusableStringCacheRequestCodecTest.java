@@ -66,6 +66,11 @@ class ReusableStringCacheRequestCodecTest extends AbstractStringCacheRequestCode
     }
 
     @Override
+    protected int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer b) {
+        return encoder.encodeGetCacheHash(requestId, rs(cacheId), b);
+    }
+
+    @Override
     protected int encodeSubscribe(String requestId, List<String> cacheIds, List<String> keys,
                                   List<SubscriptionMode> modes, boolean sendSnapshot, MutableDirectBuffer b) {
         return encoder.encodeCacheSubscribe(requestId, cacheIds.stream().map(ReusableStringCacheRequestCodecTest::rs).toList(),

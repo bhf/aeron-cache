@@ -22,6 +22,7 @@ public class ReusableStringCountersCacheRequestEncoder implements CountersCacheR
     private final RemoveCounterRequestEncoder removeCacheEntryEncoder = new RemoveCounterRequestEncoder();
     private final CancelCounterItemRemovalEncoder cancelItemRemovalEncoder = new CancelCounterItemRemovalEncoder();
     private final GetAllCounterCacheEntriesEncoder getAllCacheEntriesEncoder = new GetAllCounterCacheEntriesEncoder();
+    private final GetCounterCacheHashEncoder getCacheHashEncoder = new GetCounterCacheHashEncoder();
     private final CounterCacheSubscriptionRequestEncoder cacheSubscriptionRequestEncoder = new CounterCacheSubscriptionRequestEncoder();
     private final CounterCacheUnsubscribeRequestEncoder cacheUnsubscribeRequestEncoder = new CounterCacheUnsubscribeRequestEncoder();
     private final GetCounterStatsEncoder getCacheStatsEncoder = new GetCounterStatsEncoder();
@@ -133,6 +134,14 @@ public class ReusableStringCountersCacheRequestEncoder implements CountersCacheR
         getAllCacheEntriesEncoder.cacheId(cacheId.value());
         getAllCacheEntriesEncoder.requestId(requestId);
         return getAllCacheEntriesEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheHash(String requestId, ReusableString cacheId, MutableDirectBuffer msgBuffer) {
+        getCacheHashEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder);
+        getCacheHashEncoder.cacheId(cacheId.value());
+        getCacheHashEncoder.requestId(requestId);
+        return getCacheHashEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
     @Override

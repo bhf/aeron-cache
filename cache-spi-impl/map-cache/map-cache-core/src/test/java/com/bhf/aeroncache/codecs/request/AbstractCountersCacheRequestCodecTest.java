@@ -70,6 +70,8 @@ abstract class AbstractCountersCacheRequestCodecTest {
 
     protected abstract int encodeGetEntries(String requestId, String cacheId, MutableDirectBuffer b);
 
+    protected abstract int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer b);
+
     protected abstract int encodeIncrement(String requestId, String cacheId, String counterId, long amount, long ttl, MutableDirectBuffer b);
 
     protected abstract int encodeDecrement(String requestId, String cacheId, String counterId, long amount, long ttl, MutableDirectBuffer b);
@@ -177,6 +179,17 @@ abstract class AbstractCountersCacheRequestCodecTest {
         encodeGetEntries(REQUEST_ID, CACHE_ID, buffer);
         var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
         decoder.decodeGetAllCacheEntriesRequest(buffer, 0, details);
+
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(REQUEST_ID, details.getRequestId());
+    }
+
+    @Test
+    @DisplayName("get counter cache hash request round-trips cache id and request id")
+    void getCacheHashRoundTrips() {
+        encodeGetCacheHash(REQUEST_ID, CACHE_ID, buffer);
+        var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
+        decoder.decodeGetCacheHashRequest(buffer, 0, details);
 
         assertEquals(CACHE_ID, details.getCacheId().value());
         assertEquals(REQUEST_ID, details.getRequestId());

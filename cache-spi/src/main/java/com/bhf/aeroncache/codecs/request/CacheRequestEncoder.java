@@ -26,6 +26,8 @@ public interface CacheRequestEncoder<I, K, V> {
 
     int encodeGetCacheEntries(String requestId, I cacheId, MutableDirectBuffer msgBuffer);
 
+    int encodeGetCacheHash(String requestId, I cacheId, MutableDirectBuffer msgBuffer);
+
     /**
      * Encode a whole-cache subscription request in {@link SubscriptionMode#FULL} mode. Delegates to the
      * key/mode aware overload with {@code null} keys (whole-cache) and {@link SubscriptionMode#FULL} modes.

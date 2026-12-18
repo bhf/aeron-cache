@@ -39,6 +39,7 @@ public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V
     final Map<String, Consumer<PatchValueResult<I, K, V>>> patchValueObservers;
     final Map<String, Consumer<ClearCacheResult<I>>> clearCacheObservers;
     final Map<String, Consumer<GetAllCacheEntriesResult<I, K, V>>> getCacheEntriesObservers;
+    final Map<String, Consumer<GetCacheHashResult<I>>> getCacheHashObservers;
     final Map<String, Consumer<CacheStatsResult<I>>> allCacheStatsObservers;
     final Map<String, Consumer<AllTimersResult<I, K>>> allTimersObservers;
     final Map<String, Consumer<CacheSubscriptionResult<I,K,V>>> cacheSubscribeObservers;
@@ -80,6 +81,7 @@ public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V
         patchValueObservers = newMap(concurrent);
         clearCacheObservers = newMap(concurrent);
         getCacheEntriesObservers = newMap(concurrent);
+        getCacheHashObservers = newMap(concurrent);
         allCacheStatsObservers = newMap(concurrent);
         allTimersObservers = newMap(concurrent);
         cacheSubscribeObservers = newMap(concurrent);
@@ -137,6 +139,11 @@ public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V
     @Override
     public void getCacheEntries(String requestId, BI cacheId, Consumer<GetAllCacheEntriesResult<I, K, V>> c) {
         getCacheEntriesObservers.put(requestId, c);
+    }
+
+    @Override
+    public void getCacheHash(String requestId, BI cacheId, Consumer<GetCacheHashResult<I>> c) {
+        getCacheHashObservers.put(requestId, c);
     }
 
     @Override
@@ -203,6 +210,15 @@ public class CacheResponseMapObservers<I extends Reusable, K extends Reusable, V
 
         if (getCacheEntriesConsumer != null) {
             getCacheEntriesConsumer.accept(getCacheEntriesResult);
+        }
+    }
+
+    @Override
+    public void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {
+        var targetId = getCacheHashResult.getRequestId();
+        var observer = getCacheHashObservers.remove(targetId);
+        if (observer != null) {
+            observer.accept(getCacheHashResult);
         }
     }
 

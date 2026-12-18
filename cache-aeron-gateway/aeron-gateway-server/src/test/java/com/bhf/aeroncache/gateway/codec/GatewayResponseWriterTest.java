@@ -4,6 +4,7 @@ import com.bhf.aeroncache.gateway.messages.BooleanType;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandResponseDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayEntriesDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayErrorDecoder;
+import com.bhf.aeroncache.gateway.messages.GatewayHashDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayStatsDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
@@ -78,7 +79,7 @@ class GatewayResponseWriterTest {
         items.put("k2", "v2");
 
         // Act
-        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", items, true);
+        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", items, true, 0xABCDL);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -90,6 +91,7 @@ class GatewayResponseWriterTest {
 
         assertEquals(OperationStatus.SUCCESS, decoder.status());
         assertEquals(BooleanType.T, decoder.endOfBatch());
+        assertEquals(0xABCDL, decoder.hash());
 
         GatewayEntriesDecoder.ItemsDecoder itemsDecoder = decoder.items();
         assertEquals(2, itemsDecoder.count());
@@ -112,7 +114,7 @@ class GatewayResponseWriterTest {
         // (no items in the terminal batch)
 
         // Act
-        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", Map.of(), true);
+        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", Map.of(), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -133,7 +135,7 @@ class GatewayResponseWriterTest {
         Map<String, String> items = Map.of("only", "one");
 
         // Act
-        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", items, false);
+        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", items, false, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -152,7 +154,7 @@ class GatewayResponseWriterTest {
         items.put("nullVal", null);
 
         // Act
-        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", items, true);
+        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", items, true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -175,9 +177,9 @@ class GatewayResponseWriterTest {
         Map<String, String> finalBatch = Map.of("b", "2");
 
         // Act
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", firstBatch, false);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", firstBatch, false, 0L);
         BooleanType firstEndOfBatch = decodeEndOfBatch(lastFrame());
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", finalBatch, true);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", finalBatch, true, 0L);
         BooleanType finalEndOfBatch = decodeEndOfBatch(lastFrame());
 
         // Assert
@@ -258,6 +260,44 @@ class GatewayResponseWriterTest {
         assertEquals("cacheX", decoder.cacheId());
         assertEquals("key1", decoder.key());
         assertEquals("value1", decoder.value());
+    }
+
+    @Test
+    @DisplayName("Should encode a hash response that round-trips through the decoder")
+    void shouldEncodeHashResponseThatRoundTrips() {
+        // Act
+        writer.writeHash(publication, "corr-hash", CacheOperationStatus.SUCCESS, "cacheH", 0xDEADBEEFL);
+
+        // Assert
+        UnsafeBuffer buf = lastFrame();
+        int offset = wrapHeader(buf);
+        assertEquals(GatewayHashDecoder.TEMPLATE_ID, headerDecoder.templateId());
+
+        GatewayHashDecoder decoder = new GatewayHashDecoder();
+        decoder.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+
+        assertEquals(OperationStatus.SUCCESS, decoder.status());
+        assertEquals(0xDEADBEEFL, decoder.hash());
+        assertEquals("corr-hash", decoder.correlationId());
+        assertEquals("cacheH", decoder.cacheId());
+    }
+
+    @Test
+    @DisplayName("Should encode a hash response carrying an UNKNOWN_CACHE status")
+    void shouldEncodeUnknownCacheHashResponse() {
+        // Act
+        writer.writeHash(publication, "corr-hash-2", CacheOperationStatus.UNKNOWN_CACHE, "missing", 0L);
+
+        // Assert
+        UnsafeBuffer buf = lastFrame();
+        int offset = wrapHeader(buf);
+        GatewayHashDecoder decoder = new GatewayHashDecoder();
+        decoder.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+
+        assertEquals(OperationStatus.UNKNOWN_CACHE, decoder.status());
+        assertEquals(0L, decoder.hash());
+        assertEquals("corr-hash-2", decoder.correlationId());
+        assertEquals("missing", decoder.cacheId());
     }
 
     @Test

@@ -43,6 +43,7 @@ public class GatewayResponseWriter {
     private final GatewayCommandResponseEncoder commandResponseEncoder = new GatewayCommandResponseEncoder();
     private final GatewayStreamUpdateEncoder streamUpdateEncoder = new GatewayStreamUpdateEncoder();
     private final GatewayEntriesEncoder entriesEncoder = new GatewayEntriesEncoder();
+    private final com.bhf.aeroncache.gateway.messages.GatewayHashEncoder hashEncoder = new com.bhf.aeroncache.gateway.messages.GatewayHashEncoder();
     private final GatewayStatsEncoder statsEncoder = new GatewayStatsEncoder();
     private final GatewayErrorEncoder errorEncoder = new GatewayErrorEncoder();
     private final GatewaySubscribeAckEncoder subscribeAckEncoder = new GatewaySubscribeAckEncoder();
@@ -71,12 +72,14 @@ public class GatewayResponseWriter {
      *
      * @param items      the key/value pairs in this batch (may be empty for a terminal end-of-batch frame).
      * @param endOfBatch {@code true} when this is the final batch for the request.
+     * @param hash       the content hash: the running hash on earlier batches, the full hash on the final batch.
      */
     public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
-                             String cacheId, Map<String, String> items, boolean endOfBatch) {
+                             String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
         var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
-                .endOfBatch(mapBoolean(endOfBatch));
+                .endOfBatch(mapBoolean(endOfBatch))
+                .hash(hash);
         var itemsEnc = entriesEnc.itemsCount(items.size());
         for (Map.Entry<String, String> entry : items.entrySet()) {
             itemsEnc.next()
@@ -86,6 +89,23 @@ public class GatewayResponseWriter {
         entriesEnc.correlationId(nullSafe(correlationId))
                 .cacheId(nullSafe(cacheId));
         offer(publication, entriesEncoder.limit());
+    }
+
+    /**
+     * Encode and publish a cache content-hash frame in response to a getHash command.
+     * <p>
+     * Mirrors the cluster {@code CacheHashResult}: a single frame carrying the cache's content hash.
+     *
+     * @param hash the content hash, computed in canonical (sorted-key) order.
+     */
+    public void writeHash(Publication publication, String correlationId, CacheOperationStatus status,
+                          String cacheId, long hash) {
+        hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .hash(hash)
+                .correlationId(nullSafe(correlationId))
+                .cacheId(nullSafe(cacheId));
+        offer(publication, hashEncoder.limit());
     }
 
     /**

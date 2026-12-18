@@ -234,6 +234,7 @@
                  description="Get all the entries from a counter cache">
         <field name="status" id="1" type="OperationStatus"/>
         <field name="endOfBatch" id="2" type="BooleanType"/>
+        <field name="hash" id="3" type="int64"/>
         <group name="items" id="30" dimensionType="groupSizeEncoding">
             <field name="counterValue" id="0" type="int64"/>
             <data name="key" id="31" type="varStringEncoding"/>
@@ -300,6 +301,20 @@
         <field name="status" id="1" type="OperationStatus"/>
         <data name="cacheId" id="2" type="varStringEncoding"/>
         <data name="key" id="3" type="varStringEncoding"/>
+        <data name="requestId" id="4" type="varStringEncoding"/>
+    </sbe:message>
+
+    <sbe:message name="GetCounterCacheHash" id="229" semanticType="GetCounterCacheHash"
+                 description="Get the content hash of the specified counter cache, recomputed if stale">
+        <data name="cacheId" id="1" type="varStringEncoding"/>
+        <data name="requestId" id="2" type="varStringEncoding"/>
+    </sbe:message>
+
+    <sbe:message name="CounterCacheHashResult" id="230" semanticType="CounterCacheHashResult"
+                 description="The content hash of a counter cache">
+        <field name="status" id="1" type="OperationStatus"/>
+        <field name="hash" id="2" type="int64"/>
+        <data name="cacheId" id="3" type="varStringEncoding"/>
         <data name="requestId" id="4" type="varStringEncoding"/>
     </sbe:message>
 

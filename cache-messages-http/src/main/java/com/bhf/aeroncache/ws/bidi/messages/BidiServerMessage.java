@@ -9,7 +9,7 @@ package com.bhf.aeroncache.ws.bidi.messages;
  * {@link BidiStreamUpdate}, {@link BidiError}, {@link BidiEntries} and {@link BidiStats}.</p>
  */
 public sealed interface BidiServerMessage
-        permits BidiCommandResponse, BidiStreamUpdate, BidiError, BidiEntries, BidiStats, BidiSubscribeAck, BidiBulkResponse, BidiTimers {
+        permits BidiCommandResponse, BidiStreamUpdate, BidiError, BidiEntries, BidiHash, BidiStats, BidiSubscribeAck, BidiBulkResponse, BidiTimers {
 
     /** The {@code type} discriminator value for a command-response frame. */
     String COMMAND_RESPONSE = "commandResponse";
@@ -19,6 +19,8 @@ public sealed interface BidiServerMessage
     String ERROR = "error";
     /** The {@code type} discriminator value for an entries batch frame. */
     String ENTRIES = "entries";
+    /** The {@code type} discriminator value for a cache content-hash frame. */
+    String HASH = "hash";
     /** The {@code type} discriminator value for a stats batch frame. */
     String STATS = "stats";
     /** The {@code type} discriminator value for a subscription-confirmed ack frame. */

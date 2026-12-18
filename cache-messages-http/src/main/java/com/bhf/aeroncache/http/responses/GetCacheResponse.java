@@ -9,6 +9,7 @@ import java.util.List;
  * @param cacheId The cache ID.
  * @param operationStatus The status of the operation.
  * @param items The items in the cache.
+ * @param hash The content hash of the cache the items belong to, computed in canonical (sorted-key) order.
  */
-public record GetCacheResponse(String cacheId, CacheOperationStatus operationStatus, List<CacheItem> items) {
+public record GetCacheResponse(String cacheId, CacheOperationStatus operationStatus, List<CacheItem> items, long hash) {
 }

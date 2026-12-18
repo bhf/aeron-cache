@@ -22,6 +22,7 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
     private final DecrementCounterRequestEncoder decrementCounterRequestEncoder = new DecrementCounterRequestEncoder();
     private final SetCounterRequestEncoder setCounterRequestEncoder = new SetCounterRequestEncoder();
     private final GetCounterStatsEncoder getCacheStatsEncoder = new GetCounterStatsEncoder();
+    private final GetCounterCacheHashEncoder getCacheHashEncoder = new GetCounterCacheHashEncoder();
 
     @Override
     public int encodePatchValue(String requestId, String cacheId, String key, Long value, MutableDirectBuffer msgBuffer) {
@@ -129,6 +130,14 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
                 .cacheId(cacheId)
                 .requestId(requestId);
         return getAllCacheEntriesEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheHash(String requestId, String cacheId, MutableDirectBuffer msgBuffer) {
+        getCacheHashEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .cacheId(cacheId)
+                .requestId(requestId);
+        return getCacheHashEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
     @Override

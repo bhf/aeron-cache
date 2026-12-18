@@ -46,7 +46,7 @@ public final class SoakRecordingListener implements GatewayClientListener {
     }
 
     @Override
-    public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch) {
+    public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
         entriesAccumulated.computeIfAbsent(correlationId, k -> new ConcurrentHashMap<>()).putAll(items);
         entriesStatus.put(correlationId, status);
         if (endOfBatch) {

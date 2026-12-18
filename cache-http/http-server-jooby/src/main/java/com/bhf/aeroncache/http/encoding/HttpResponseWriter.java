@@ -6,6 +6,7 @@ import com.bhf.aeroncache.http.responses.CreateCacheResponse;
 import com.bhf.aeroncache.http.responses.DecrementCounterResponse;
 import com.bhf.aeroncache.http.responses.DeleteCacheResponse;
 import com.bhf.aeroncache.http.responses.DeleteItemResponse;
+import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
 import com.bhf.aeroncache.http.responses.GetItemResponse;
 import com.bhf.aeroncache.http.responses.IncrementCounterResponse;
@@ -44,6 +45,7 @@ public interface HttpResponseWriter {
      */
     static boolean isKnown(Object v) {
         return v instanceof GetItemResponse
+                || v instanceof GetCacheHashResponse
                 || v instanceof PutItemResponse
                 || v instanceof PatchItemResponse
                 || v instanceof DeleteItemResponse

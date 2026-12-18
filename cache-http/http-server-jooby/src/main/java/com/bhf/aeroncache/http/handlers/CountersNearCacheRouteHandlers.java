@@ -4,6 +4,7 @@ import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.http.application.HttpApplication;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.CounterItem;
+import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
 import com.bhf.aeroncache.http.responses.GetCountersResponse;
 import com.bhf.aeroncache.http.responses.PrimeNearCacheResponse;
@@ -13,6 +14,8 @@ import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.subscription.NearCacheCoordinator;
+import com.bhf.aeroncache.services.integrity.ContentHashes;
+import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.jooby.Context;
 import lombok.extern.log4j.Log4j2;
@@ -166,19 +169,57 @@ public class CountersNearCacheRouteHandlers {
 
             if (nearCacheManager.contains(cacheId)) {
                 var localCache = nearCacheManager.get(cacheId);
-                var items = localCache.snapshot().entrySet().stream()
+                var snapshot = localCache.snapshot();
+                var items = snapshot.entrySet().stream()
                         .map(e -> new CounterItem(e.getKey(), (Long) e.getValue()))
                         .toList();
-                var response = new GetCountersResponse(cacheId, CacheOperationStatus.SUCCESS, items);
+                // Hash the local copy the same way the cluster hashes its counter cache, so the two are comparable.
+                var hash = ContentHashes.hashOf(snapshot, new NoOpStreamingHasher<>());
+                var response = new GetCountersResponse(cacheId, CacheOperationStatus.SUCCESS, items, hash);
                 ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.SUCCESS));
                 return response;
             } else {
                 nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
                 ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_CACHE));
-                return new GetCountersResponse(cacheId, CacheOperationStatus.UNKNOWN_CACHE, List.of());
+                return new GetCountersResponse(cacheId, CacheOperationStatus.UNKNOWN_CACHE, List.of(), 0L);
             }
         } catch (Exception e) {
             var errorMsg = "Badly formed request to get counter cache content for cache ID " + pathValue(ctx, "cacheId");
+            log.warn(errorMsg);
+            HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
+            var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,
+                    CacheOperationStatus.ERROR);
+            ctx.setResponseCode(HTTPStatusUtils.BAD_REQUEST);
+            return badRequest;
+        }
+    }
+
+    /**
+     * Handle a request for a counter cache's content hash, computed from the local near cache snapshot the
+     * same way the cluster hashes its counter cache, so the two are comparable. A miss primes the near cache
+     * and returns {@code UNKNOWN_CACHE} rather than reading through to the cluster.
+     *
+     * @param ctx The context.
+     * @return the response to render.
+     */
+    public Object handleGetCacheHashRequest(Context ctx) {
+        try {
+            var cacheId = ctx.path("cacheId").value();
+            log.info("Got get near counter cache hash request on cacheId {}", cacheId);
+
+            if (nearCacheManager.contains(cacheId)) {
+                var localCache = nearCacheManager.get(cacheId);
+                var snapshot = localCache.snapshot();
+                var hash = ContentHashes.hashOf(snapshot, new NoOpStreamingHasher<>());
+                ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.SUCCESS));
+                return new GetCacheHashResponse(cacheId, CacheOperationStatus.SUCCESS, hash);
+            } else {
+                nearCacheCoordinator.primeNearCache(clusterSupplier.get(), cacheId);
+                ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.UNKNOWN_CACHE));
+                return new GetCacheHashResponse(cacheId, CacheOperationStatus.UNKNOWN_CACHE, 0L);
+            }
+        } catch (Exception e) {
+            var errorMsg = "Badly formed request to get counter cache hash for cache ID " + pathValue(ctx, "cacheId");
             log.warn(errorMsg);
             HttpApplication.statsTracker.getTotalErrors().incrementAndGet();
             var badRequest = new RequestErrorResponse(errorMsg, ErrorMessages.CHECK_ALL_VALUES,

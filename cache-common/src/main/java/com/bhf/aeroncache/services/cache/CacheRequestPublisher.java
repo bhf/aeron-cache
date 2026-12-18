@@ -96,6 +96,14 @@ public interface CacheRequestPublisher<BI,BK,BV> {
     void getCacheEntries(String requestId, BI cacheId);
 
     /**
+     * Send a message to get the content hash of a cache, recomputed by the cluster if it is stale.
+     *
+     * @param requestId The Id of this request.
+     * @param cacheId   The ID of the cache whose content hash we want.
+     */
+    void getCacheHash(String requestId, BI cacheId);
+
+    /**
      * Send a message to get all cache stats from the cluster.
      *
      * @param requestId The Id of this request.

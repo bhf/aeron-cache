@@ -6,6 +6,7 @@ import com.bhf.aeroncache.http.responses.CreateCacheResponse;
 import com.bhf.aeroncache.http.responses.DecrementCounterResponse;
 import com.bhf.aeroncache.http.responses.DeleteCacheResponse;
 import com.bhf.aeroncache.http.responses.DeleteItemResponse;
+import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
 import com.bhf.aeroncache.http.responses.GetItemResponse;
 import com.bhf.aeroncache.http.responses.IncrementCounterResponse;
@@ -136,6 +137,13 @@ public final class JacksonHttpResponseWriter implements HttpResponseWriter {
                 str(g, "key", r.key());
                 lng(g, "value", r.value());
                 status(g, r.operationStatus());
+                g.writeEndObject();
+            }
+            case GetCacheHashResponse r -> {
+                g.writeStartObject();
+                str(g, "cacheId", r.cacheId());
+                status(g, r.operationStatus());
+                g.writeNumberField("hash", r.hash());
                 g.writeEndObject();
             }
             case RequestErrorResponse r -> {

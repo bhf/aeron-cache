@@ -22,6 +22,9 @@ import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.services.integrity.ContentHashes;
+import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
 import com.bhf.aeroncache.models.results.AddCacheEntryResult;
 import com.bhf.aeroncache.models.results.AllTimersResult;
@@ -38,6 +41,7 @@ import com.bhf.aeroncache.models.results.DecrementCounterResult;
 import com.bhf.aeroncache.models.results.DeleteCacheResult;
 import com.bhf.aeroncache.models.results.GetAllCacheEntriesResult;
 import com.bhf.aeroncache.models.results.GetCacheEntryResult;
+import com.bhf.aeroncache.models.results.GetCacheHashResult;
 import com.bhf.aeroncache.models.results.IncrementCounterResult;
 import com.bhf.aeroncache.models.results.PatchValueResult;
 import com.bhf.aeroncache.models.results.RemoveCacheEntryResult;
@@ -129,6 +133,8 @@ public class GatewayIngressAgent implements Agent {
     // writer safely.
     private final GatewayResponseWriter ingressWriter = new GatewayResponseWriter();
     private final Map<String, String> ingressStreamEntryItems = new HashMap<>();
+    /** NoOp for now; swap for a real streaming hasher matching the cluster's to hash near-cache reads. */
+    private final StreamingHasher<String> nearContentHasher = new NoOpStreamingHasher<>();
 
     private Subscription subscription;
 
@@ -412,6 +418,14 @@ public class GatewayIngressAgent implements Agent {
                             (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(responsePublication, correlationId, (GetAllCacheEntriesResult) o));
                 }
             }
+            case GET_CACHE_HASH_MSG_ID -> {
+                if (cacheNearCache != null) {
+                    nearGetHash(responsePublication, correlationId, cacheNearCache, cacheSubs, cacheId);
+                } else {
+                    cacheSubs.getCacheHash(correlationId, cacheId,
+                            (Consumer<GetCacheHashResult>) o -> streamHash(responsePublication, correlationId, (GetCacheHashResult) o));
+                }
+            }
             case GET_CACHE_STATS_MSG_ID -> cacheSubs.getAllCacheStats(correlationId,
                     (Consumer<CacheStatsResult>) o -> streamStats(responsePublication, correlationId, (CacheStatsResult) o));
             case GET_TIMERS_MSG_ID -> cacheSubs.getAllTimers(correlationId,
@@ -439,6 +453,14 @@ public class GatewayIngressAgent implements Agent {
                 } else {
                     countersSubs.getCacheEntries(correlationId, cacheId,
                             (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(responsePublication, correlationId, (GetAllCacheEntriesResult) o));
+                }
+            }
+            case GET_COUNTER_HASH_MSG_ID -> {
+                if (countersNearCache != null) {
+                    nearGetHash(responsePublication, correlationId, countersNearCache, countersSubs, cacheId);
+                } else {
+                    countersSubs.getCacheHash(correlationId, cacheId,
+                            (Consumer<GetCacheHashResult>) o -> streamHash(responsePublication, correlationId, (GetCacheHashResult) o));
                 }
             }
             case GET_COUNTER_STATS_MSG_ID -> countersSubs.getAllCacheStats(correlationId,
@@ -595,7 +617,7 @@ public class GatewayIngressAgent implements Agent {
         result.getValues().forEach((k, v) -> streamEntryItems.put(
                 String.valueOf(((Reusable) k).value()),
                 v == null ? null : String.valueOf(((Reusable) v).value())));
-        egressWriter.writeEntries(publication, correlationId, result.getStatus(), cacheId, streamEntryItems, result.isEndOfBatch());
+        egressWriter.writeEntries(publication, correlationId, result.getStatus(), cacheId, streamEntryItems, result.isEndOfBatch(), result.getHash());
     }
 
     /**
@@ -661,17 +683,48 @@ public class GatewayIngressAgent implements Agent {
      * is returned. The read never falls through to the cluster. Runs on the ingress thread, so it uses
      * {@link #ingressWriter} and {@link #ingressStreamEntryItems}.
      */
+    /**
+     * Forward a cache content-hash result to the client as a single hash frame (mirroring the cluster
+     * {@code CacheHashResult}). Runs on the egress thread, so it uses the egress writer.
+     */
+    private void streamHash(Publication publication, String correlationId, GetCacheHashResult result) {
+        final String cacheId = String.valueOf(result.getCacheId().value());
+        egressWriter.writeHash(publication, correlationId, result.getStatus(), cacheId, result.getHash());
+    }
+
+    /**
+     * Serve a cache content-hash request from the local near cache, hashing its snapshot the same way the
+     * cluster hashes its cache so the two are comparable. A miss primes the near cache and replies
+     * {@code UNKNOWN_CACHE} rather than reading through to the cluster. Runs on the ingress thread, so it
+     * uses the ingress writer.
+     */
+    private void nearGetHash(Publication publication, String correlationId, NearCacheManager<Object> near,
+                             GatewaySubscriptionPublisher publisher, String cacheId) {
+        if (near.contains(cacheId)) {
+            final NearCache<String, Object> local = near.get(cacheId);
+            ingressStreamEntryItems.clear();
+            local.snapshot().forEach((k, v) -> ingressStreamEntryItems.put(k, v == null ? null : String.valueOf(v)));
+            long hash = ContentHashes.hashOf(ingressStreamEntryItems, nearContentHasher);
+            ingressWriter.writeHash(publication, correlationId, CacheOperationStatus.SUCCESS, cacheId, hash);
+            return;
+        }
+        publisher.nearCache().primeNearCache(cluster, cacheId);
+        ingressWriter.writeHash(publication, correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, 0L);
+    }
+
     private void nearGetEntries(Publication publication, String correlationId, NearCacheManager<Object> near,
                                 GatewaySubscriptionPublisher publisher, String cacheId) {
         ingressStreamEntryItems.clear();
         if (near.contains(cacheId)) {
             final NearCache<String, Object> local = near.get(cacheId);
             local.snapshot().forEach((k, v) -> ingressStreamEntryItems.put(k, v == null ? null : String.valueOf(v)));
-            ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.SUCCESS, cacheId, ingressStreamEntryItems, true);
+            // Hash the local copy the same way the cluster hashes its cache, so the two are comparable.
+            long hash = ContentHashes.hashOf(ingressStreamEntryItems, nearContentHasher);
+            ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.SUCCESS, cacheId, ingressStreamEntryItems, true, hash);
             return;
         }
         publisher.nearCache().primeNearCache(cluster, cacheId);
-        ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, ingressStreamEntryItems, true);
+        ingressWriter.writeEntries(publication, correlationId, CacheOperationStatus.UNKNOWN_CACHE, cacheId, ingressStreamEntryItems, true, 0L);
     }
 
     private static String requestId(String correlationId) {

@@ -26,6 +26,13 @@ public class GroupedResponseHandler<I extends Reusable, K extends Reusable, V ex
     }
 
     @Override
+    public void handleCacheHash(GetCacheHashResult<I> getCacheHashResult) {
+        for(CacheResponseHandler handler : handlers){
+            handler.handleCacheHash(getCacheHashResult);
+        }
+    }
+
+    @Override
     public void handleCacheCreated(CreateCacheResult<I> createCacheResult) {
         for(CacheResponseHandler handler : handlers){
             handler.handleCacheCreated(createCacheResult);

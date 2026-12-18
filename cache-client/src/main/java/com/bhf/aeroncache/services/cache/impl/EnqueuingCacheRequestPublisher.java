@@ -74,6 +74,11 @@ public class EnqueuingCacheRequestPublisher<RI extends Reusable, RK extends Reus
     }
 
     @Override
+    public void getCacheHash(String requestId, BI cacheId, Consumer<GetCacheHashResult<RI>> c) {
+        executor.submit(() -> delegate.getCacheHash(requestId, cacheId, c));
+    }
+
+    @Override
     public void getAllCacheStats(String requestId, Consumer<CacheStatsResult<RI>> c) {
         executor.submit(() -> delegate.getAllCacheStats(requestId, c));
     }

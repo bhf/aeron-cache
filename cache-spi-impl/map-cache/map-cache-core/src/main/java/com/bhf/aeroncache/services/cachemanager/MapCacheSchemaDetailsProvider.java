@@ -50,6 +50,11 @@ public class MapCacheSchemaDetailsProvider implements CacheSchemaDetailsProvider
     }
 
     @Override
+    public int getGetCacheHashId() {
+        return GetCacheHashEncoder.TEMPLATE_ID;
+    }
+
+    @Override
     public int getGetCacheStatsId() {
         return GetCacheStatsEncoder.TEMPLATE_ID;
     }
@@ -112,6 +117,11 @@ public class MapCacheSchemaDetailsProvider implements CacheSchemaDetailsProvider
     @Override
     public int getGetAllCounterCacheEntriesId() {
         return GetAllCounterCacheEntriesEncoder.TEMPLATE_ID;
+    }
+
+    @Override
+    public int getGetCounterCacheHashId() {
+        return GetCounterCacheHashEncoder.TEMPLATE_ID;
     }
 
     @Override

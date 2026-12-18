@@ -22,6 +22,8 @@ public interface CacheSchemaDetailsProvider {
 
     int getGetAllCacheEntriesId();
 
+    int getGetCacheHashId();
+
     int getGetCacheStatsId();
 
     int getGetAllTimersId();
@@ -49,6 +51,8 @@ public interface CacheSchemaDetailsProvider {
     int getDeleteCounterCacheId();
 
     int getGetAllCounterCacheEntriesId();
+
+    int getGetCounterCacheHashId();
 
     int getCounterCacheSubscriptionRequestId();
 

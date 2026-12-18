@@ -23,6 +23,14 @@ public abstract class AbstractCache<I extends Reusable, K extends Reusable, V ex
     protected final Supplier<V> valueSupplier;
     protected final CacheStats<I> stats;
 
+    /**
+     * Monotonically increasing marker bumped on every content change. A cached hash is only reused while
+     * the version it was computed at still matches this value.
+     */
+    protected long mutationVersion = 0L;
+    private long cachedHashVersion = Long.MIN_VALUE;
+    private long cachedHash = 0L;
+
     public AbstractCache(Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier) {
         this.addCacheEntryResult = new AddCacheEntryResult<>(indexSupplier.get(), keySupplier.get());
         this.removeCacheEntryResult = new RemoveCacheEntryResult<>(indexSupplier.get(), keySupplier.get());
@@ -39,4 +47,35 @@ public abstract class AbstractCache<I extends Reusable, K extends Reusable, V ex
     public CacheStats getCacheStats() {
         return stats;
     }
+
+    @Override
+    public void recordMutation() {
+        mutationVersion++;
+    }
+
+    /**
+     * The current mutation version of this cache; bumped on every content change.
+     *
+     * @return the mutation version.
+     */
+    public long getMutationVersion() {
+        return mutationVersion;
+    }
+
+    @Override
+    public final long getContentHash() {
+        if (cachedHashVersion != mutationVersion) {
+            cachedHash = computeContentHash();
+            cachedHashVersion = mutationVersion;
+        }
+        return cachedHash;
+    }
+
+    /**
+     * Compute the content hash from scratch over the current entries, in a deterministic (sorted-key)
+     * order. Called by {@link #getContentHash()} only when the cached value is stale.
+     *
+     * @return the freshly computed content hash.
+     */
+    protected abstract long computeContentHash();
 }

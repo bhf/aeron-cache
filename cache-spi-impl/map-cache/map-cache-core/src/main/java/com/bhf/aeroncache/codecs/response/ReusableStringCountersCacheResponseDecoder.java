@@ -24,6 +24,7 @@ public class ReusableStringCountersCacheResponseDecoder implements CountersCache
     private final CounterCacheSubscriptionResponseDecoder cacheSubscriptionResponseDecoder = new CounterCacheSubscriptionResponseDecoder();
     private final CounterCacheUnsubscribeResponseDecoder cacheUnsubscribeResponseDecoder = new CounterCacheUnsubscribeResponseDecoder();
     private final AllCounterCacheStatsResultDecoder allCacheStatsResultDecoder = new AllCounterCacheStatsResultDecoder();
+    private final CounterCacheHashResultDecoder cacheHashResultDecoder = new CounterCacheHashResultDecoder();
 
     @Override
     public void decodeIncrementCounterResponse(DirectBuffer buffer, int offset, IncrementCounterResult<ReusableString, ReusableString> result) {
@@ -76,10 +77,13 @@ public class ReusableStringCountersCacheResponseDecoder implements CountersCache
         allCacheEntriesResultDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var status = getOperationStatus(allCacheEntriesResultDecoder.status());
         var eob = allCacheEntriesResultDecoder.endOfBatch();
+        // Read the fixed-length hash before iterating the var-length items group (SBE field order).
+        var hash = allCacheEntriesResultDecoder.hash();
 
         getCacheEntriesResult.clear();
         getCacheEntriesResult.setStatus(status);
         getCacheEntriesResult.setEndOfBatch(eob == BooleanType.T);
+        getCacheEntriesResult.setHash(hash);
 
         for (AllCounterCacheEntriesResultDecoder.ItemsDecoder entry : allCacheEntriesResultDecoder.items()) {
             var valLong = entry.counterValue();
@@ -96,6 +100,22 @@ public class ReusableStringCountersCacheResponseDecoder implements CountersCache
 
         var cacheID = allCacheEntriesResultDecoder.cacheId();
         getCacheEntriesResult.getCacheId().copyFrom(cacheID);
+    }
+
+    @Override
+    public void decodeCacheHashResult(DirectBuffer buffer, int offset, GetCacheHashResult<ReusableString> getCacheHashResult) {
+        cacheHashResultDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        // Read fixed-length fields (status, hash) before the var-length data fields (SBE field order).
+        var status = getOperationStatus(cacheHashResultDecoder.status());
+        var hash = cacheHashResultDecoder.hash();
+        var cacheId = cacheHashResultDecoder.cacheId();
+        var requestId = cacheHashResultDecoder.requestId();
+
+        getCacheHashResult.clear();
+        getCacheHashResult.getCacheId().copyFrom(cacheId);
+        getCacheHashResult.setHash(hash);
+        getCacheHashResult.setRequestId(requestId);
+        getCacheHashResult.setStatus(status);
     }
 
     @Override
