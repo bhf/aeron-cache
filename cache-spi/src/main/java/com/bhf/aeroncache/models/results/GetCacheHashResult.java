@@ -41,6 +41,12 @@ public class GetCacheHashResult<I extends Reusable> implements Reusable<GetCache
         hash = 0L;
     }
 
+    public void clearReusableFields() {
+        requestId.clear();
+        status = CacheOperationStatus.NONE;
+        hash = 0L;
+    }
+
     @Override
     public void copyFrom(GetCacheHashResult<I> source) {
         this.cacheId.copyFrom(source.cacheId);

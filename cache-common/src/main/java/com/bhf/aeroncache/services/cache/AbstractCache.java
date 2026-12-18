@@ -43,6 +43,14 @@ public abstract class AbstractCache<I extends Reusable, K extends Reusable, V ex
         this.valueSupplier = valueSupplier;
     }
 
+    public void setCacheIdOnFlyweights(I cacheId) {
+        addCacheEntryResult.getCacheId().copyFrom(cacheId);
+        removeCacheEntryResult.getCacheId().copyFrom(cacheId);
+        clearCacheResult.getCacheId().copyFrom(cacheId);
+        getCacheEntryResult.getCacheId().copyFrom(cacheId);
+        patchValueResult.getCacheId().copyFrom(cacheId);
+    }
+
     @Override
     public CacheStats getCacheStats() {
         return stats;

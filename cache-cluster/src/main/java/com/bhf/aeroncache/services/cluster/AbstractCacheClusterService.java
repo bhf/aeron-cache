@@ -683,7 +683,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
 
         var addCacheEntryResult = cache.add(key, value, patchOut);
         addCacheEntryResult.setRequestId(requestId);
-        addCacheEntryResult.getCacheId().copyFrom(cacheId);
 
         if (ttl > 0 && addCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
             long now = cluster.time();
@@ -736,7 +735,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         log.info("Got get cache entry for cache id {} on key {}, requestId {}", cacheId, key, requestId);
         var getCacheEntryResult = cacheManager.getCacheEntry(cacheId, key);
         getCacheEntryResult.setRequestId(requestId);
-        //getCacheEntryResult.getCacheId().copyFrom(cacheId);
         return getCacheEntryResult;
     }
 
@@ -782,7 +780,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
 
         var getCacheHashResult = cacheManager.getCacheHash(cacheId);
         getCacheHashResult.setRequestId(requestId);
-        getCacheHashResult.getCacheId().copyFrom(cacheId);
         var length = encoder.encodeCacheHashResult(cacheId, getCacheHashResult, egressBuffer);
         sendMessage(session, egressBuffer, length);
     }

@@ -45,6 +45,13 @@ public class RemoveCacheEntryResult<I extends Reusable, K extends Reusable> impl
         status = CacheOperationStatus.NONE;
     }
 
+    public void clearReusableFields() {
+        key.clear();
+        requestId.clear();
+        removed = false;
+        status = CacheOperationStatus.NONE;
+    }
+
     /**
      * {@inheritDoc}
      */

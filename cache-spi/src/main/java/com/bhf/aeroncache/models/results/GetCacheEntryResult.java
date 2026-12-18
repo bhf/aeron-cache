@@ -36,6 +36,13 @@ public class GetCacheEntryResult<I extends Reusable, K extends Reusable, V exten
         status = CacheOperationStatus.NONE;
     }
 
+    public void clearReusableFields() {
+        entryKey.clear();
+        entryValue.clear();
+        requestId.clear();
+        status = CacheOperationStatus.NONE;
+    }
+
     @Override
     public void copyFrom(GetCacheEntryResult<I, K, V> source) {
         this.cacheId.copyFrom(source.cacheId);
