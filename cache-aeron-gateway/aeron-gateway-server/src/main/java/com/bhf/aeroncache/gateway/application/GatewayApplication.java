@@ -47,9 +47,13 @@ import io.aeron.Aeron;
 import io.aeron.RethrowingErrorHandler;
 import io.aeron.driver.MediaDriver;
 import io.aeron.logbuffer.FragmentHandler;
-import io.javalin.Javalin;
-import io.javalin.http.Context;
-import io.javalin.http.Handler;
+import io.jooby.Context;
+import io.jooby.Jooby;
+import io.jooby.Route;
+import io.jooby.RouterOptions;
+import io.jooby.ServerOptions;
+import io.jooby.jackson.JacksonModule;
+import io.jooby.netty.NettyServer;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import lombok.extern.log4j.Log4j2;
@@ -69,11 +73,14 @@ import lombok.extern.log4j.Log4j2;
  * liveness/readiness/prometheus for orchestration.
  */
 @Log4j2
-public class GatewayApplication {
+public class GatewayApplication extends Jooby {
 
     public static final String PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
-    private static final String LIVENESS = "/liveness/";
-    private static final String READINESS = "/readiness/";
+    // Registered slash-less: Jooby will not match a request against a route pattern ending in "/" even with
+    // ignoreTrailingSlash set, whereas a slash-less route matches both "/liveness" and the "/liveness/" form
+    // the container health probes use.
+    private static final String LIVENESS = "/liveness";
+    private static final String READINESS = "/readiness";
     private static final String GATEWAY_INFO = "/gatewayInfo";
     private static final String NEAR_CACHES_API = "/api/v1/near/caches";
     private static final String NEAR_CACHE_API_PREFIX = "/api/v1/near/cache/";
@@ -122,6 +129,49 @@ public class GatewayApplication {
     public static int BOUND_PORT;
     /** The static gateway info payload, built lazily on first request and cached for the process lifetime. */
     private static volatile GatewayInfo gatewayInfo;
+    /** The Micrometer registry backing {@code /prometheus}, built before the server bootstraps. */
+    private static PrometheusMeterRegistry metricsRegistry;
+
+    /**
+     * Register every route on the embedded health/admin server. Jooby registers all routes before the
+     * server starts, so the near-cache management routes (reachable only when the near cache is enabled) are
+     * registered here up front rather than added to a running server after the pipeline is wired as the
+     * Javalin server did. Each near-cache route is guarded so it answers 503 until the near-cache pipeline is
+     * live, then dispatches on the gateway agent thread (the single near-cache writer). Liveness, readiness,
+     * prometheus and gateway info read only state available from startup. {@code nearCacheEnabled} and
+     * {@code metricsRegistry} are set before this instance is constructed (see {@link #startHTTPServer(int)}).
+     */
+    {
+        setRouterOptions(new RouterOptions().setIgnoreTrailingSlash(true));
+        install(new JacksonModule());
+
+        get(LIVENESS, ctx -> {
+            ctx.setResponseCode(200);
+            return "OK";
+        });
+        get(READINESS, ctx -> {
+            if (cache != null && cache.isConnected() && clusterConnected.get()) {
+                ctx.setResponseCode(200);
+                return "READY";
+            }
+            ctx.setResponseCode(503);
+            return "NOT_READY";
+        });
+        get("/prometheus", ctx -> {
+            ctx.setResponseType(PROMETHEUS_CONTENT_TYPE);
+            return metricsRegistry.scrape();
+        });
+        get(GATEWAY_INFO, ctx -> gatewayInfo());
+
+        if (nearCacheEnabled) {
+            get(NEAR_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, cacheSubs.nearCache())));
+            post(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, cacheSubs.nearCache())));
+            delete(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, cacheSubs.nearCache())));
+            get(NEAR_COUNTERS_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, countersSubs.nearCache())));
+            post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, countersSubs.nearCache())));
+            delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, countersSubs.nearCache())));
+        }
+    }
 
     public static void main(String[] args) {
         BOUND_PORT = start(DEFAULT_HTTP_PORT);
@@ -174,7 +224,7 @@ public class GatewayApplication {
         nearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
         countersNearCacheManager = nearCacheEnabled ? newNearCacheManager() : null;
 
-        var app = startHTTPServer(httpPort);
+        var boundPort = startHTTPServer(httpPort);
 
         try {
             CacheClientFactory clientFactory = getCacheClientFactory();
@@ -264,19 +314,15 @@ public class GatewayApplication {
                     GatewayApplication::onReadyChanged,
                     NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
-            // The near cache management routes need the subscription publishers, created after the HTTP health
-            // server started, so they are registered on the running server here (Javalin allows adding routes
-            // after start), mirroring the WS/SSE interfaces. Each runs on the agent thread via the control queue.
-            if (nearCacheEnabled) {
-                setupNearCacheManagementRoutes(app);
-            }
-
+            // The near cache management routes were registered up front in the instance initializer (Jooby
+            // registers all routes before the server starts, unlike Javalin); they stay guarded with 503 until
+            // the subscription publishers wired here are live, then dispatch on the gateway agent thread.
             startIngress(aeronCtx.aeronDirectoryName());
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
 
-        BOUND_PORT = app.port();
+        BOUND_PORT = boundPort;
         log.info("Started Aeron gateway HTTP health server on port {}", BOUND_PORT);
         return BOUND_PORT;
     }
@@ -390,37 +436,27 @@ public class GatewayApplication {
         onRawConnectionChanged(true);
     }
 
-    private static Javalin startHTTPServer(int port) {
-        PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
-        registry.config().commonTags("application", "aeron-cache-gateway");
+    /**
+     * Build the Micrometer registry backing {@code /prometheus} and start the embedded Jooby health/admin
+     * server on Netty. The routes themselves are registered in the instance initializer (Jooby registers all
+     * routes before the server starts); this just wires the registry and bootstraps the server.
+     *
+     * @param port the HTTP port to bind, or 0 for an ephemeral port.
+     * @return the bound port.
+     */
+    private static int startHTTPServer(int port) {
+        metricsRegistry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        metricsRegistry.config().commonTags("application", "aeron-cache-gateway");
 
-        return Javalin.create()
-                .get(LIVENESS, ctx -> ctx.status(200).result("OK"))
-                .get(READINESS, ctx -> {
-                    if (cache != null && cache.isConnected() && clusterConnected.get()) {
-                        ctx.status(200).result("READY");
-                    } else {
-                        ctx.status(503).result("NOT_READY");
-                    }
-                })
-                .get("/prometheus", ctx -> ctx.contentType(PROMETHEUS_CONTENT_TYPE).result(registry.scrape()))
-                .get(GATEWAY_INFO, GatewayApplication::handleGatewayInfo)
-                .start(port);
+        var serverOptions = new ServerOptions().setPort(port);
+        var nettyServer = new NettyServer(serverOptions);
+        runApp(new String[]{}, nettyServer, GatewayApplication::new);
+        return serverOptions.getPort();
     }
 
     private static String envOrDefault(String name, String defaultValue) {
         var value = System.getenv(name);
         return value == null || value.isEmpty() ? defaultValue : value;
-    }
-
-    /**
-     * Serve the static gateway info describing this Aeron gateway.
-     *
-     * @param ctx The context.
-     */
-    private static void handleGatewayInfo(Context ctx) {
-        ctx.status(200);
-        ctx.json(gatewayInfo());
     }
 
     /**
@@ -450,43 +486,32 @@ public class GatewayApplication {
     }
 
     /**
-     * Register the HTTP management routes for the near cache on the gateway's health server: list the warm
-     * caches and stop near caching a cache. Only registered when the near cache is enabled. Mirrors the
-     * WS/SSE interfaces, whose near cache management also lives on their HTTP server.
-     *
-     * @param app The Javalin health server.
-     */
-    private static void setupNearCacheManagementRoutes(Javalin app) {
-        app.get(NEAR_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, cacheSubs.nearCache())))
-                .post(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, cacheSubs.nearCache())))
-                .delete(NEAR_CACHE_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, cacheSubs.nearCache())))
-                .get(NEAR_COUNTERS_CACHES_API, onAgentThread(ctx -> handleGetNearCaches(ctx, countersSubs.nearCache())))
-                .post(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handlePrimeNearCache(ctx, countersSubs.nearCache())))
-                .delete(NEAR_COUNTERS_API_PREFIX + "{cacheId}", onAgentThread(ctx -> handleStopNearCache(ctx, countersSubs.nearCache())));
-    }
-
-    /**
-     * Wrap a near-cache management handler so it runs on the gateway agent thread (the single near-cache writer)
-     * via the control queue, blocking the Javalin worker until it completes. Safe from deadlock: these handlers
-     * only read the local near cache or fire-and-forget backend subscribes/unsubscribes, never awaiting a
-     * backend response.
+     * Wrap a near-cache management handler so it runs on the gateway agent thread (the single near-cache
+     * writer) via the control queue, blocking the Jooby worker until it completes and returning the handler's
+     * rendered result. The near-cache routes are registered up front but the subscription publishers they use
+     * are wired later, so the wrapper first answers 503 while the pipeline is not yet live. Safe from deadlock:
+     * these handlers only read the local near cache or fire-and-forget backend subscribes/unsubscribes, never
+     * awaiting a backend response.
      *
      * @param delegate the near cache handler to marshal onto the agent thread.
      * @return the wrapped handler.
      */
-    private static Handler onAgentThread(Handler delegate) {
+    private static Route.Handler onAgentThread(Route.Handler delegate) {
         return ctx -> {
-            var done = new CompletableFuture<Void>();
+            if (controlExecutor == null || cacheSubs == null || countersSubs == null) {
+                ctx.setResponseCode(503);
+                return "NOT_READY";
+            }
+            var done = new CompletableFuture<Object>();
             controlExecutor.submit(() -> {
                 try {
-                    delegate.handle(ctx);
-                    done.complete(null);
+                    done.complete(delegate.apply(ctx));
                 } catch (Throwable t) {
                     done.completeExceptionally(t);
                 }
             });
             try {
-                done.join();
+                return done.join();
             } catch (CompletionException e) {
                 var cause = e.getCause();
                 if (cause instanceof Exception ex) {
@@ -502,15 +527,16 @@ public class GatewayApplication {
      *
      * @param ctx       The context.
      * @param nearCache The near cache to list.
+     * @return the warm cache list.
      */
-    private static void handleGetNearCaches(Context ctx, GatewayNearCacheCoordinator nearCache) {
+    private static Object handleGetNearCaches(Context ctx, GatewayNearCacheCoordinator nearCache) {
         log.info("Got request to list warm near caches");
         List<CacheDetails> warmCaches = new ArrayList<>();
         for (var cacheId : nearCache.warmNearCaches()) {
             warmCaches.add(new CacheDetails(cacheId, nearCache.nearCacheItemCount(cacheId)));
         }
-        ctx.status(200);
-        ctx.json(warmCaches);
+        ctx.setResponseCode(200);
+        return warmCaches;
     }
 
     /**
@@ -519,13 +545,14 @@ public class GatewayApplication {
      *
      * @param ctx       The context.
      * @param nearCache The near cache to stop caching the cache in.
+     * @return the stop near cache response.
      */
-    private static void handleStopNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
-        var cacheId = ctx.pathParam("cacheId");
+    private static Object handleStopNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
+        var cacheId = ctx.path("cacheId").value();
         log.info("Got request to stop near caching cacheId {}", cacheId);
         var wasCached = nearCache.stopNearCaching(cache, cacheId);
-        ctx.status(200);
-        ctx.json(new StopNearCacheResponse(cacheId, wasCached, CacheOperationStatus.SUCCESS));
+        ctx.setResponseCode(200);
+        return new StopNearCacheResponse(cacheId, wasCached, CacheOperationStatus.SUCCESS);
     }
 
     /**
@@ -536,12 +563,13 @@ public class GatewayApplication {
      *
      * @param ctx       The context.
      * @param nearCache The near cache to prime.
+     * @return the prime near cache response.
      */
-    private static void handlePrimeNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
-        var cacheId = ctx.pathParam("cacheId");
+    private static Object handlePrimeNearCache(Context ctx, GatewayNearCacheCoordinator nearCache) {
+        var cacheId = ctx.path("cacheId").value();
         log.info("Got request to prime near caching cacheId {}", cacheId);
         var primed = nearCache.primeNearCache(cache, cacheId);
-        ctx.status(200);
-        ctx.json(new PrimeNearCacheResponse(cacheId, !primed, CacheOperationStatus.SUCCESS));
+        ctx.setResponseCode(200);
+        return new PrimeNearCacheResponse(cacheId, !primed, CacheOperationStatus.SUCCESS);
     }
 }

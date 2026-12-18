@@ -24,6 +24,9 @@ dependencies {
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-common"))
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-server"))
+    // GatewayApplication extends io.jooby.Jooby, so referencing it needs Jooby on the compile classpath.
+    // jooby-netty brings core.
+    testImplementation(libs.jooby.netty)
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-client"))
 
     // Cache SPI implementation so the gateway's ServiceLoader can find a CacheClientFactory.

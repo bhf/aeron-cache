@@ -8,23 +8,21 @@ import com.bhf.aeroncache.http.responses.GatewayInfo;
 import com.bhf.aeroncache.http.responses.GatewayInfoFanoutResponse;
 import com.bhf.aeroncache.models.snapshot.SnapshotInfoResponse;
 import com.fasterxml.jackson.core.type.TypeReference;
-import io.javalin.http.Context;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Verifies that the {@code /api/v1/multi/...} snapshot handlers serve the raw per-backend list
+ * Verifies that the {@code /api/v1/multi/...} snapshot handlers return the raw per-backend list
  * ({@link GatewayResult} per gateway) rather than collapsing it into the single representative
- * result the non-multi handlers return.
+ * result the non-multi handlers return. The handlers are web-framework-agnostic, so each is asserted
+ * directly on its returned value (the Jooby route renders that value as JSON).
  */
 class FanoutRouteHandlersTest {
 
@@ -32,7 +30,6 @@ class FanoutRouteHandlersTest {
     void multiSnapshotInfoServesPerBackendListRatherThanRepresentative() {
         // Arrange - two gateways reporting distinct snapshot state, one with a snapshot present.
         var client = mock(GatewayFanoutClient.class);
-        var ctx = mock(Context.class);
         var present = new SnapshotInfoResponse(true, 100L, 0L, 1L, 7L, 2, 2048L, null);
         var absent = new SnapshotInfoResponse(false, -1L, -1L, -1L, -1L, 0, 0L, null);
         List<GatewayResult<SnapshotInfoResponse>> perBackend = List.of(
@@ -42,20 +39,16 @@ class FanoutRouteHandlersTest {
         var handlers = new FanoutRouteHandlers(client, mock(GatewayFanoutClient.class));
 
         // Act
-        handlers.handleGetSnapshotInfoMulti(ctx);
+        var result = handlers.handleGetSnapshotInfoMulti();
 
-        // Assert - the exact per-backend list is served, not a single representative SnapshotInfoResponse.
-        var captor = org.mockito.ArgumentCaptor.forClass(Object.class);
-        verify(ctx).json(captor.capture());
-        assertInstanceOf(List.class, captor.getValue());
-        assertEquals(perBackend, captor.getValue());
+        // Assert - the exact per-backend list is returned, not a single representative SnapshotInfoResponse.
+        assertEquals(perBackend, result);
     }
 
     @Test
     void multiSnapshotServesPerBackendClusterToolsResults() {
         // Arrange - one gateway snapshots cleanly, the other reports a non-zero exit code.
         var client = mock(GatewayFanoutClient.class);
-        var ctx = mock(Context.class);
         List<GatewayResult<ClusterToolsResponse>> perBackend = List.of(
                 GatewayResult.ok("http://cache-a:7070", new ClusterToolsResponse("snapshot", "folder-a", 0)),
                 GatewayResult.ok("http://cache-b:7070", new ClusterToolsResponse("snapshot", "folder-b", -1)));
@@ -63,19 +56,16 @@ class FanoutRouteHandlersTest {
         var handlers = new FanoutRouteHandlers(client, mock(GatewayFanoutClient.class));
 
         // Act
-        handlers.handleSnapshotMulti(ctx);
+        var result = handlers.handleSnapshotMulti();
 
-        // Assert - both backends' results are served individually, so a failed backend stays visible.
-        var captor = org.mockito.ArgumentCaptor.forClass(Object.class);
-        verify(ctx).json(captor.capture());
-        assertEquals(perBackend, captor.getValue());
+        // Assert - both backends' results are returned individually, so a failed backend stays visible.
+        assertEquals(perBackend, result);
     }
 
     @Test
     void multiSnapshotAndPurgeServesPerBackendPurgeResponsesRatherThanMerged() {
         // Arrange - two gateways each returning their own aggregated purge response.
         var client = mock(GatewayFanoutClient.class);
-        var ctx = mock(Context.class);
         var a = new AggregatedPurgeResponse(true, 1024L, "reclaimed on a", List.of());
         var b = new AggregatedPurgeResponse(true, 2048L, "reclaimed on b", List.of());
         List<GatewayResult<AggregatedPurgeResponse>> perBackend = List.of(
@@ -86,13 +76,10 @@ class FanoutRouteHandlersTest {
         var handlers = new FanoutRouteHandlers(client, mock(GatewayFanoutClient.class));
 
         // Act
-        handlers.handleSnapshotAndPurgeMulti(ctx);
+        var result = handlers.handleSnapshotAndPurgeMulti();
 
-        // Assert - each backend's purge response is served separately, not summed into one.
-        var captor = org.mockito.ArgumentCaptor.forClass(Object.class);
-        verify(ctx).json(captor.capture());
-        assertInstanceOf(List.class, captor.getValue());
-        assertEquals(perBackend, captor.getValue());
+        // Assert - each backend's purge response is returned separately, not summed into one.
+        assertEquals(perBackend, result);
     }
 
     @Test
@@ -100,7 +87,6 @@ class FanoutRouteHandlersTest {
         // Arrange - the info client (not the admin client) reports one reachable gateway and one down.
         var adminClient = mock(GatewayFanoutClient.class);
         var infoClient = mock(GatewayFanoutClient.class);
-        var ctx = mock(Context.class);
         var httpInfo = new GatewayInfo("HTTP", null, null, "CLUSTERED", false, false, null, null, null);
         List<GatewayResult<GatewayInfo>> perGateway = List.of(
                 GatewayResult.ok("http://cache-http-a:7070", httpInfo),
@@ -109,13 +95,9 @@ class FanoutRouteHandlersTest {
         var handlers = new FanoutRouteHandlers(adminClient, infoClient);
 
         // Act
-        handlers.handleGetGatewayInfo(ctx);
+        GatewayInfoFanoutResponse response = handlers.handleGetGatewayInfo();
 
         // Assert - every gateway is listed, reachable is counted, and the unreachable one carries its error.
-        var captor = org.mockito.ArgumentCaptor.forClass(Object.class);
-        verify(ctx).json(captor.capture());
-        assertInstanceOf(GatewayInfoFanoutResponse.class, captor.getValue());
-        var response = (GatewayInfoFanoutResponse) captor.getValue();
         assertEquals(2, response.total());
         assertEquals(1, response.reachable());
         assertEquals(httpInfo, response.gateways().get(0).info());

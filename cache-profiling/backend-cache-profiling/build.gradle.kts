@@ -16,6 +16,9 @@ dependencies {
     // unprofiled, in the orchestrator).
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-server"))
+    // GatewayApplication extends io.jooby.Jooby, so referencing it needs Jooby on the compile classpath.
+    // jooby-netty brings core.
+    testImplementation(libs.jooby.netty)
 
     // The lean load driver is the binary Aeron gateway client itself.
     testImplementation(project(":cache-aeron-gateway:aeron-gateway-client"))
