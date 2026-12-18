@@ -44,8 +44,7 @@ public abstract class AbstractCacheManager<I extends Reusable, K extends Reusabl
 
     @Override
     public GetCacheHashResult<I> getCacheHash(I cacheId) {
-        getCacheHashResult.clear();
-        getCacheHashResult.getCacheId().copyFrom(cacheId);
+        getCacheHashResult.clearReusableFields();
         var cache = getCache(cacheId);
         if (cache != null) {
             getCacheHashResult.setStatus(CacheOperationStatus.SUCCESS);

@@ -137,4 +137,10 @@ public interface Cache<I extends Reusable, K extends Reusable, V extends Reusabl
      * @return the next offset to read from.
      */
     int loadEntry(DirectBuffer buffer, int offset);
+
+    /**
+     * Set the cache ID on all flyweight result objects used by this cache.
+     * @param newCacheId
+     */
+    void setCacheIdOnFlyweights(I newCacheId);
 }

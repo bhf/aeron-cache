@@ -43,6 +43,13 @@ public class PatchValueResult<I extends Reusable, K extends Reusable, V extends 
         status = CacheOperationStatus.NONE;
     }
 
+    public void clearReusableFields() {
+        entryKey.clear();
+        entryValue.clear();
+        requestId.clear();
+        status = CacheOperationStatus.NONE;
+    }
+
     @Override
     public void copyFrom(PatchValueResult<I, K, V> source) {
         this.cacheId.copyFrom(source.cacheId);

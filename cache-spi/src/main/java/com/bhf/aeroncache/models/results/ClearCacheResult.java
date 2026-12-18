@@ -40,6 +40,11 @@ public class ClearCacheResult<I extends Reusable> implements Reusable<ClearCache
         this.status = CacheOperationStatus.NONE;
     }
 
+    public void clearReusableFields() {
+        this.requestId.clear();
+        this.status = CacheOperationStatus.NONE;
+    }
+
     /**
      * {@inheritDoc}
      */

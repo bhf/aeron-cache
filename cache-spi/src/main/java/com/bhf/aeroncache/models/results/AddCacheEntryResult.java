@@ -48,6 +48,13 @@ public class AddCacheEntryResult<I extends Reusable, K extends Reusable> impleme
         status = CacheOperationStatus.NONE;
     }
 
+    public void clearReusableFields() {
+        entryAdded = false;
+        entryKey.clear();
+        requestId.clear();
+        status = CacheOperationStatus.NONE;
+    }
+
     /**
      * {@inheritDoc}
      */

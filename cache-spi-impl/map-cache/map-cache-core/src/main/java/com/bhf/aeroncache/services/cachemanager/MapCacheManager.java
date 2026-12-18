@@ -151,6 +151,11 @@ public class MapCacheManager<I extends Reusable, K extends Reusable, V extends R
         newKey.copyFrom(cacheId);
         caches.put(newKey, cache);
         cacheCreationResult.setStatus(CacheOperationStatus.SUCCESS);
+
+        I newCacheId = indexSupplier.get();
+        newCacheId.copyFrom(cacheId);
+        cache.setCacheIdOnFlyweights(newCacheId);
+
         return cacheCreationResult;
     }
 
