@@ -14,23 +14,15 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * The deserialization seam for the HTTP gateway's fixed-schema inbound request bodies, so the JSON
- * implementation that parses them can be swapped without touching the route handlers - the decode half of the
- * HTTP gateway's dsl-json A/B, and the mirror of {@link com.bhf.aeroncache.http.encoding.HttpResponseWriter}
- * on the encode side.
+ * The deserialization seam for the HTTP gateway's fixed-schema inbound request bodies, mirroring
+ * {@link com.bhf.aeroncache.http.encoding.HttpResponseWriter} on the encode side, so the JSON implementation
+ * can be swapped without touching the route handlers.
  *
- * <p>Two implementations exist, selected together with the response writer by the {@code HTTP_JSON_IMPL}
- * gateway environment variable (default {@code dsljson}) via
- * {@link com.bhf.aeroncache.http.encoding.HttpJsonCodecs}: the hand-rolled streaming-Jackson path
- * ({@link JacksonHttpRequestParser}, delegating to the existing {@link HttpRequestParsers}) the gateway has
- * always used, and a dsl-json path ({@link DslJsonHttpRequestParser}) built for the same allocation A/B the
- * bidi gateway runs on its inbound frames.</p>
- *
- * <p>Both arms are behaviourally identical on every well-formed and realistic body (pinned against databinding
- * by the parser parity tests): same records, same field-order tolerance, and - matching the databind default
- * they replace - the same rejection of an unknown field or of a structured value where a scalar is expected,
- * thrown as an {@link IOException} so the handlers' {@code catch} maps a bad body to a 400 (the HTTP contract
- * tests assert this). Only the allocation profile differs between runs.</p>
+ * <p>Two implementations are selected via {@code HTTP_JSON_IMPL} (see
+ * {@link com.bhf.aeroncache.http.encoding.HttpJsonCodecs}): {@link JacksonHttpRequestParser} (delegating to
+ * {@link HttpRequestParsers}) and the dsl-json {@link DslJsonHttpRequestParser}. Both are behaviourally
+ * identical, including rejecting an unknown field or a structured value where a scalar is expected with an
+ * {@link IOException}, which the handlers map to a 400.
  */
 public interface HttpRequestParser {
 

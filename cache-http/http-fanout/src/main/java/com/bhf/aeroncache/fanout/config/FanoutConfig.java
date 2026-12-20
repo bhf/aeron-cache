@@ -10,20 +10,15 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * Runtime configuration for the HTTP fan-out aggregator, read from the environment.
- *
- * <p>The aggregator serves two distinct fan-outs, each with its own target set supplied through a
- * {@link GatewayEndpointSource} so the endpoints can later be discovered dynamically rather than only
- * read from the environment:
+ * Runtime configuration for the HTTP fan-out aggregator, read from the environment. It serves two fan-outs,
+ * each with its own {@link GatewayEndpointSource} so endpoints can later be discovered dynamically:
  * <ul>
- *   <li>{@code adminGateways} - the {@code http-server-jooby} gateways (each in front of its own,
- *       disjoint cache cluster) whose admin/observability endpoints are scattered and gathered. Read
- *       from {@code GATEWAY_ADDRESSES}, mirroring how the HTTP gateway reads {@code CLUSTER_ADDRESSES}.</li>
- *   <li>{@code infoGateways} - every gateway instance across all four interfaces (HTTP, WS, SSE,
- *       AERON), whose static {@code /gatewayInfo} is aggregated into a fleet view. Discovered per
- *       {@code GATEWAY_INFO_DISCOVERY}: {@code env} (the default) reads {@code GATEWAY_INFO_ADDRESSES},
- *       falling back to {@code GATEWAY_ADDRESSES}; {@code k8s} discovers annotated gateway pods via
- *       the Kubernetes API.</li>
+ *   <li>{@code adminGateways} - the {@code http-server-jooby} gateways whose admin/observability endpoints
+ *       are scattered and gathered. Read from {@code GATEWAY_ADDRESSES}.</li>
+ *   <li>{@code infoGateways} - every gateway instance across all four interfaces, whose {@code /gatewayInfo}
+ *       is aggregated. Discovered per {@code GATEWAY_INFO_DISCOVERY}: {@code env} (default) reads
+ *       {@code GATEWAY_INFO_ADDRESSES}, falling back to {@code GATEWAY_ADDRESSES}; {@code k8s} uses
+ *       annotated gateway pods.</li>
  * </ul>
  *
  * @param adminGateways   the source of gateways to scatter admin/observability requests to.
@@ -38,28 +33,20 @@ public record FanoutConfig(GatewayEndpointSource adminGateways,
                            List<String> corsOrigins,
                            Duration requestTimeout) {
 
-    /** Environment variable carrying the admin/observability fan-out gateway base URLs. */
     public static final String GATEWAY_ADDRESSES_ENV = "GATEWAY_ADDRESSES";
 
-    /** Environment variable carrying the gateway-info fan-out base URLs (all four interfaces). */
     public static final String GATEWAY_INFO_ADDRESSES_ENV = "GATEWAY_INFO_ADDRESSES";
 
-    /** Environment variable selecting how gateway-info targets are discovered, {@code env} or {@code k8s}. */
     public static final String GATEWAY_INFO_DISCOVERY_ENV = "GATEWAY_INFO_DISCOVERY";
 
-    /** Discovery mode: static environment variable (the default). */
     public static final String DISCOVERY_ENV = "env";
 
-    /** Discovery mode: Kubernetes pod annotations. */
     public static final String DISCOVERY_K8S = "k8s";
 
-    /** Default port for the aggregator's HTTP interface (distinct from the HTTP gateway's 7070). */
     public static final int DEFAULT_PORT = 7071;
 
-    /** Default per-gateway request timeout. */
     public static final long DEFAULT_REQUEST_TIMEOUT_MS = 5_000L;
 
-    /** Default CORS origins (local dev), used when {@code CORS_ALLOWED_ORIGINS} is unset. */
     private static final String DEFAULT_CORS = "http://localhost:3000,http://localhost:3001,"
             + "http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,"
             + "http://localhost";

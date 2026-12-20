@@ -24,7 +24,6 @@ public enum TransportMedia {
     UDP("udp"),
     IPC("ipc");
 
-    /** Environment variable selecting the gateway transport media ({@code udp} or {@code ipc}). */
     public static final String MEDIA_ENV = "GATEWAY_TRANSPORT_MEDIA";
 
     private final String media;
@@ -43,17 +42,16 @@ public enum TransportMedia {
     }
 
     /**
-     * Resolve the transport media from the {@link #MEDIA_ENV} environment variable, defaulting to
-     * {@link #UDP} when unset or unrecognised.
+     * Resolve the transport media from the {@link #MEDIA_ENV} environment variable, defaulting to {@link #UDP}
+     * when unset or unrecognised.
      */
     public static TransportMedia fromEnv() {
         return parse(System.getenv(MEDIA_ENV));
     }
 
     /**
-     * Parse a media selection, defaulting to {@link #UDP} when {@code null}, blank, or unrecognised.
-     * An unrecognised value is logged and treated as UDP so a typo can never silently disable the
-     * transport.
+     * Parse a media selection, defaulting to {@link #UDP} when {@code null}, blank, or unrecognised. An
+     * unrecognised value is logged and treated as UDP so a typo can never silently disable the transport.
      */
     public static TransportMedia parse(String value) {
         if (value == null || value.isBlank()) {
@@ -70,17 +68,9 @@ public enum TransportMedia {
         }
     }
 
-    // ------------------------------------------------------------------ channel builders
-    //
-    // Each method returns a fresh builder so the caller can chain the correlation id, e.g.
-    // responseChannel(ep).responseCorrelationId(id).build(). For IPC the endpoint/control-endpoint/
-    // response-endpoint params are omitted - IPC channels have no addresses.
-
     /**
-     * Base builder for the client's request {@link io.aeron.ExclusivePublication}. The caller adds
-     * {@code responseCorrelationId(responseSubscription.registrationId())}.
-     *
-     * @param requestEndpoint the server's request endpoint (host:port); ignored for IPC.
+     * Base builder for the client's request {@link io.aeron.ExclusivePublication}. The caller adds {@code
+     * responseCorrelationId(responseSubscription.registrationId())}.
      */
     public ChannelUriStringBuilder requestPublication(String requestEndpoint) {
         final ChannelUriStringBuilder builder = new ChannelUriStringBuilder().media(media);
@@ -90,12 +80,7 @@ public enum TransportMedia {
         return builder;
     }
 
-    /**
-     * Builder for the server's request {@link io.aeron.Subscription}.
-     *
-     * @param requestEndpoint         the endpoint the server listens on (host:port); ignored for IPC.
-     * @param responseControlEndpoint the response control endpoint advertised to clients; ignored for IPC.
-     */
+    /** Builder for the server's request {@link io.aeron.Subscription}. */
     public ChannelUriStringBuilder requestSubscription(String requestEndpoint, String responseControlEndpoint) {
         final ChannelUriStringBuilder builder = new ChannelUriStringBuilder().media(media);
         if (this == UDP) {

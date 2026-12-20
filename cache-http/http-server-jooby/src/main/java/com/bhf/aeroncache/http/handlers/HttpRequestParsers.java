@@ -22,22 +22,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Streaming parsers for the fixed-schema inbound request bodies on the HTTP gateway's hot write paths.
+ * Streaming parsers for the fixed-schema inbound request bodies on the HTTP gateway's hot write paths,
+ * replacing {@code ObjectReader.readValue(...)} databinding, which allocates a fresh
+ * {@code DeserializationContext} per call and dominated the put path in an allocation profile.
  *
- * <p>These replace {@code ObjectReader.readValue(...)} / {@code ctx.body(Class)} databinding. Databinding
- * allocates a fresh {@code DeserializationContext} on every call (and, via the default body handler, a
- * non-pooled parser), which an allocation profile of the Jooby gateway showed dominating the put path. The
- * request shapes here are a handful of flat, known fields, so pulling them straight off a streaming
- * {@link JsonParser} avoids the databind machinery entirely while keeping Jackson's tokeniser and string
- * unescaping.</p>
- *
- * <p>All parsers share one {@link JsonFactory} configured with a lock-free {@link JsonRecyclerPools}
- * recycler pool, so the parser's internal read buffers are recycled across requests and across the Jooby
- * worker threads that call in here. The parsers are tolerant of field order but, matching the databind
- * default ({@code FAIL_ON_UNKNOWN_PROPERTIES}) they replace, reject an unknown field; they also reject a
- * structured value (object/array) where a scalar is expected. On any such malformed input they throw
- * {@link IOException}, so the callers' existing catch blocks map a bad body to a 400, which the HTTP
- * contract tests assert.</p>
+ * <p>All parsers share one {@link JsonFactory} with a {@link JsonRecyclerPools} pool so read buffers are
+ * recycled across worker threads. They tolerate any field order but, matching the databind default they
+ * replace, reject an unknown field or a structured value where a scalar is expected by throwing
+ * {@link IOException}, which callers map to a 400 (asserted by the HTTP contract tests).
  */
 public final class HttpRequestParsers {
 

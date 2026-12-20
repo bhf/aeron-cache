@@ -22,27 +22,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A dsl-json implementation of the HTTP request parser, for an allocation A/B against the hand-rolled
- * streaming-Jackson {@link HttpRequestParsers}. It is behaviourally identical on every well-formed and
- * realistic body (pinned against databinding by the parser parity tests); only the allocation profile differs.
+ * A dsl-json implementation of the HTTP request parser, for an allocation A/B against the streaming-Jackson
+ * {@link HttpRequestParsers}. Behaviourally identical on realistic bodies (pinned by the parser parity tests);
+ * only allocation differs.
  *
- * <p>Each body is pulled field-by-field off a per-thread dsl-json {@link JsonReader}, exactly as the Jackson
- * parser pulls tokens off a {@code JsonParser}: fields in any order, each scalar read as its native type, and -
- * matching the databind default these parsers replace - an unknown field or a structured value where a scalar
- * is expected rejected with an {@link IOException} (so the handlers map a bad body to a 400). Because the field
- * loop reads every key itself, rejecting an unknown one is simply the {@code default} of the switch; nothing is
- * bound onto a DTO, so no annotations on the request records and no generated binder (which would silently skip
- * unknowns) are involved.</p>
+ * <p>Each body is read field-by-field off a per-thread dsl-json {@link JsonReader}: fields in any order, scalars
+ * read as their native type, and an unknown field or structured value where a scalar is expected rejected with
+ * an {@link IOException} (the {@code default} of the field switch). Nothing is bound onto a DTO, since a generated
+ * binder would silently skip unknowns.
  *
- * <p><b>Scalar coercion.</b> The realistic and tested bodies send a JSON string for every string field and a
- * JSON number for every numeric field; those are matched byte-for-byte. For arm-equivalence a non-string
- * scalar in a string field is still coerced to text as databinding would ({@code true}/{@code false} and an
- * integer number), the one difference from the Jackson arm being a non-integer number or a string coerced into
- * a numeric field - pathological inputs absent from the HTTP API's own payloads, which this arm rejects as a
- * bad body rather than coercing.</p>
+ * <p>A non-string scalar in a string field is coerced to text as databinding would. A non-integer number, or a
+ * string, in a numeric field is rejected rather than coerced; these inputs do not occur in the HTTP API's own
+ * payloads.
  *
- * <p>Thread-safety: the {@link DslJson} is safe for concurrent use; the per-thread reader isolates the mutable
- * scratch state across the Jooby worker threads that call in here.</p>
+ * <p>Thread-safe: the {@link DslJson} is shared and the reader is per-thread.
  */
 public final class DslJsonHttpRequestParser implements HttpRequestParser {
 

@@ -301,8 +301,6 @@ public class GatewayIngressAgent implements Agent {
         }
     }
 
-    // ------------------------------------------------------------------ bulk operations
-
     /**
      * Decode a bulk request, forward it to the cluster as a single {@link BulkCacheOpsRequest}, and stream
      * the per-operation results back as a bulk response. A bulk request may mix regular-cache and counter
@@ -365,8 +363,6 @@ public class GatewayIngressAgent implements Agent {
             return BulkOperationType.NONE;
         }
     }
-
-    // ------------------------------------------------------------------ commands
 
     private void handleCommand(Publication responsePublication) {
         final int msgType = commandDecoder.msgType();
@@ -512,8 +508,6 @@ public class GatewayIngressAgent implements Agent {
         };
     }
 
-    // ------------------------------------------------------------------ subscriptions
-
     private void handleSubscribe(Publication responsePublication, String sessionId) {
         final boolean sendSnapshot = subscribeDecoder.sendSnapshot() == BooleanType.T;
         final boolean counters = subscribeDecoder.counters() == BooleanType.T;
@@ -588,8 +582,6 @@ public class GatewayIngressAgent implements Agent {
         publisher.unsubscribeSession(cluster, correlationId, sessionId, cacheId);
     }
 
-    // ------------------------------------------------------------------ response helpers
-
     private void respondStatus(Publication publication, String correlationId, CacheOperationStatus status, String cacheId) {
         respondStatus(publication, correlationId, status, cacheId, null, null);
     }
@@ -652,8 +644,6 @@ public class GatewayIngressAgent implements Agent {
                                 String cacheId, String key, long counterValue) {
         egressWriter.writeCommandResponse(publication, correlationId, status, cacheId, key, Long.toString(counterValue));
     }
-
-    // ------------------------------------------------------------------ near cache reads
 
     /**
      * Serve a point read from the local near cache, mirroring the HTTP near cache's read semantics: when the

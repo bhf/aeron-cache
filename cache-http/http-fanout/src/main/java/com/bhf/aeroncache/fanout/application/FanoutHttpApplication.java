@@ -27,21 +27,14 @@ import lombok.extern.log4j.Log4j2;
 /**
  * HTTP fan-out aggregator for a multi-cache deployment, on Jooby + Netty.
  *
- * <p>Fronts several {@code http-server-jooby} gateways - each in front of its own, disjoint cache
- * cluster - and exposes the same admin/observability endpoints those gateways serve. Each request is
- * scattered to every downstream gateway over HTTP and the responses are gathered back into a single
- * result with the same JSON shape, so existing clients (the UI, scripts) can point at the aggregator
- * unchanged to see a cluster-wide view: all caches, summed stats, every node's Aeron counters, and
- * cluster-wide snapshot / purge / shutdown actions.
+ * <p>Fronts several {@code http-server-jooby} gateways, each with its own disjoint cache cluster, and exposes
+ * the same admin/observability endpoints. Each request is scattered to every downstream gateway and the
+ * responses gathered into one result with the same JSON shape, so existing clients see a cluster-wide view
+ * unchanged. It is a pure HTTP aggregator: no Aeron cluster connection and no near cache.
  *
- * <p>Unlike the HTTP gateway this is a pure HTTP aggregator: it holds no Aeron cluster connection and
- * no near cache - it only makes outbound HTTP calls to the configured gateways.
- *
- * <p>Routes are registered in the Jooby instance initializer (Jooby registers all routes before the
- * server starts). The route handlers and metrics they call are built in {@link #start(FanoutConfig)}
- * before the server bootstraps, so the statics the route lambdas dereference are already wired by the
- * time the first request arrives. The static launch surface ({@link #start(FanoutConfig)},
- * {@link #main(String[])}, {@link #BOUND_PORT}) is unchanged from the Javalin implementation.
+ * <p>Routes are registered in the Jooby initializer, and the handlers and metrics they use are built in
+ * {@link #start(FanoutConfig)} before the server bootstraps, so the statics the route lambdas dereference are
+ * wired before the first request.
  */
 @Log4j2
 public class FanoutHttpApplication extends Jooby {

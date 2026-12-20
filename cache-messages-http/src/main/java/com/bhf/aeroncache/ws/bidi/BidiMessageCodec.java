@@ -22,25 +22,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * JSON (de)serialization for the bidirectional websocket protocol.
+ * JSON (de)serialization for the bidirectional websocket protocol: the transport-neutral codec seam for the
+ * BIDI endpoint. Inbound frames are dispatched on their {@code type} discriminator to the matching
+ * {@link BidiClientMessage} record; outbound {@link BidiServerMessage} frames are serialized to JSON text.
  *
- * <p>The transport-neutral codec seam for the websocket BIDI endpoint, playing the role the SBE
- * {@code GatewayRequestWriter}/{@code GatewayResponseWriter} play for the Aeron gateway. Inbound frames
- * are dispatched on their {@code type} discriminator to the matching {@link BidiClientMessage} record;
- * outbound {@link BidiServerMessage} frames are serialized to JSON text.</p>
+ * <p>Inbound frames are decoded in a single pass with a streaming {@link JsonParser}, building the record
+ * straight from tokens with no intermediate {@code JsonNode} tree. The parser factory is shared and uses a
+ * {@link JsonRecyclerPools} pool. Unknown fields are ignored; a malformed frame, or a missing/unknown
+ * {@code type}, {@code op} or {@code mode}, raises a {@link BidiProtocolException}.
  *
- * <p>Inbound frames are decoded with a streaming {@link JsonParser} in a single pass - the record is built
- * straight from the parser tokens, with no intermediate {@code JsonNode} tree. An allocation profile of the
- * bidi gateway showed the previous {@code readTree} + {@code treeToValue} decode dominating the inbound path:
- * {@code readTree} built a whole {@code ObjectNode} tree per frame and {@code treeToValue} then rebound it.
- * The streaming pass mirrors the HTTP gateway's {@code HttpRequestParsers} and shares one {@link JsonFactory}
- * with a lock-free {@link JsonRecyclerPools} pool so the parser's read buffers are recycled across frames and
- * threads. Unknown fields are ignored (matching the {@code FAIL_ON_UNKNOWN_PROPERTIES}-disabled databinding
- * it replaces); a malformed frame, a missing/unknown {@code type}, or an unknown {@code op}/{@code mode}
- * raises a {@link BidiProtocolException}, exactly as before.</p>
- *
- * <p>Instances are thread-safe: the parser factory is immutable and the {@link ObjectMapper} used for the
- * outbound {@link #write} path is safe for concurrent use once configured.</p>
+ * <p>Thread-safe: the parser factory is immutable and the outbound {@link ObjectMapper} is safe for
+ * concurrent use once configured.
  */
 public class BidiMessageCodec {
 

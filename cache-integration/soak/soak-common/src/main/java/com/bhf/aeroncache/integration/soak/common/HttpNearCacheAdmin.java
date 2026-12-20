@@ -142,8 +142,6 @@ public final class HttpNearCacheAdmin implements NearCacheAdmin {
         return sumCounter(body, outcome);
     }
 
-    // ---------------------------------------------------------------- parsing
-
     /**
      * Find the {@code itemCount} of the object whose {@code cacheId} matches, scanning each {@code {...}} object
      * in the near-caches JSON array independently so field order within an object does not matter. Returns -1
@@ -187,8 +185,6 @@ public final class HttpNearCacheAdmin implements NearCacheAdmin {
         // An outcome counter that has never been incremented is simply absent from the scrape -> count 0.
         return any ? Math.round(total) : 0L;
     }
-
-    // ---------------------------------------------------------------- http
 
     private HttpResponse<String> send(String method, String path) {
         try {

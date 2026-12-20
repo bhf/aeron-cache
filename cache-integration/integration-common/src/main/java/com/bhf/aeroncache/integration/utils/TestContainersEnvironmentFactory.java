@@ -20,11 +20,6 @@ public class TestContainersEnvironmentFactory {
 
     public static final long SHM_SIZE_MBS = 512L;
 
-    /**
-     * Aeron term buffer length applied to every backend container. The maximum Aeron and ring
-     * buffer message length is {@code termLength / 8}, so {@code 128m} is required to carry the
-     * large (~16MB) payloads exercised by the large item tests.
-     */
     public static final String AERON_CACHE_TERM_LENGTH = "128m";
     public static final String JAVA_TOOL_OPTIONS =
             "-Daeron.debug.timeout=60s -Daeron.cache.term.length=" + AERON_CACHE_TERM_LENGTH;
@@ -36,13 +31,7 @@ public class TestContainersEnvironmentFactory {
         return registry.isEmpty() ? fullImageName : registry + "/" + fullImageName;
     }
 
-    /**
-     * Get containers for an AeronCache Cluster.
-     *
-     * @param nodes
-     * @param network
-     * @return
-     */
+    /** Get containers for an AeronCache Cluster. */
     public static List<GenericContainer<?>> getClusteredCacheContainers(int nodes, Network network) {
 
         List<GenericContainer<?>> containers = new ArrayList<>();
@@ -75,13 +64,7 @@ public class TestContainersEnvironmentFactory {
         return containers;
     }
 
-    /**
-     * Get containers for an AeronCache Cluster with dynamic cache creation enabled.
-     *
-     * @param nodes
-     * @param network
-     * @return
-     */
+    /** Get containers for an AeronCache Cluster with dynamic cache creation enabled. */
     public static List<GenericContainer<?>> getClusteredDynamicallyCreatingCacheContainers(int nodes, Network network) {
 
         List<GenericContainer<?>> containers = new ArrayList<>();
@@ -153,13 +136,8 @@ public class TestContainersEnvironmentFactory {
     }
 
     /**
-     * Get a container for a single HTTP interface configured for using cluster mode, optionally with
-     * the near cache read endpoints enabled.
-     *
-     * @param nodes            the number of cluster nodes.
-     * @param network          the shared docker network.
-     * @param nearCacheEnabled whether to enable the near cache endpoints ({@code NEAR_CACHE_ENABLED}).
-     * @return the configured container.
+     * Get a container for a single HTTP interface configured for using cluster mode, optionally with the near
+     * cache read endpoints enabled.
      */
     public static GenericContainer<?> getClusteredHTTPContainer(int nodes, Network network, boolean nearCacheEnabled) {
         String clusterAddresses = getClusterAddresses(nodes);
@@ -177,25 +155,14 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness"));
     }
 
-    /**
-     * Get a container for a single WS interface configured for using cluster mode.
-     *
-     * @param nodes
-     * @param network
-     * @return
-     */
+    /** Get a container for a single WS interface configured for using cluster mode. */
     public static GenericContainer<?> getClusteredWSContainer(int nodes, Network network) {
         return getClusteredWSContainer(nodes, network, false);
     }
 
     /**
-     * Get a container for a single WS interface configured for using cluster mode, optionally with the
-     * near cache (near-cache-backed hydration and management endpoints) enabled.
-     *
-     * @param nodes            the number of cluster nodes.
-     * @param network          the shared docker network.
-     * @param nearCacheEnabled whether to enable the near cache ({@code NEAR_CACHE_ENABLED}).
-     * @return the configured container.
+     * Get a container for a single WS interface configured for using cluster mode, optionally with the near cache
+     * (near-cache-backed hydration and management endpoints) enabled.
      */
     public static GenericContainer<?> getClusteredWSContainer(int nodes, Network network, boolean nearCacheEnabled) {
         String clusterAddresses = getClusterAddresses(nodes);
@@ -213,25 +180,14 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness/"));
     }
 
-    /**
-     * Get a container for a single SSE interface configured for using cluster mode.
-     *
-     * @param nodes
-     * @param network
-     * @return
-     */
+    /** Get a container for a single SSE interface configured for using cluster mode. */
     public static GenericContainer<?> getClusteredSSEContainer(int nodes, Network network) {
         return getClusteredSSEContainer(nodes, network, false);
     }
 
     /**
-     * Get a container for a single SSE interface configured for using cluster mode, optionally with the
-     * near cache (near-cache-backed hydration and management endpoints) enabled.
-     *
-     * @param nodes            the number of cluster nodes.
-     * @param network          the shared docker network.
-     * @param nearCacheEnabled whether to enable the near cache ({@code NEAR_CACHE_ENABLED}).
-     * @return the configured container.
+     * Get a container for a single SSE interface configured for using cluster mode, optionally with the near cache
+     * (near-cache-backed hydration and management endpoints) enabled.
      */
     public static GenericContainer<?> getClusteredSSEContainer(int nodes, Network network, boolean nearCacheEnabled) {
         String clusterAddresses = getClusterAddresses(nodes);
@@ -250,12 +206,7 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness/"));
     }
 
-    /**
-     * Get a container for a single AeronCache node.
-     *
-     * @param network
-     * @return
-     */
+    /** Get a container for a single AeronCache node. */
     public static GenericContainer<?> getEphemeralCacheContainer(Network network) {
         String name = "node0";
         String hostPath = "/tmp/aeron-cache/" + name + "-" + UUID.randomUUID();
@@ -276,12 +227,7 @@ public class TestContainersEnvironmentFactory {
                 .withEnv("AERON_IMAGE_LIVENESS_TIMEOUT_SECONDS", "2");
     }
 
-    /**
-     * Get a container for a single AeronCache node with dynamic cache creation enabled.
-     *
-     * @param network
-     * @return
-     */
+    /** Get a container for a single AeronCache node with dynamic cache creation enabled. */
     public static GenericContainer<?> getEphemeralDynamicallyCreatingCacheContainer(Network network) {
         String name = "node0";
         String hostPath = "/tmp/aeron-cache/" + name + "-" + UUID.randomUUID();
@@ -303,23 +249,14 @@ public class TestContainersEnvironmentFactory {
                 .withEnv("AERON_IMAGE_LIVENESS_TIMEOUT_SECONDS", "2");
     }
 
-    /**
-     * Get a container for a single HTTP interface configured for single node mode.
-     *
-     * @param network
-     * @return
-     */
+    /** Get a container for a single HTTP interface configured for single node mode. */
     public static GenericContainer<?> getEphemeralCacheHTTPContainer(Network network) {
         return getEphemeralCacheHTTPContainer(network, false);
     }
 
     /**
-     * Get a container for a single HTTP interface configured for single node mode, optionally with the
-     * near cache read endpoints enabled.
-     *
-     * @param network          the shared docker network.
-     * @param nearCacheEnabled whether to enable the near cache endpoints ({@code NEAR_CACHE_ENABLED}).
-     * @return the configured container.
+     * Get a container for a single HTTP interface configured for single node mode, optionally with the near cache
+     * read endpoints enabled.
      */
     public static GenericContainer<?> getEphemeralCacheHTTPContainer(Network network, boolean nearCacheEnabled) {
         return new GenericContainer<>(getImageName("aeroncache-http"))
@@ -337,12 +274,7 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness"));
     }
 
-    /**
-     * Get a container for a single WS interface configured for single node mode.
-     *
-     * @param network
-     * @return
-     */
+    /** Get a container for a single WS interface configured for single node mode. */
     public static GenericContainer<?> getEphemeralCacheWSContainer(Network network) {
         return new GenericContainer<>(getImageName("aeroncache-ws"))
                 .withNetwork(network)
@@ -358,12 +290,7 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness/"));
     }
 
-    /**
-     * Get a container for a single SSE interface configured for single node mode.
-     *
-     * @param network
-     * @return
-     */
+    /** Get a container for a single SSE interface configured for single node mode. */
     public static GenericContainer<?> getEphemeralCacheSSEContainer(Network network) {
         return new GenericContainer<>(getImageName("aeroncache-sse"))
                 .withNetwork(network)
@@ -379,12 +306,7 @@ public class TestContainersEnvironmentFactory {
                 .waitingFor(Wait.forHttp("/readiness/"));
     }
 
-    /**
-     * Build the AeronCache cluster addresses based on the number of nodes.
-     *
-     * @param nodes
-     * @return
-     */
+    /** Build the AeronCache cluster addresses based on the number of nodes. */
     private static @NotNull String getClusterAddresses(int nodes) {
         return IntStream.range(0, nodes)
                 .mapToObj(i -> "node" + i)

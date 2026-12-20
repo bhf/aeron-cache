@@ -35,8 +35,6 @@ final class GatewayCommandDriver {
         this.opTimeoutSeconds = opTimeoutSeconds;
     }
 
-    // ---------------------------------------------------------------- cache lifecycle
-
     void createCache(String cache, boolean counters) {
         if (counters) {
             sendCommand(c -> client.createCounterCache(c, cache), "createCounterCache " + cache);
@@ -60,8 +58,6 @@ final class GatewayCommandDriver {
             sendCommand(c -> client.clearCache(c, cache), "clearCache " + cache);
         }
     }
-
-    // ---------------------------------------------------------------- item mutations
 
     void addEntry(String cache, String key, String value) {
         sendCommand(c -> client.addEntry(c, cache, key, value, TTL_NONE), "addEntry " + cache + "/" + key);
@@ -92,8 +88,6 @@ final class GatewayCommandDriver {
             throw failures.fail("removeEntry " + cache + "/" + key + " unexpected status " + r.status());
         }
     }
-
-    // ---------------------------------------------------------------- primitives
 
     String nextCorr() {
         return "c" + (++corrSeq);

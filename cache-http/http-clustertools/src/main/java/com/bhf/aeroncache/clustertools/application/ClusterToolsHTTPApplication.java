@@ -61,8 +61,6 @@ public class ClusterToolsHTTPApplication extends Jooby {
     public static final String PROMO_MICROMETER_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
     @Setter
     private static int PORT = 7080;
-    // Registered slash-less (see class javadoc); matches both "/api/v1/clustertools" and the trailing-slash
-    // form the callers use.
     private static final String CLUSTER_TOOLS_API = "/api/v1/clustertools";
     private static final String SNAPSHOT_INFO = CLUSTER_TOOLS_API + "/snapshot-info";
     private static final String COUNTERS = CLUSTER_TOOLS_API + "/counters";
@@ -76,17 +74,10 @@ public class ClusterToolsHTTPApplication extends Jooby {
     private static final RecordingPurger RECORDING_PURGER = new RecordingPurger(CONFIG);
     private static final AeronCountersReader COUNTERS_READER = new AeronCountersReader(CONFIG);
 
-    /** The Micrometer registry backing {@code /prometheus}, built before the server bootstraps. */
     private static PrometheusMeterRegistry registry;
 
-    /**
-     * Result of the most recent purge run (scheduled or on-demand), surfaced via snapshot-info.
-     */
     private static volatile RecordingPurgeResponse lastPurgeResult;
 
-    /**
-     * The strategy gating the scheduled snapshot + purge, selected by {@code SNAPSHOT_CHECK_STRATEGY}.
-     */
     private static final SnapshotPurgeCheck SNAPSHOT_PURGE_CHECK = createSnapshotPurgeCheck();
 
     /**
@@ -141,10 +132,8 @@ public class ClusterToolsHTTPApplication extends Jooby {
     }
 
     /**
-     * Build the Micrometer registry and start the Jooby HTTP server on Netty, leaving the bound port in
-     * {@link #BOUND_PORT}.
-     *
-     * @return the bound port.
+     * Build the Micrometer registry and start the Jooby HTTP server on Netty, leaving the bound port in {@link
+     * #BOUND_PORT}.
      */
     private static int startHTTPServer() {
         initMetrics();
@@ -203,12 +192,7 @@ public class ClusterToolsHTTPApplication extends Jooby {
         });
     }
 
-    /**
-     * Dispatch a cluster-tools request to the requested tool.
-     *
-     * @param ctx The context.
-     * @return the response to render.
-     */
+    /** Dispatch a cluster-tools request to the requested tool. */
     private static Object handleClusterToolsRequest(Context ctx) {
         var request = ctx.body(ClusterToolsRequest.class);
         log.info("Got cluster tools request: {}", request);
@@ -226,13 +210,9 @@ public class ClusterToolsHTTPApplication extends Jooby {
     }
 
     /**
-     * Run the cluster {@code shutdown} tool, unless it has been disabled via
-     * {@code SHUTDOWN_ENDPOINT_ENABLED=false}. When disabled the request is rejected with a 403 so the
-     * destructive cluster shutdown cannot be triggered over HTTP.
-     *
-     * @param request The request to run the shutdown tool.
-     * @param ctx     The context.
-     * @return the cluster-tools response, or a 403 error when the endpoint is disabled.
+     * Run the cluster {@code shutdown} tool, unless it has been disabled via {@code
+     * SHUTDOWN_ENDPOINT_ENABLED=false}. When disabled the request is rejected with a 403 so the destructive
+     * cluster shutdown cannot be triggered over HTTP.
      */
     private static Object handleShutdown(ClusterToolsRequest request, Context ctx) {
         if (!CONFIG.isShutdownEndpointEnabled()) {
@@ -243,12 +223,7 @@ public class ClusterToolsHTTPApplication extends Jooby {
         return runClusterTool(request, ctx, "shutdown");
     }
 
-    /**
-     * Purge old cluster log recording segments, reclaiming disk, without taking a new snapshot.
-     *
-     * @param ctx The context.
-     * @return the purge response.
-     */
+    /** Purge old cluster log recording segments, reclaiming disk, without taking a new snapshot. */
     private static Object handlePurge(Context ctx) {
         var response = RECORDING_PURGER.purge();
         lastPurgeResult = response;
@@ -256,47 +231,27 @@ public class ClusterToolsHTTPApplication extends Jooby {
         return response;
     }
 
-    /**
-     * Take a snapshot, wait for it to become durable, then purge old log segments.
-     *
-     * @param ctx The context.
-     * @return the aggregated purge response.
-     */
+    /** Take a snapshot, wait for it to become durable, then purge old log segments. */
     private static Object handleSnapshotAndPurge(Context ctx) {
         var response = SNAPSHOT_SCHEDULER.snapshotAndPurge();
         ctx.setResponseCode(response.success() ? 200 : 500);
         return response;
     }
 
-    /**
-     * Serve information about the latest cluster snapshot and archive disk usage for the UI.
-     *
-     * @param ctx The context.
-     * @return the snapshot info response.
-     */
+    /** Serve information about the latest cluster snapshot and archive disk usage for the UI. */
     private static Object handleGetSnapshotInfo(Context ctx) {
         SnapshotInfoResponse response = SNAPSHOT_INFO_READER.read(clusterDir(), CONFIG.getArchiveDir(), lastPurgeResult);
         ctx.setResponseCode(200);
         return response;
     }
 
-    /**
-     * The configured cluster data directory as a {@link File}, or null when {@code CLUSTER_FOLDER} is
-     * unset.
-     *
-     * @return the cluster directory, or null.
-     */
+    /** The configured cluster data directory as a {@link File}, or null when {@code CLUSTER_FOLDER} is unset. */
     private static File clusterDir() {
         final String clusterFolder = CONFIG.getClusterFolder();
         return clusterFolder == null ? null : new File(clusterFolder);
     }
 
-    /**
-     * Scrape the co-located Aeron media driver's counters and return them as JSON.
-     *
-     * @param ctx The context.
-     * @return the counters response, or an error string.
-     */
+    /** Scrape the co-located Aeron media driver's counters and return them as JSON. */
     private static Object handleGetCounters(Context ctx) {
         final String dirOverride = ctx.query("dir").valueOrNull();
         final String aeronDirectoryName = (dirOverride != null && !dirOverride.isBlank())
@@ -312,12 +267,7 @@ public class ClusterToolsHTTPApplication extends Jooby {
         }
     }
 
-    /**
-     * Serve metrics in Prometheus text exposition format.
-     *
-     * @param ctx The context.
-     * @return the metrics body.
-     */
+    /** Serve metrics in Prometheus text exposition format. */
     private static Object handleGetPrometheus(Context ctx) {
         final StringBuilder body = new StringBuilder(registry.scrape());
         final String aeronDirectoryName = COUNTERS_READER.aeronDirectoryName();
@@ -332,14 +282,7 @@ public class ClusterToolsHTTPApplication extends Jooby {
         return body.toString();
     }
 
-    /**
-     * Run the ClusterTool as a seperate process.
-     *
-     * @param request The request to run ClusterTools.
-     * @param ctx     The context.
-     * @param command The tool command to run.
-     * @return the cluster-tools response, or an error string.
-     */
+    /** Run the ClusterTool as a seperate process. */
     private static Object runClusterTool(ClusterToolsRequest request, Context ctx, String command) {
         try {
             String requestFolder = request.clusterFolder();
@@ -361,23 +304,13 @@ public class ClusterToolsHTTPApplication extends Jooby {
         }
     }
 
-    /**
-     * Is the application ready to process requests.
-     *
-     * @param ctx The context.
-     * @return the readiness body.
-     */
+    /** Is the application ready to process requests. */
     private static Object handleGetReadiness(Context ctx) {
         ctx.setResponseCode(HTTPStatusUtils.SERVICE_READY);
         return "Ready";
     }
 
-    /**
-     * Is the application live and running.
-     *
-     * @param ctx The context.
-     * @return the liveness body.
-     */
+    /** Is the application live and running. */
     private static Object handleGetLiveness(Context ctx) {
         ctx.setResponseCode(HTTPStatusUtils.SERVICE_LIVE);
         return "Connected";

@@ -14,75 +14,28 @@ import java.util.List;
  */
 public interface CacheRequestPublisher<BI,BK,BV> {
 
-    /**
-     * Send a message to create a cache instance.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache to create.
-     */
+    /** Send a message to create a cache instance. */
     void sendCreateCache(String requestId, BI cacheId);
 
-    /**
-     * Send a message to add a cache entry in a non-blocking manner.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache we're adding too.
-     * @param key       The key to use.
-     * @param value     The value to use.
-     */
+    /** Send a message to add a cache entry in a non-blocking manner. */
     void addCacheEntry(String requestId, BI cacheId, BK key, BV value, long ttl);
 
-    /**
-     * Send a message to get a cache entry.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache we're adding too.
-     * @param key       The key to use.
-     */
+    /** Send a message to get a cache entry. */
     void getCacheEntry(String requestId, BI cacheId, BK key);
 
-    /**
-     * Send a message to clear a cache.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache we're clearing out.
-     */
+    /** Send a message to clear a cache. */
     void clearCache(String requestId, BI cacheId);
 
-    /**
-     * Send a message to delete a cache.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache we're deleting.
-     */
+    /** Send a message to delete a cache. */
     void deleteCache(String requestId, BI cacheId);
 
-    /**
-     * Send a message to remove a cache entry.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache we're removing an entry from.
-     * @param key       The key of the entry we're removing.
-     */
+    /** Send a message to remove a cache entry. */
     void removeCacheEntry(String requestId, BI cacheId, BK key);
 
-    /**
-     * Send a message to cancel a previously scheduled removal (TTL expiry) of a cache entry.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache holding the entry.
-     * @param key       The key of the entry whose scheduled removal we're cancelling.
-     */
+    /** Send a message to cancel a previously scheduled removal (TTL expiry) of a cache entry. */
     void cancelItemRemoval(String requestId, BI cacheId, BK key);
 
-    /**
-     * Send a message to patch (deep-merge) the value of a cache entry.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache holding the entry.
-     * @param key       The key of the entry to patch.
-     * @param value     The patch to merge into the existing value.
-     */
+    /** Send a message to patch (deep-merge) the value of a cache entry. */
     default void patchValue(String requestId, BI cacheId, BK key, BV value) {
         throw new UnsupportedOperationException("Patch value is not supported for this cache type");
     }
@@ -95,101 +48,40 @@ public interface CacheRequestPublisher<BI,BK,BV> {
      */
     void getCacheEntries(String requestId, BI cacheId);
 
-    /**
-     * Send a message to get the content hash of a cache, recomputed by the cluster if it is stale.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the cache whose content hash we want.
-     */
+    /** Send a message to get the content hash of a cache, recomputed by the cluster if it is stale. */
     void getCacheHash(String requestId, BI cacheId);
 
-    /**
-     * Send a message to get all cache stats from the cluster.
-     *
-     * @param requestId The Id of this request.
-     */
+    /** Send a message to get all cache stats from the cluster. */
     void getAllCacheStats(String requestId);
 
-    /**
-     * Send a message to get all pending TTL removal timers (for both caches and counter caches) from the cluster.
-     *
-     * @param requestId The Id of this request.
-     */
+    /** Send a message to get all pending TTL removal timers (for both caches and counter caches) from the cluster. */
     void getAllTimers(String requestId);
 
-    /**
-     * Send a request to subscribe to cache updates.
-     *
-     * @param requestId    The Id of this request.
-     * @param cacheId      The cache to subscribe too.
-     * @param sendSnapshot Whether to return a snapshot of the cache for initial hydration.
-     */
+    /** Send a request to subscribe to cache updates. */
     void sendCacheSubscribe(String requestId, List<BI> cacheId, boolean sendSnapshot);
 
-    /**
-     * Send a request to subscribe to cache updates with per-cache subscription key and mode.
-     *
-     * @param requestId    The Id of this request.
-     * @param cacheId      The caches to subscribe too.
-     * @param keys         Parallel list of subscription keys; a {@code null} entry (or {@code null} list) means whole-cache.
-     * @param modes        Parallel list of subscription modes; a {@code null} list means {@link SubscriptionMode#FULL}.
-     * @param sendSnapshot Whether to return a snapshot of the cache for initial hydration.
-     */
+    /** Send a request to subscribe to cache updates with per-cache subscription key and mode. */
     default void sendCacheSubscribe(String requestId, List<BI> cacheId, List<BK> keys, List<SubscriptionMode> modes, boolean sendSnapshot) {
         sendCacheSubscribe(requestId, cacheId, sendSnapshot);
     }
 
-    /**
-     * Send a request to unsubscribe to cache updates.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The cache to unsubscribe too.
-     */
+    /** Send a request to unsubscribe to cache updates. */
     void sendCacheUnsubscribe(String requestId, BI cacheId);
 
-    /**
-     * Send a bulk operation request.
-     *
-     * @param requestId The Id of this request.
-     * @param request   The bulk request.
-     */
+    /** Send a bulk operation request. */
     void sendBulkOperationsRequest(String requestId, BulkOpsRequest request);
 
-    /**
-     * Send a message to increment a counter by a given amount.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the counter cache.
-     * @param key       The key of the counter to increment.
-     * @param amount    The amount to increment the counter by.
-     * @param ttl       The time to live for the counter entry.
-     */
+    /** Send a message to increment a counter by a given amount. */
     default void incrementCounter(String requestId, BI cacheId, BK key, long amount, long ttl) {
         throw new UnsupportedOperationException("Increment counter is only supported for counter caches");
     }
 
-    /**
-     * Send a message to decrement a counter by a given amount.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the counter cache.
-     * @param key       The key of the counter to decrement.
-     * @param amount    The amount to decrement the counter by.
-     * @param ttl       The time to live for the counter entry.
-     */
+    /** Send a message to decrement a counter by a given amount. */
     default void decrementCounter(String requestId, BI cacheId, BK key, long amount, long ttl) {
         throw new UnsupportedOperationException("Decrement counter is only supported for counter caches");
     }
 
-    /**
-     * Send a message to set a counter to a given value.
-     *
-     * @param requestId The Id of this request.
-     * @param cacheId   The ID of the counter cache.
-     * @param key       The key of the counter to set.
-     * @param value     The value to set the counter to.
-     * @param ttl       The time to live for the counter entry.
-     */
+    /** Send a message to set a counter to a given value. */
     default void setCounter(String requestId, BI cacheId, BK key, long value, long ttl) {
         throw new UnsupportedOperationException("Set counter is only supported for counter caches");
     }

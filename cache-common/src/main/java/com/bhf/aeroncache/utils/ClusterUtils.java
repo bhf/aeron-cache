@@ -20,24 +20,13 @@ public class ClusterUtils {
     private static final int PORTS_PER_NODE = 100;
     static final int CLIENT_FACING_PORT_OFFSET = 2;
 
-    /**
-     * System property used to configure the Aeron term buffer length (in bytes). Accepts human
-     * readable sizes such as {@code 64k}, {@code 16m} or {@code 128m}. Must be a power of two
-     * between 64k and 1g. The maximum Aeron message length is {@code termLength / 8}, so a 128m
-     * term buffer is required to carry ~16MB payloads.
-     */
     public static final String TERM_LENGTH_PROP = "aeron.cache.term.length";
-    /**
-     * Environment variable equivalent of {@link #TERM_LENGTH_PROP}.
-     */
     public static final String TERM_LENGTH_ENV = "AERON_CACHE_TERM_LENGTH";
 
     /**
-     * Resolve the configured Aeron term buffer length.
-     *
-     * @param defaultTermLength value to return when neither the {@link #TERM_LENGTH_PROP} system
-     *                          property nor the {@link #TERM_LENGTH_ENV} environment variable is set.
-     * @return the configured term buffer length in bytes, or {@code defaultTermLength} when unset.
+     * Resolve the configured Aeron term buffer length from {@link #TERM_LENGTH_PROP} or {@link #TERM_LENGTH_ENV}
+     * (e.g. {@code 64k}, {@code 128m}). It must be a power of two between 64k and 1g. The maximum message length
+     * is {@code termLength / 8}, so carrying ~16MB payloads needs a 128m term.
      */
     public static int getConfiguredTermLength(int defaultTermLength) {
         String value = System.getProperty(TERM_LENGTH_PROP);
@@ -51,11 +40,8 @@ public class ClusterUtils {
     }
 
     /**
-     * Apply the configured term buffer length to a media driver context, leaving Aeron defaults in
-     * place when nothing is configured.
-     *
-     * @param context the media driver context to configure.
-     * @return the same context for chaining.
+     * Apply the configured term buffer length to a media driver context, leaving Aeron defaults in place when
+     * nothing is configured.
      */
     public static MediaDriver.Context applyConfiguredTermLength(MediaDriver.Context context) {
         int configured = getConfiguredTermLength(-1);
@@ -91,12 +77,7 @@ public class ClusterUtils {
         }
     }
 
-    /**
-     * Ingress endpoints generated from a list of hostnames.
-     *
-     * @param hostnames for the cluster members.
-     * @return a formatted string of ingress endpoints for connecting to a cluster.
-     */
+    /** Ingress endpoints generated from a list of hostnames. */
     public static String ingressEndpoints(final List<String> hostnames) {
         final StringBuilder sb = new StringBuilder();
         for (int i = 0; i < hostnames.size(); i++) {
@@ -115,9 +96,7 @@ public class ClusterUtils {
         return PORT_BASE + (nodeId * PORTS_PER_NODE) + offset;
     }
 
-    /**
-     * Create the {@link AeronCluster.Context} for connecting to a cluster.
-     */
+    /** Create the {@link AeronCluster.Context} for connecting to a cluster. */
     public static AeronCluster.Context createClusterContext(String egressIP, String ingressEndpoints, EgressListener client, String alias, String aeronDirectory) {
         return new AeronCluster.Context()
                 .egressListener(client)
@@ -127,11 +106,7 @@ public class ClusterUtils {
                 .ingressEndpoints(ingressEndpoints);
     }
 
-    /**
-     * Build the connection to the cluster.
-     *
-     * @return An {@link AeronCluster} instance.
-     */
+    /** Build the connection to the cluster. */
     public static AeronCluster buildClusterConnection(String egressIP, String ingressEndpoints, EgressListener client, String alias) {
         System.out.println("Building cluster connection...");
         MediaDriver mediaDriver = launchEmbeddedMediaDriver();
@@ -160,11 +135,7 @@ public class ClusterUtils {
         return AeronCluster.connect(createClusterContext(egressIP, ingressEndpoints, client, alias, aeronDirectory));
     }
 
-    /**
-     * Closes the cluster connection safely.
-     *
-     * @param cluster the cluster to close.
-     */
+    /** Closes the cluster connection safely. */
     public static void close(AeronCluster cluster) {
         if (cluster != null) {
             cluster.close();

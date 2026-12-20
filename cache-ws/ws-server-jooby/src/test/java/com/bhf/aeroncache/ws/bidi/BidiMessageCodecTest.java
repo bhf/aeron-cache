@@ -40,8 +40,6 @@ class BidiMessageCodecTest {
     private final BidiMessageCodec codec = new BidiMessageCodec();
     private final ObjectMapper mapper = new ObjectMapper();
 
-    // ------------------------------------------------------------------ inbound
-
     @Test
     void shouldParseCommandFrame() {
         // Arrange
@@ -235,8 +233,6 @@ class BidiMessageCodecTest {
         assertThrows(BidiProtocolException.class, () -> codec.parse(json));
     }
 
-    // ------------------------------------------------------------------ outbound
-
     @Test
     void shouldWriteCommandResponse() throws Exception {
         // Arrange
@@ -357,8 +353,6 @@ class BidiMessageCodecTest {
         assertEquals("7", node.get("cacheId").asText());
         assertEquals(0xDEADBEEFL, node.get("hash").asLong());
     }
-
-    // ------------------------------------------------------------------ vocabulary
 
     @Test
     void wsOpShouldMapOntoCacheRequestMessageTypes() {

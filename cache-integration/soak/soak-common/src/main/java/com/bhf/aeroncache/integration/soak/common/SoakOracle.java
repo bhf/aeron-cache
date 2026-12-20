@@ -29,8 +29,6 @@ public final class SoakOracle {
         counters.computeIfAbsent(cacheId, k -> new HashMap<>());
     }
 
-    // ---------------------------------------------------------------- key-value model
-
     public void kvPut(String cacheId, String key, String value) {
         kv.get(cacheId).put(key, value);
     }
@@ -55,8 +53,6 @@ public final class SoakOracle {
     public Map<String, String> kvSnapshot(String cacheId) {
         return kv.get(cacheId);
     }
-
-    // ---------------------------------------------------------------- counter model
 
     public boolean counterContains(String cacheId, String key) {
         return counters.get(cacheId).containsKey(key);

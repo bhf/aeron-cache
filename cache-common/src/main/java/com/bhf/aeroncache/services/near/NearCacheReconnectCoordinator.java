@@ -18,25 +18,22 @@ import java.util.function.Consumer;
  * connection is lost and restored, and reports when the gateway is "ready" to serve again.
  *
  * <h2>Policy</h2>
- * On disconnect the near cache is stale and cannot be trusted, so the gateway is marked not-ready and every
- * publisher's near cache state is cleared. On reconnect the caches that were warm before the outage are
- * re-primed (each a fresh hydration snapshot from the cluster), and the gateway is held not-ready until every
- * re-prime's snapshot has fully landed - so no client is served a half-hydrated local copy. A timeout is the
- * safety net: if a re-prime never signals completion (e.g. a lost response while the backend stays up), the
- * gateway is marked ready anyway rather than wedged out of rotation forever.
+ * On disconnect the near cache is stale, so the gateway is marked not-ready and every publisher's near cache
+ * state is cleared. On reconnect the caches that were warm before the outage are re-primed, and the gateway
+ * stays not-ready until every re-prime's snapshot has fully landed, so no client sees a half-hydrated copy.
+ * A timeout is the safety net: if a re-prime never completes, the gateway is marked ready anyway rather than
+ * wedged out of rotation.
  *
  * <h2>Threading</h2>
- * {@link #onConnectionChanged(AeronCache, boolean)} and the per-cache completion callbacks all run on the
- * single cluster egress thread (the near cache's writer thread), so {@link #rememberedWarm} and
- * {@link #outstanding} need no synchronization. Only {@link #generation} (read by the timeout task on the
- * scheduler thread) and the {@code readyCallback} target cross threads; the former is atomic and the latter
- * must itself be thread-safe (it sets the gateway's ready flag). The timeout task only reads state and flips
- * the flag - it never mutates the egress-owned fields.
+ * {@link #onConnectionChanged(AeronCache, boolean)} and the completion callbacks all run on the single
+ * cluster egress thread, so {@link #rememberedWarm} and {@link #outstanding} need no synchronization. Only
+ * {@link #generation} (atomic) and the thread-safe {@code readyCallback} cross threads; the timeout task only
+ * reads state and flips the ready flag. {@link #generation} is bumped on every connectivity change and tags
+ * each reconnect's re-prime completions and timeout, so stale ones from an earlier outage are ignored.
  */
 @Log4j2
 public final class NearCacheReconnectCoordinator {
 
-    /** Default re-hydration timeout: how long to wait for all re-primes before marking ready regardless. */
     public static final long DEFAULT_REHYDRATE_TIMEOUT_MILLIS = 30_000L;
 
     private final List<NearCacheReprimer> reprimers;
@@ -44,17 +41,10 @@ public final class NearCacheReconnectCoordinator {
     private final ScheduledExecutorService scheduler;
     private final long rehydrateTimeoutMillis;
 
-    /**
-     * Bumped on every connectivity change. Tags each reconnect's re-prime completions and its timeout task so
-     * that a later disconnect/reconnect supersedes stale callbacks rather than letting them flip readiness for
-     * a generation that is no longer current.
-     */
     private final AtomicInteger generation = new AtomicInteger();
 
-    /** The generation that readiness was last granted for, so the timeout task does not warn spuriously. */
     private final AtomicInteger readyGeneration = new AtomicInteger(-1);
 
-    // Egress-thread-only state.
     private final Map<NearCacheReprimer, Set<String>> rememberedWarm = new IdentityHashMap<>();
     private int outstanding;
 

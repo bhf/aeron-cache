@@ -193,8 +193,6 @@ public final class ResponseChannelCacheConnector {
             this.warmupBuffer.putShort(2, (short) WARMUP_TEMPLATE_ID, java.nio.ByteOrder.LITTLE_ENDIAN);
         }
 
-        // ----- lifecycle (poller thread only) -----
-
         private void open() {
             final Subscription sub = aeron.addSubscription(
                     new ChannelUriStringBuilder()
@@ -317,8 +315,6 @@ public final class ResponseChannelCacheConnector {
         public void onClose() {
             close();
         }
-
-        // ----- AeronCache -----
 
         @Override
         public void sendKeepAlive() {

@@ -184,14 +184,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
 
     }
 
-    /**
-     * Handle the result of getting a cache entry.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of getting a cache entry. */
     private void handleCacheEntryResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeGetCacheEntryResult(buffer, offset, getCacheEntryResult);
         log.info("Got cache entry result from cache {} with key {}, value: {}, requestId: {}, status {}",
@@ -203,14 +196,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of getting all cache entries.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of getting all cache entries. */
     private void handleAllCacheEntriesResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllCacheEntriesResult(buffer, offset, getCacheEntriesResult);
         log.info("Got cache content result from cache {}, requestId: {}, status {}",
@@ -222,15 +208,9 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     }
 
     /**
-     * Handle a cache content-hash result by decoding it and delegating to the {@link CacheResponseHandler}.
-     * Shared by the cache and counter-cache paths; the caller passes the matching decoder, callbacks and
-     * result flyweight.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks Callbacks for the cache results.
-     * @param result                The result flyweight to decode into.
+     * Handle a cache content-hash result by decoding it and delegating to the {@link CacheResponseHandler}. Shared
+     * by the cache and counter-cache paths; the caller passes the matching decoder, callbacks and result
+     * flyweight.
      */
     private <VT extends Reusable> void handleCacheHashResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, VT> decoder, CacheResponseHandler<I, K, VT> cacheResultsCallbacks, GetCacheHashResult<I> result) {
         decoder.decodeCacheHashResult(buffer, offset, result);
@@ -242,15 +222,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache created event by decoding it and delegating the
-     * result to the {@link CacheResponseHandler}.
-     *
-     * @param buffer                   The buffer to decode from.
-     * @param offset                   The offset at which to start decoding.
-     * @param decoder                  The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache created event by decoding it and delegating the result to the {@link CacheResponseHandler}. */
     private <BV extends Reusable> void handleCacheCreated(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheCreated(buffer, offset, createCacheResult);
         log.info("Created cache {}, requestId: {}, status {}",
@@ -262,14 +234,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache entry being created by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache entry being created by decoding it and delegating the result to the consumer. */
     private <BV extends Reusable> void handleCacheEntryCreated(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeAddCacheEntryResult(buffer, offset, addCacheEntryResult);
         log.info("Got cache entry created message for cache {} with key {}, requestId: {}, status {}",
@@ -281,14 +246,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache entry being removed by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache entry being removed by decoding it and delegating the result to the consumer. */
     private <BV extends Reusable> void handleCacheEntryRemoved(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheEntryRemoved(buffer, offset, removeCacheEntryResult);
         log.info("Got cache entry removed for cache {} with key {}, requestId: {}, status {}",
@@ -301,12 +259,8 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     }
 
     /**
-     * Handle a scheduled cache entry removal being cancelled by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
+     * Handle a scheduled cache entry removal being cancelled by decoding it and delegating the result to the
+     * consumer.
      */
     private <BV extends Reusable> void handleItemRemovalCancelled(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeItemRemovalCancelled(buffer, offset, itemRemovalCancelledResult);
@@ -320,14 +274,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache entry being patched by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache entry being patched by decoding it and delegating the result to the consumer. */
     private void handleCacheEntryPatched(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodePatchValueResult(buffer, offset, patchValueResult);
         log.info("Got cache entry patched for cache {} with key {}, requestId: {}, status {}",
@@ -339,14 +286,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache being cleared by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache being cleared by decoding it and delegating the result to the consumer. */
     private <BV extends Reusable> void handleCacheCleared(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheCleared(buffer, offset, clearCacheResult);
         log.info("Got cache cleared on cache {}, requestId: {}, status: {}",
@@ -357,14 +297,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a cache being deleted by decoding it and delegating the result to the consumer.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle a cache being deleted by decoding it and delegating the result to the consumer. */
     private <BV extends Reusable> void handleCacheDeleted(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheDeleted(buffer, offset, deleteCacheResult);
         log.info("Got cache deleted on cache {}, requestId: {}, status {}",
@@ -375,14 +308,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of getting all cache stats.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of getting all cache stats. */
     private void handleAllCacheStatsResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllCacheStatsResult(buffer, offset, cacheStatsResult);
         log.debug("Got cache stats result, requestId: {}", cacheStatsResult.getRequestId());
@@ -392,14 +318,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of getting all pending TTL removal timers.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks The callbacks to notify.
-     */
+    /** Handle the result of getting all pending TTL removal timers. */
     private void handleAllTimersResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllTimersResult(buffer, offset, allTimersResult);
         log.debug("Got all timers result, requestId: {}", allTimersResult.getRequestId());
@@ -409,13 +328,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of getting all counter cache stats.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle the result of getting all counter cache stats. */
     private void handleAllCounterCacheStatsResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeAllCacheStatsResult(buffer, offset, cacheStatsResult);
         log.debug("Got counter cache stats result, requestId: {}", cacheStatsResult.getRequestId());
@@ -425,14 +338,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of a subscription request.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of a subscription request. */
     private void handleCacheSubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeCacheSubscribeResult(buffer, offset, cacheSubscriptionResult);
         log.info("Got cache subscription result on cacheId {}, status {} requestId {}",
@@ -443,14 +349,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of an unsubscribe request.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of an unsubscribe request. */
     private <BV extends Reusable> void handleCacheUnsubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheUnsubscribeResult(buffer, offset, cacheUnsubscribeResult);
         log.info("Got cache unsubscribe result on cacheId {}, status {} requestId {}",
@@ -461,14 +360,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of a cache entry being added.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of a cache entry being added. */
     private <VT extends Reusable> void handleCacheEntryUpdated(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, VT> decoder,
                                               CacheResponseHandler<I, K, VT> cacheResultsCallbacks, CacheEntryUpdateResult<I, K, VT> cacheEntryUpdateResult) {
         decoder.decodeCacheEntryUpdated(buffer, offset, cacheEntryUpdateResult);
@@ -480,14 +372,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle the result of a bulk operation done on the cache.
-     *
-     * @param buffer                The buffer to decode from.
-     * @param offset                The offset at which to start decoding.
-     * @param decoder               The decoder to use.
-     * @param cacheResultsCallbacks     Callbacks for the cache results.
-     */
+    /** Handle the result of a bulk operation done on the cache. */
     private void handleBulkOperationResponse(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeBulkCacheOpsResult(buffer, offset, bulkCacheOpsResult);
         log.info("Got bulk ops results from cache on request Id {}", bulkCacheOpsResult.getRequestId());
@@ -497,13 +382,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a counter cache entry result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle a counter cache entry result. */
     private void handleCounterCacheEntryResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeGetCacheEntryResult(buffer, offset, counterCacheEntryResult);
         log.info("Got counter cache entry result from cache {} with key {}, value: {}, requestId: {}, status {}",
@@ -515,13 +394,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle all counter cache entries result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle all counter cache entries result. */
     private void handleAllCounterCacheEntriesResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeAllCacheEntriesResult(buffer, offset, counterCacheEntriesResult);
         log.info("Got counter cache content result from cache {}, requestId: {}, status {}",
@@ -532,13 +405,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a counter cache subscription result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle a counter cache subscription result. */
     private void handleCounterCacheSubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeCacheSubscribeResult(buffer, offset, counterSubscriptionResult);
         log.info("Got counter cache subscription result on cacheId {}, status {} requestId {}",
@@ -549,13 +416,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a counter increment result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle a counter increment result. */
     private void handleIncrementCounterResult(DirectBuffer buffer, int offset, CountersCacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeIncrementCounterResponse(buffer, offset, incrementCounterResult);
         log.info("Got increment counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",
@@ -567,13 +428,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a counter decrement result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle a counter decrement result. */
     private void handleDecrementCounterResult(DirectBuffer buffer, int offset, CountersCacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeDecrementCounterResponse(buffer, offset, decrementCounterResult);
         log.info("Got decrement counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",
@@ -585,13 +440,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         }
     }
 
-    /**
-     * Handle a set counter result.
-     *
-     * @param buffer  The buffer to decode from.
-     * @param offset  The offset at which to start decoding.
-     * @param decoder The decoder to use.
-     */
+    /** Handle a set counter result. */
     private void handleSetCounterResult(DirectBuffer buffer, int offset, CountersCacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeSetCounterResponse(buffer, offset, setCounterResult);
         log.info("Got set counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",

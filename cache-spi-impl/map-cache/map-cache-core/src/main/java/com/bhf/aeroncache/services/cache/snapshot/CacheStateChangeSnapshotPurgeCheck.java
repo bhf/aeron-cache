@@ -10,47 +10,27 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * A {@link SnapshotPurgeCheck} that decides based on how much the cache's state has actually changed,
- * read from the custom request counters the cache registers in the Aeron media driver (the same
- * counters the clustertools {@code /counters} endpoint exposes).
+ * A {@link SnapshotPurgeCheck} that approves a snapshot + purge once the cache's state-changing request
+ * counters (type id {@link #CACHE_REQUEST_COUNTER_TYPE_ID}, read from the Aeron media driver) have advanced
+ * by a configured number of operations since the last snapshot it approved. Read-only operations are
+ * excluded, so a busy read-only cache is not snapshotted needlessly. Reading counters is cheap, so it is
+ * designed to poll frequently via a short {@link #getScheduleRate()}.
  *
- * <p>The cache registers one monotonic counter per request operation under type id
- * {@link #CACHE_REQUEST_COUNTER_TYPE_ID}, with labels like {@code AeronCache-Requests-AddCacheEntry-node0}.
- * This check sums the counters that represent <em>state-changing</em> operations (adds, removes, clears,
- * patches, counter mutations, ...) and takes a scheduled snapshot + purge only once that sum has advanced
- * by a configured number of operations since the last snapshot it approved. Read-only operations
- * (gets, stats, subscriptions) are excluded, so a busy-but-read-only cache is not snapshotted needlessly.
+ * <p>Stateful: it keeps the operation total at the last approval as its baseline, and is only safe to call
+ * from the scheduler's single timer thread. The baseline advances on approval even if that snapshot then
+ * fails; the next threshold crossing re-triggers. If the total drops (media driver restarted), the baseline
+ * is re-established and that poll skips rather than reporting a negative delta.
  *
- * <p>Because reading counters is cheap (the clustertools reader maps the driver's CnC file read-only),
- * this check is designed to poll frequently via a short {@link #getScheduleRate()} and only occasionally
- * decide to proceed.
- *
- * <p><strong>State:</strong> the check remembers the operation total at the last snapshot it approved and
- * measures change against that baseline, so "change since the last snapshot" accumulates across polls and
- * resets when a snapshot is taken. It is stateful and is only safe to call from the scheduler's single
- * timer thread (which is how {@code SnapshotScheduler} uses it). The baseline advances whenever the check
- * approves a run; if that run's snapshot then fails, the next threshold crossing simply re-triggers.
- *
- * <p>If the counters total drops (for example the media driver restarted and its counters reset), the
- * baseline is re-established and that poll skips, rather than reporting a spurious negative delta.
+ * <p>The counter type id and operation labels mirror {@code AeronCounterTracingService}, duplicated here
+ * because that class lives in a module this sidecar does not depend on.
  */
 @Log4j2
 public final class CacheStateChangeSnapshotPurgeCheck implements SnapshotPurgeCheck {
 
-    /**
-     * Type id the cache registers its request counters under in the media driver. Must match
-     * {@code AeronCounterTracingService.COUNTER_TYPE_ID} (duplicated here because that class lives in a
-     * module this sidecar does not depend on).
-     */
     public static final int CACHE_REQUEST_COUNTER_TYPE_ID = 2000;
 
     private static final String REQUEST_LABEL_PREFIX = "AeronCache-Requests-";
 
-    /**
-     * Operation labels (as used in the counter labels) whose counters represent a change to cache state.
-     * Mirrors the state-changing entries of {@code AeronCounterTracingService.Operation}; read-only and
-     * subscription operations are deliberately omitted.
-     */
     private static final Set<String> STATE_CHANGING_OPERATIONS = Set.of(
             "DeleteCache",
             "ClearCache",

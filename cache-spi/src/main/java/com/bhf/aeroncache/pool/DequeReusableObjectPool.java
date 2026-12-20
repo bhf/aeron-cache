@@ -7,21 +7,12 @@ import java.util.Deque;
 import java.util.function.Supplier;
 
 /**
- * A {@link ReusableObjectPool} intended for single threaded use only. No synchronisation is
- * performed, so an instance must not be shared across threads.
+ * A {@link ReusableObjectPool} for single threaded use only; no synchronisation is performed.
  *
- * <p>The pool is pre-populated with {@code initialSize} instances. When {@link #acquire()} is
- * called on an empty pool a new instance is created on demand via the supplied factory.
- *
- * <p>The {@code recycleNewObjects} flag controls what happens to instances created on demand once
- * they are released:
- * <ul>
- *     <li>When {@code true}, every released instance is added back to the pool, allowing the pool
- *     to grow beyond its initial size.</li>
- *     <li>When {@code false}, a released instance is only retained while the pool holds fewer than
- *     {@code initialSize} instances; any extra instances created under load are discarded on
- *     release and left for garbage collection.</li>
- * </ul>
+ * <p>The pool is pre-populated with {@code initialSize} instances and creates more on demand via the supplied
+ * factory. With {@code recycleNewObjects} true, every released instance is returned to the pool, which may
+ * grow beyond its initial size; with false, a released instance is kept only while the pool holds fewer than
+ * {@code initialSize}, and extras created under load are left for garbage collection.
  *
  * @param <T> The concrete {@link Reusable} type held by this pool.
  */

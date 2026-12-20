@@ -13,30 +13,22 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 
 /**
- * A dsl-json implementation of the streaming codec, for an allocation A/B against the hand-rolled
- * streaming-Jackson {@link JacksonStreamCodec}. It is byte-for-byte identical on the wire (pinned by the codec
- * parity tests); only the allocation profile differs.
+ * A dsl-json implementation of the streaming codec, for an allocation A/B against {@link JacksonStreamCodec}.
+ * Byte-for-byte identical on the wire (pinned by the codec parity tests); only allocation differs.
  *
- * <p><b>Cache-update frame.</b> The hot {@link CacheUpdateEvent} is written by hand here because its opaque
- * {@code itemValue} rides as its native JSON type (string or number); this mirrors {@link CacheUpdateEventEncoder}'s
- * hand-written streaming path byte-for-byte (fields in record order, explicit nulls, the event type as its enum
- * name). A value type that path does not reproduce exactly falls back to the shared Jackson mapper, identical to
- * the Jackson encoder's own fallback.</p>
+ * <p>The hot {@link CacheUpdateEvent} is written by hand because its opaque {@code itemValue} rides as its
+ * native JSON type, mirroring {@link CacheUpdateEventEncoder}; value types it cannot reproduce exactly fall back
+ * to the shared Jackson mapper. The cold {@link SubscriptionAck} uses dsl-json's generated {@code @CompiledJson}
+ * writer.
  *
- * <p><b>Ack frame.</b> The cold {@link SubscriptionAck} is written by dsl-json's {@code @CompiledJson} generated
- * writer, resolved by naming convention from the shared {@link DslJson}; a default {@code DslJson} emits it
- * byte-identically to databinding (explicit nulls, record field order).</p>
- *
- * <p>Thread-safety: the {@link DslJson} and the generated converters are safe for concurrent use; the per-thread
- * writer isolates the mutable scratch state across the agent and request threads that push frames. The streaming
- * edges only ever push (no inbound JSON), so unlike the bidi codec there is no reader or decode flyweight here.</p>
+ * <p>Thread-safe: the {@link DslJson} is shared and a per-thread writer isolates scratch state. The streaming
+ * edges only push, so there is no reader or decode flyweight. A writer grown by an oversized frame is dropped
+ * rather than reused, bounding per-thread retention.
  */
 public final class DslJsonStreamCodec implements StreamCodec {
 
     private static final DslJson<Object> DSL = new DslJson<>(Settings.withRuntime().includeServiceLoader());
 
-    // A frame whose encoded size exceeds this drops its grown writer, bounding per-thread retention after a
-    // one-off large frame - mirroring the Jackson encoder's reused-builder cap so the memory behaviour matches too.
     private static final int MAX_REUSED_WRITER_BYTES = 64 * 1024;
 
     private static final ThreadLocal<JsonWriter> WRITERS = ThreadLocal.withInitial(DSL::newWriter);
@@ -47,7 +39,6 @@ public final class DslJsonStreamCodec implements StreamCodec {
     private static final byte[] NAME_ITEM_VALUE = {',', '"', 'i', 't', 'e', 'm', 'V', 'a', 'l', 'u', 'e', '"', ':'};
     private static final byte[] NAME_REQUEST_ID = {',', '"', 'r', 'e', 'q', 'u', 'e', 's', 't', 'I', 'd', '"', ':'};
 
-    /** The shared Jackson mapper, for a cache-update value the hand-written path does not reproduce exactly. */
     private final ObjectMapper fallback = new ObjectMapper();
 
     @Override

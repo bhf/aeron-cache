@@ -91,8 +91,6 @@ final class BidiCommandSoakPhase {
         log.info("Bidi command phase complete: {}", report.progressLine());
     }
 
-    // ---------------------------------------------------------------- setup
-
     private void setupCaches() {
         for (int i = 0; i < cfg.kvCacheCount; i++) {
             var id = "soak-bidi-kv-" + i;
@@ -108,8 +106,6 @@ final class BidiCommandSoakPhase {
         }
         log.info("Created {} kv caches and {} counter caches", kvCacheIds.size(), counterCacheIds.size());
     }
-
-    // ---------------------------------------------------------------- dispatch
 
     private void execute(OpType op) {
         switch (op) {
@@ -244,8 +240,6 @@ final class BidiCommandSoakPhase {
         oracle.counterPut(cache, key, 0L);
     }
 
-    // ---------------------------------------------------------------- reconciliation
-
     private void reconcileAll() {
         for (var cache : kvCacheIds) {
             var actual = fetchEntries(WsOp.GET_CACHE_ENTRIES, cache);
@@ -285,8 +279,6 @@ final class BidiCommandSoakPhase {
         return items == null ? Map.of() : items;
     }
 
-    // ---------------------------------------------------------------- await + health
-
     /** Sends a command expecting SUCCESS, awaiting its response. */
     private void command(WsOp op, String cacheId, String key, String value, long ttl, long counterValue, String what) {
         var corr = nextCorr();
@@ -316,8 +308,6 @@ final class BidiCommandSoakPhase {
             throw fail("bidi gateway reported an error for " + error.getKey() + ": " + error.getValue());
         }
     }
-
-    // ---------------------------------------------------------------- assertions + helpers
 
     private void expectSuccess(CommandResponse response, String what) {
         if (!OK.equals(response.status())) {

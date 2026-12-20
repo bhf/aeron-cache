@@ -49,10 +49,8 @@ public class EphemeralTimerService implements DeadlineTimerWheel.TimerHandler {
     private final Long2LongHashMap correlationIdByTimerId = new Long2LongHashMap(NULL_VALUE);
 
     /**
-     * Create a timer service with sensible defaults for TTL handling: a
-     * millisecond resolution wheel starting at the current wall clock time.
-     *
-     * @param expiryHandler invoked when a timer fires.
+     * Create a timer service with sensible defaults for TTL handling: a millisecond resolution wheel starting at
+     * the current wall clock time.
      */
     public EphemeralTimerService(ExpiryHandler expiryHandler) {
         this(expiryHandler, TimeUnit.MILLISECONDS, System.currentTimeMillis(), 16, 256);
@@ -72,13 +70,8 @@ public class EphemeralTimerService implements DeadlineTimerWheel.TimerHandler {
     }
 
     /**
-     * Schedule a timer to fire at the given deadline for the supplied correlation id.
-     * Any existing timer for the same correlation id is cancelled first so that
-     * rescheduling replaces the previous timer.
-     *
-     * @param correlationId identifying the timer.
-     * @param deadline      the time (in the wheel's time unit) at which the timer should fire.
-     * @return {@code true} always; the signature matches {@link io.aeron.cluster.service.Cluster#scheduleTimer(long, long)}.
+     * Schedule a timer to fire at the given deadline for the supplied correlation id. Any existing timer for the
+     * same correlation id is cancelled first so that rescheduling replaces the previous timer.
      */
     public boolean scheduleTimer(long correlationId, long deadline) {
         cancelTimer(correlationId);
@@ -90,12 +83,7 @@ public class EphemeralTimerService implements DeadlineTimerWheel.TimerHandler {
         return true;
     }
 
-    /**
-     * Cancel a previously scheduled timer by correlation id.
-     *
-     * @param correlationId identifying the timer to cancel.
-     * @return {@code true} if a timer was found and cancelled, {@code false} otherwise.
-     */
+    /** Cancel a previously scheduled timer by correlation id. */
     public boolean cancelTimer(long correlationId) {
         final long timerId = timerIdByCorrelationId.remove(correlationId);
         if (NULL_VALUE == timerId) {
@@ -108,13 +96,7 @@ public class EphemeralTimerService implements DeadlineTimerWheel.TimerHandler {
         return true;
     }
 
-    /**
-     * Poll the timer wheel, firing the expiry handler for any timers that have
-     * elapsed at or before {@code now}.
-     *
-     * @param now the current time in the wheel's time unit.
-     * @return the number of timers that expired.
-     */
+    /** Poll the timer wheel, firing the expiry handler for any timers that have elapsed at or before {@code now}. */
     public int poll(long now) {
         int expired = 0;
         do {

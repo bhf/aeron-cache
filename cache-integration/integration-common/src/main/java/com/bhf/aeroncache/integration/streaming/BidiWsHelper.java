@@ -45,12 +45,7 @@ public class BidiWsHelper implements AutoCloseable {
     private OkHttpClient client;
     private WebSocket webSocket;
 
-    /**
-     * Open the connection and block until the socket is established.
-     *
-     * @param backend the backend under test.
-     * @return this helper.
-     */
+    /** Open the connection and block until the socket is established. */
     public BidiWsHelper connect(BackendTestResource backend) {
         client = new OkHttpClient();
         var uri = backend.getBaseWsUri() + ":" + backend.getWsPort() + BIDI_ENDPOINT;
@@ -87,17 +82,7 @@ public class BidiWsHelper implements AutoCloseable {
         return this;
     }
 
-    /**
-     * Send a command frame.
-     *
-     * @param op            the operation.
-     * @param correlationId the correlation id to echo.
-     * @param cacheId       the target cache id.
-     * @param key           the entry key, or {@code null}.
-     * @param value         the entry value, or {@code null}.
-     * @param ttl           the entry ttl in millis.
-     * @param counterValue  the counter amount/value for counter operations.
-     */
+    /** Send a command frame. */
     public void command(WsOp op, String correlationId, String cacheId, String key, String value, long ttl, long counterValue) {
         ObjectNode frame = OBJECT_MAPPER.createObjectNode();
         frame.put("type", BidiClientMessage.COMMAND);
@@ -117,14 +102,7 @@ public class BidiWsHelper implements AutoCloseable {
         send(frame.toString());
     }
 
-    /**
-     * Send a subscribe frame for a single whole cache.
-     *
-     * @param correlationId the correlation id to echo on streamed updates.
-     * @param cacheId       the cache id.
-     * @param counters      whether the counters flavour is targeted.
-     * @param sendSnapshot  whether to request hydration.
-     */
+    /** Send a subscribe frame for a single whole cache. */
     public void subscribe(String correlationId, String cacheId, boolean counters, boolean sendSnapshot) {
         ObjectNode frame = OBJECT_MAPPER.createObjectNode();
         frame.put("type", BidiClientMessage.SUBSCRIBE);
@@ -138,13 +116,7 @@ public class BidiWsHelper implements AutoCloseable {
         send(frame.toString());
     }
 
-    /**
-     * Send an unsubscribe frame.
-     *
-     * @param correlationId the correlation id to echo.
-     * @param cacheId       the cache id.
-     * @param counters      whether the counters flavour is targeted.
-     */
+    /** Send an unsubscribe frame. */
     public void unsubscribe(String correlationId, String cacheId, boolean counters) {
         ObjectNode frame = OBJECT_MAPPER.createObjectNode();
         frame.put("type", BidiClientMessage.UNSUBSCRIBE);
@@ -154,18 +126,7 @@ public class BidiWsHelper implements AutoCloseable {
         send(frame.toString());
     }
 
-    /**
-     * Build a single bulk operation node for {@link #bulk}.
-     *
-     * @param operationType the {@code BulkOperationType} name (e.g. {@code "ADD_ITEM"}, {@code "INCREMENT_COUNTER"}).
-     * @param requestId     the per-operation id, echoed on the matching response entry.
-     * @param cacheId       the target cache id.
-     * @param key           the entry key, or {@code null}.
-     * @param value         the entry value, or {@code null}.
-     * @param ttl           the entry ttl in millis.
-     * @param counterValue  the counter amount/value for counter operations.
-     * @return the operation node.
-     */
+    /** Build a single bulk operation node for {@link #bulk}. */
     public ObjectNode bulkOp(String operationType, String requestId, String cacheId, String key, String value,
                              long ttl, long counterValue) {
         ObjectNode op = OBJECT_MAPPER.createObjectNode();
@@ -185,12 +146,7 @@ public class BidiWsHelper implements AutoCloseable {
         return op;
     }
 
-    /**
-     * Send a bulk operations frame batching the given operations, applied by the cluster in order.
-     *
-     * @param correlationId the correlation id to echo on the bulk response.
-     * @param operations    the operations (see {@link #bulkOp}).
-     */
+    /** Send a bulk operations frame batching the given operations, applied by the cluster in order. */
     public void bulk(String correlationId, List<ObjectNode> operations) {
         ObjectNode frame = OBJECT_MAPPER.createObjectNode();
         frame.put("type", BidiClientMessage.BULK);
@@ -200,39 +156,22 @@ public class BidiWsHelper implements AutoCloseable {
         send(frame.toString());
     }
 
-    /**
-     * Send a raw JSON frame verbatim (used to exercise malformed / unknown input).
-     *
-     * @param json the frame text.
-     */
+    /** Send a raw JSON frame verbatim (used to exercise malformed / unknown input). */
     public void send(String json) {
         webSocket.send(json);
     }
 
-    /**
-     * A fresh correlation id.
-     *
-     * @return a random correlation id.
-     */
+    /** A fresh correlation id. */
     public String newCorrelationId() {
         return UUID.randomUUID().toString();
     }
 
-    /**
-     * A snapshot of all frames received so far.
-     *
-     * @return the received frames.
-     */
+    /** A snapshot of all frames received so far. */
     public List<JsonNode> frames() {
         return new ArrayList<>(frames);
     }
 
-    /**
-     * The frames received so far correlated to the given id.
-     *
-     * @param correlationId the correlation id.
-     * @return the matching frames, in receive order.
-     */
+    /** The frames received so far correlated to the given id. */
     public List<JsonNode> framesFor(String correlationId) {
         List<JsonNode> matching = new ArrayList<>();
         for (var frame : frames) {
@@ -243,13 +182,7 @@ public class BidiWsHelper implements AutoCloseable {
         return matching;
     }
 
-    /**
-     * The first frame of the given {@code type} correlated to the given id, if any.
-     *
-     * @param correlationId the correlation id.
-     * @param type          the frame {@code type} discriminator.
-     * @return the first matching frame, if present.
-     */
+    /** The first frame of the given {@code type} correlated to the given id, if any. */
     public Optional<JsonNode> firstFrame(String correlationId, String type) {
         for (var frame : frames) {
             if (correlationId.equals(frame.path("correlationId").asText(null))

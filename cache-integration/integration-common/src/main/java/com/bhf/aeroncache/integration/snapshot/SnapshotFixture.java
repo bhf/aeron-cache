@@ -13,10 +13,15 @@ import java.util.List;
  * <p>The {@link #VERSION} is written into the artifact manifest. If entries are ever added, bump
  * the version; the restore side only asserts entries that existed at the artifact's fixture
  * version, so newer harness code can still validate older artifacts.
+ *
+ * <p>The entries span serialization edge cases, including a 64 KB value that spans many snapshot fragments
+ * and guards {@code MapCacheManager.loadSnapshot}'s FragmentAssembler. Counter caches are seeded alongside
+ * regular ones to exercise the manager boundary: the regular-cache loader must stop at its own end marker and
+ * leave the counter records to the counters manager. The set of caches is explicit so it is itself part of
+ * the asserted contract.
  */
 public final class SnapshotFixture {
 
-    /** Bump whenever {@link #ENTRIES} or {@link #COUNTER_ENTRIES} changes so older artifacts remain assertable. */
     public static final int VERSION = 3;
 
     /** A single seeded cache entry against the standard cache API. */
@@ -36,21 +41,10 @@ public final class SnapshotFixture {
     public static final String COUNTER_CACHE_A = "regression-counters-a";
     public static final String COUNTER_CACHE_B = "regression-counters-b";
 
-    /**
-     * Known caches created before seeding. Kept explicit (rather than derived from entries) so the
-     * set of caches is itself part of the asserted contract.
-     */
     public static final List<String> CACHES = List.of(CACHE_A, CACHE_B);
 
-    /** Known counter caches created before seeding (fixture version 3+). */
     public static final List<String> COUNTER_CACHES = List.of(COUNTER_CACHE_A, COUNTER_CACHE_B);
 
-    /**
-     * The seeded entries. Values span serialization edge cases: plain ASCII, a multi-byte unicode
-     * string, a moderate (~256 byte) value, and a large (64 KB) value that spans many Aeron snapshot
-     * fragments. The large value guards {@code MapCacheManager.loadSnapshot}'s FragmentAssembler: a
-     * cache whose serialized snapshot exceeds the MTU must still recover intact.
-     */
     public static final List<Entry> ENTRIES = List.of(
             new Entry(CACHE_A, "alpha", "one"),
             new Entry(CACHE_A, "beta", "two"),
@@ -60,11 +54,6 @@ public final class SnapshotFixture {
             new Entry(CACHE_B, "large", "x".repeat(65536), 2)
     );
 
-    /**
-     * Counter cache entries (fixture version 3+). Seeding both regular caches and counter caches and
-     * asserting both recover exercises the snapshot's manager boundary: the regular-cache loader must
-     * stop at its own end marker and leave the counter-cache records for the counters manager.
-     */
     public static final List<CounterEntry> COUNTER_ENTRIES = List.of(
             new CounterEntry(COUNTER_CACHE_A, "hits", 42L, 3),
             new CounterEntry(COUNTER_CACHE_A, "misses", 7L, 3),
