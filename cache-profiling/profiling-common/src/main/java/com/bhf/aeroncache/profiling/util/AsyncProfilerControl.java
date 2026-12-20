@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.util;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;

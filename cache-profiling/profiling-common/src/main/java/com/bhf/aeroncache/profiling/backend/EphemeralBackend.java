@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.backend;
 
 import com.bhf.aeroncache.application.ephemeral.EphemeralCacheApplication;
 import org.agrona.CloseHelper;

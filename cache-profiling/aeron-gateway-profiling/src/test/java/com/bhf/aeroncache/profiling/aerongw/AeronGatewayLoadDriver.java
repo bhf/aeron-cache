@@ -5,6 +5,7 @@ import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.gateway.MutationGateway;
 import io.aeron.Aeron;
 import org.agrona.CloseHelper;
 import org.agrona.concurrent.AgentRunner;
@@ -25,7 +26,7 @@ import java.util.concurrent.locks.LockSupport;
  * (SBE over Aeron, the same path the soaks use) that connects to the gateway child JVM over the shared external
  * media driver, creates caches, then drives a steady, rate-paced mix of writes ({@code addEntry} with a changing
  * value) and reads ({@code getEntry}) so the gateway continuously exercises its ingress decode, backend
- * round-trips and near-cache reads. Unlike {@link com.bhf.aeroncache.profiling.MutationGateway} it does NOT host
+ * round-trips and near-cache reads. Unlike {@link MutationGateway} it does NOT host
  * the gateway: the gateway under profile is a separate process, so nothing here lands in its profile.
  */
 final class AeronGatewayLoadDriver implements AutoCloseable {

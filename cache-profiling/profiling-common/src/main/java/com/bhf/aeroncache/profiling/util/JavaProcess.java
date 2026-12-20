@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.util;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;

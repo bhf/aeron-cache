@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.profiling.sse;
 
-import com.bhf.aeroncache.profiling.StreamSubscriber;
-import com.bhf.aeroncache.profiling.StreamSubscriberFactory;
+import com.bhf.aeroncache.profiling.stream.StreamSubscriber;
+import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
 import okhttp3.OkHttpClient;
 import okhttp3.sse.EventSource;
 import okhttp3.sse.EventSources;

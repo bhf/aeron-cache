@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.stream;
 
 /**
  * Opens whole-cache patch subscriptions against a streaming gateway. The per-gateway module supplies the

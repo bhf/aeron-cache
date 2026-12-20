@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.stream;
 
 /**
  * One open subscription against a streaming gateway (streaming WS or SSE), receiving updates the gateway fans
