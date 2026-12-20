@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.util;
 
 import com.bhf.aeroncache.utils.ClusterUtils;
 import io.aeron.driver.MediaDriver;

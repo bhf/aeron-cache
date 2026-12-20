@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.profiling.streamingws;
 
-import com.bhf.aeroncache.profiling.StreamSubscriber;
+import com.bhf.aeroncache.profiling.stream.StreamSubscriber;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;

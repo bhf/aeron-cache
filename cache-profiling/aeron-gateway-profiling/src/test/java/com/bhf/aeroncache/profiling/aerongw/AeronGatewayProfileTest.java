@@ -1,11 +1,11 @@
 package com.bhf.aeroncache.profiling.aerongw;
 
-import com.bhf.aeroncache.profiling.AsyncProfilerControl;
-import com.bhf.aeroncache.profiling.Backend;
-import com.bhf.aeroncache.profiling.Backends;
-import com.bhf.aeroncache.profiling.ExternalMediaDriver;
-import com.bhf.aeroncache.profiling.GatewayLauncher;
-import com.bhf.aeroncache.profiling.JavaProcess;
+import com.bhf.aeroncache.profiling.util.AsyncProfilerControl;
+import com.bhf.aeroncache.profiling.backend.Backend;
+import com.bhf.aeroncache.profiling.backend.Backends;
+import com.bhf.aeroncache.profiling.util.ExternalMediaDriver;
+import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
+import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
 import org.agrona.CloseHelper;

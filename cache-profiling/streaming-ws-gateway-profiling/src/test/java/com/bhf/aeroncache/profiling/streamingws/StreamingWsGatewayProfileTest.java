@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.profiling.streamingws;
 
-import com.bhf.aeroncache.profiling.AbstractStreamingGatewayProfileTest;
-import com.bhf.aeroncache.profiling.StreamSubscriberFactory;
+import com.bhf.aeroncache.profiling.gateway.AbstractStreamingGatewayProfileTest;
+import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
 import org.junit.jupiter.api.DisplayName;
 
 /**

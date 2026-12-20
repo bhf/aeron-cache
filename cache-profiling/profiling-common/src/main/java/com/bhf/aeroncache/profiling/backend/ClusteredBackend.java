@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.backend;
 
 import com.bhf.aeroncache.application.ClusterLauncher;
 import org.apache.logging.log4j.LogManager;

@@ -1,5 +1,7 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.backend;
 
+import com.bhf.aeroncache.profiling.util.JavaProcess;
+import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 

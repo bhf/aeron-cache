@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling;
+package com.bhf.aeroncache.profiling.backend;
 
 /** Resolves the {@code -Pprofile.backend} axis to a {@link Backend}. */
 public final class Backends {
