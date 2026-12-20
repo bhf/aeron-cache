@@ -36,12 +36,27 @@ public class GatewayFanoutClient {
      * @param mapper         the JSON mapper used to deserialise responses.
      */
     public GatewayFanoutClient(GatewayEndpointSource endpointSource, Duration timeout, ObjectMapper mapper) {
+        this(endpointSource, timeout, mapper, HttpClient.newBuilder()
+                .connectTimeout(timeout)
+                .build());
+    }
+
+    /**
+     * Test seam: builds the client over a supplied {@link HttpClient} rather than one constructed from
+     * {@code timeout}, so the fan-out request building, timeout and error handling can be exercised
+     * against a stub or mock client without opening a socket.
+     *
+     * @param endpointSource the source of downstream gateway base URLs (already normalised, no trailing slash).
+     * @param timeout        the per-gateway request timeout applied to each {@link HttpRequest}.
+     * @param mapper         the JSON mapper used to deserialise responses.
+     * @param httpClient     the HTTP client used to dispatch the fan-out requests.
+     */
+    GatewayFanoutClient(GatewayEndpointSource endpointSource, Duration timeout, ObjectMapper mapper,
+                        HttpClient httpClient) {
         this.endpointSource = endpointSource;
         this.timeout = timeout;
         this.mapper = mapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(timeout)
-                .build();
+        this.httpClient = httpClient;
     }
 
     /**

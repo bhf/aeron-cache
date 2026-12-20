@@ -5,6 +5,8 @@ import com.bhf.aeroncache.http.responses.AggregatedPurgeResponse;
 import com.bhf.aeroncache.http.responses.CacheDetails;
 import com.bhf.aeroncache.http.responses.CacheStats;
 import com.bhf.aeroncache.http.responses.ClusterToolsResponse;
+import com.bhf.aeroncache.http.responses.GatewayInfo;
+import com.bhf.aeroncache.http.responses.GatewayInfoFanoutResponse;
 import com.bhf.aeroncache.http.responses.GetTimersResponse;
 import com.bhf.aeroncache.http.responses.TimerInfo;
 import com.bhf.aeroncache.models.counters.AeronCountersFanoutResponse;
@@ -157,5 +159,65 @@ class AggregatorsTest {
         assertFalse(pickResponded.snapshotPresent());
         assertFalse(pickEmpty.snapshotPresent());
         assertEquals(-1, pickEmpty.recordingId());
+    }
+
+    @Test
+    void mergeGatewayInfoCountsReachableAndSurfacesFailedGatewaysWithTheirError() {
+        // Arrange - one gateway reporting its info, one unreachable. Nothing is merged: each is a
+        // distinct instance, so both must appear in configured order.
+        var info = new GatewayInfo("HTTP", null, null, "CLUSTERED", false, false, null, null, null);
+        var ok = GatewayResult.ok("http://g1:7070", info);
+        var down = GatewayResult.<GatewayInfo>failure("http://g2:7070", "status 503");
+
+        // Act
+        var merged = Aggregators.mergeGatewayInfo(List.of(ok, down));
+
+        // Assert - total counts every gateway, reachable only the responders, and the failed one keeps its error.
+        assertEquals(2, merged.total());
+        assertEquals(1, merged.reachable());
+        assertTrue(merged.gateways().get(0).ok());
+        assertEquals(info, merged.gateways().get(0).info());
+        assertFalse(merged.gateways().get(1).ok());
+        assertEquals("status 503", merged.gateways().get(1).error());
+    }
+
+    @Test
+    void mergeGatewayInfoTreatsANullBodyAsUnreachable() {
+        // Arrange - an "ok" result whose body nonetheless parsed to null.
+        var nullBody = GatewayResult.<GatewayInfo>ok("http://g1:7070", null);
+
+        // Act
+        var merged = Aggregators.mergeGatewayInfo(List.of(nullBody));
+
+        // Assert - a null info is not counted as reachable and surfaces as ok=false.
+        assertEquals(1, merged.total());
+        assertEquals(0, merged.reachable());
+        assertFalse(merged.gateways().get(0).ok());
+    }
+
+    @Test
+    void emptyResultsProduceWellDefinedAggregates() {
+        // Arrange / Act / Assert - every aggregator must degrade cleanly when no gateway responded
+        // (the fan-out client returns a result per gateway, so an empty list means no gateways configured).
+        assertEquals(new CacheStats(0, 0, 0, 0), Aggregators.mergeStats(List.of()));
+        assertTrue(Aggregators.mergeCacheDetails(List.of()).isEmpty());
+
+        var timers = Aggregators.mergeTimers(List.of());
+        assertEquals(CacheOperationStatus.ERROR, timers.operationStatus());
+        assertTrue(timers.timers().isEmpty());
+
+        var info = Aggregators.mergeGatewayInfo(List.of());
+        assertEquals(0, info.total());
+        assertEquals(0, info.reachable());
+
+        assertFalse(Aggregators.representativeSnapshotInfo(List.of()).snapshotPresent());
+
+        var purge = Aggregators.mergeSnapshotAndPurge(List.of());
+        assertFalse(purge.success());
+        assertEquals(0L, purge.reclaimedBytes());
+
+        var tools = Aggregators.representativeClusterTools(List.of(), "snapshot", "node0/cluster");
+        assertEquals(-1, tools.exitCode());
+        assertEquals("node0/cluster", tools.clusterFolder());
     }
 }

@@ -4,10 +4,12 @@ import com.bhf.aeroncache.fanout.endpoints.EnvGatewayEndpointSource;
 import com.bhf.aeroncache.fanout.endpoints.K8sAnnotationGatewayEndpointSource;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
@@ -70,5 +72,33 @@ class FanoutConfigTest {
 
         // Assert - defaults to the static env source.
         assertInstanceOf(EnvGatewayEndpointSource.class, config.infoGateways());
+    }
+
+    @Test
+    void portCorsAndTimeoutFallBackToDefaultsWhenUnset() {
+        // Arrange - nothing set in the environment.
+        var config = FanoutConfig.fromEnv(key -> null);
+
+        // Assert - the documented defaults apply, and the default CORS list is non-empty for local dev.
+        assertEquals(FanoutConfig.DEFAULT_PORT, config.port());
+        assertEquals(Duration.ofMillis(FanoutConfig.DEFAULT_REQUEST_TIMEOUT_MS), config.requestTimeout());
+        assertFalse(config.corsOrigins().isEmpty());
+    }
+
+    @Test
+    void portCorsAndTimeoutAreParsedFromTheEnvironmentWhenSet() {
+        // Arrange - explicit overrides, with CORS entries padded to exercise trimming.
+        var env = Map.of(
+                "HTTP_PORT", "9090",
+                "REQUEST_TIMEOUT_MS", "1234",
+                "CORS_ALLOWED_ORIGINS", "http://a.example , http://b.example");
+
+        // Act
+        var config = FanoutConfig.fromEnv(env::get);
+
+        // Assert
+        assertEquals(9090, config.port());
+        assertEquals(Duration.ofMillis(1234), config.requestTimeout());
+        assertEquals(List.of("http://a.example", "http://b.example"), config.corsOrigins());
     }
 }
