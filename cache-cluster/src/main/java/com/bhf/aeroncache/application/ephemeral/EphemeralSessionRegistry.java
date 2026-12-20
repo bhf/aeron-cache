@@ -38,13 +38,7 @@ public class EphemeralSessionRegistry {
                 .controlEndpoint(responseControlEndpoint);
     }
 
-    /**
-     * Get the session for the given request image, creating it (and its routed response publication)
-     * on first use.
-     *
-     * @param image the request subscription image for the client.
-     * @return the session whose response publication routes back to that client.
-     */
+    /** Get the session for the given request image, creating it (and its routed response publication) on first use. */
     public ClientSession getOrCreate(Image image) {
         final long correlationId = image.correlationId();
         ResponseChannelClientSession session = sessions.get(correlationId);
@@ -73,11 +67,7 @@ public class EphemeralSessionRegistry {
         return new java.util.ArrayList<>(sessions.values());
     }
 
-    /**
-     * Remove and close the session for the given correlation id.
-     *
-     * @param correlationId the image correlation id identifying the session.
-     */
+    /** Remove and close the session for the given correlation id. */
     public void remove(long correlationId) {
         final ResponseChannelClientSession session = sessions.remove(correlationId);
         if (session != null) {
@@ -86,9 +76,7 @@ public class EphemeralSessionRegistry {
         }
     }
 
-    /**
-     * Close all sessions.
-     */
+    /** Close all sessions. */
     public void close() {
         sessions.values().forEach(ResponseChannelClientSession::close);
         sessions.clear();

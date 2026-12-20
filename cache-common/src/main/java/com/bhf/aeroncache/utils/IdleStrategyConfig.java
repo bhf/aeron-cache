@@ -24,9 +24,6 @@ import java.util.function.Supplier;
  */
 public final class IdleStrategyConfig {
 
-    /**
-     * Application wide default environment variable, used when a role specific variable is not set.
-     */
     public static final String IDLE_STRATEGY_ENV = "IDLE_STRATEGY";
 
     private IdleStrategyConfig() {
@@ -65,12 +62,7 @@ public final class IdleStrategyConfig {
         return null;
     }
 
-    /**
-     * Parse a strategy specification into a new {@link IdleStrategy} instance.
-     *
-     * @param spec the specification string, e.g. {@code backoff}, {@code sleep-ns:1000} or a class name.
-     * @return a new idle strategy instance.
-     */
+    /** Parse a strategy specification into a new {@link IdleStrategy} instance. */
     static IdleStrategy parse(final String spec) {
         final int colon = spec.indexOf(':');
         final String alias = (colon < 0 ? spec : spec.substring(0, colon)).trim();
