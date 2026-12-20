@@ -17,32 +17,25 @@ import static com.bhf.aeroncache.integration.soak.common.Variant.Mode;
 import static com.bhf.aeroncache.integration.soak.common.Variant.Scope;
 
 /**
- * The streaming soak workload: a long-running, single-writer driver that verifies the gateway's
- * subscription/streaming behaviour across the full matrix of subscription variations - cache kind
- * (regular/counter), mode (full/patch), scope (whole-cache/single-key), snapshot hydration, cardinality
- * (single/multi-cache) and warm near-cache synthetic-patch generation.
+ * A long-running, single-writer soak driver that verifies the gateway's subscription/streaming behaviour
+ * across the matrix of cache kind (regular/counter), mode (full/patch), scope (whole-cache/single-key),
+ * snapshot hydration, cardinality (single/multi-cache) and warm near-cache synthetic-patch generation.
  *
- * <p><b>Split roles.</b> Mutations are applied over the binary Aeron {@link GatewayClient} (via the shared
- * {@link GatewayCommandDriver}), while the subscription under test is observed through an injected
- * {@link SoakStreamSubscriberFactory} - the one seam that differs between transports. The binary Aeron, streaming
- * WebSocket and SSE soaks all drive this same engine; they differ only in the factory they wire and in two
- * transport-determined flags (whether a counter update streams twice, and the cache-id prefix). Each round opens
- * a fresh subscriber for the variant's caches, verifies snapshot hydration if requested, applies a mutation
- * sequence while computing the exact events the subscription must receive (via {@link StreamVerifier}), asserts
- * the received stream equals that expectation in order with no extras, then closes the subscriber.
+ * <p>Mutations are applied over the binary Aeron {@link GatewayClient} (via {@link GatewayCommandDriver});
+ * the subscription under test is observed through an injected {@link SoakStreamSubscriberFactory}, the one
+ * seam that differs between the Aeron, streaming WebSocket and SSE soaks. Each round opens a fresh
+ * subscriber, verifies hydration if requested, applies a mutation sequence while computing the exact events
+ * expected (via {@link StreamVerifier}), asserts the received stream matches in order with no extras, then
+ * closes the subscriber.
  *
- * <p>The matrix is cycled round-robin in a seeded-shuffled order so the first full pass exercises every cell, and
- * the run fails if any cell was missed once a full pass completed, so a green run proves full coverage. Values
- * are single-field JSON ({@code {"v":N}}, or {@code {"v":"<sized string>"}} when a value size is configured) so
- * merge-patch == overwrite; keys and value size come from the shared {@link SoakPayloads} generator.
+ * <p>The matrix is cycled in a seeded-shuffled order and the run fails if any cell was missed after a full
+ * pass, so a green run proves full coverage. Values are single-field JSON so merge-patch == overwrite.
  *
- * <p><b>Patch semantics.</b> A PATCH-mode subscriber present for a key's first insert receives the whole value as
- * a full {@code ADD_ITEM} baseline; a changed overwrite streams a {@code PATCH_ITEM} delta; a no-op overwrite is
- * suppressed (no event); and an overwrite whose value is not parseable JSON falls back to a full {@code ADD_ITEM}
- * rather than leaving the subscriber stale. The {@code warm} dimension additionally exercises near-cache
- * synthetic patch generation: the regular cache is primed before a hydrating patch subscription, so those deltas
- * are synthesised locally from the warm copy - asserted via the edge's {@code near_patches_total{outcome}}
- * counter through the injected {@link NearCacheAdmin}.
+ * <p>Patch semantics: a PATCH subscriber present at a key's first insert gets a full {@code ADD_ITEM}
+ * baseline; a changed overwrite streams {@code PATCH_ITEM}; a no-op overwrite is suppressed; an unparseable
+ * JSON overwrite falls back to a full {@code ADD_ITEM}. The {@code warm} dimension primes the near cache
+ * before a hydrating patch subscription and asserts the edge's {@code near_patches_total{outcome}} counter
+ * through {@link NearCacheAdmin}.
  */
 public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
 

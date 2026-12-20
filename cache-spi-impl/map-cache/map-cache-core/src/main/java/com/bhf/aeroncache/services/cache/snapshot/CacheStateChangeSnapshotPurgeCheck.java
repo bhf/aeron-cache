@@ -10,29 +10,16 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * A {@link SnapshotPurgeCheck} that decides based on how much the cache's state has actually changed,
- * read from the custom request counters the cache registers in the Aeron media driver (the same
- * counters the clustertools {@code /counters} endpoint exposes).
+ * A {@link SnapshotPurgeCheck} that approves a snapshot + purge once the cache's state-changing request
+ * counters (type id {@link #CACHE_REQUEST_COUNTER_TYPE_ID}, read from the Aeron media driver) have advanced
+ * by a configured number of operations since the last snapshot it approved. Read-only operations are
+ * excluded, so a busy read-only cache is not snapshotted needlessly. Reading counters is cheap, so it is
+ * designed to poll frequently via a short {@link #getScheduleRate()}.
  *
- * <p>The cache registers one monotonic counter per request operation under type id
- * {@link #CACHE_REQUEST_COUNTER_TYPE_ID}, with labels like {@code AeronCache-Requests-AddCacheEntry-node0}.
- * This check sums the counters that represent <em>state-changing</em> operations (adds, removes, clears,
- * patches, counter mutations, ...) and takes a scheduled snapshot + purge only once that sum has advanced
- * by a configured number of operations since the last snapshot it approved. Read-only operations
- * (gets, stats, subscriptions) are excluded, so a busy-but-read-only cache is not snapshotted needlessly.
- *
- * <p>Because reading counters is cheap (the clustertools reader maps the driver's CnC file read-only),
- * this check is designed to poll frequently via a short {@link #getScheduleRate()} and only occasionally
- * decide to proceed.
- *
- * <p><strong>State:</strong> the check remembers the operation total at the last snapshot it approved and
- * measures change against that baseline, so "change since the last snapshot" accumulates across polls and
- * resets when a snapshot is taken. It is stateful and is only safe to call from the scheduler's single
- * timer thread (which is how {@code SnapshotScheduler} uses it). The baseline advances whenever the check
- * approves a run; if that run's snapshot then fails, the next threshold crossing simply re-triggers.
- *
- * <p>If the counters total drops (for example the media driver restarted and its counters reset), the
- * baseline is re-established and that poll skips, rather than reporting a spurious negative delta.
+ * <p>Stateful: it keeps the operation total at the last approval as its baseline, and is only safe to call
+ * from the scheduler's single timer thread. The baseline advances on approval even if that snapshot then
+ * fails; the next threshold crossing re-triggers. If the total drops (media driver restarted), the baseline
+ * is re-established and that poll skips rather than reporting a negative delta.
  */
 @Log4j2
 public final class CacheStateChangeSnapshotPurgeCheck implements SnapshotPurgeCheck {

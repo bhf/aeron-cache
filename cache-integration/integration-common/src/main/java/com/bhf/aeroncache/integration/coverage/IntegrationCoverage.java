@@ -11,35 +11,23 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Collects JaCoCo coverage from the backend JVMs that run inside TestContainers.
+ * Collects JaCoCo coverage from the backend JVMs that run inside TestContainers, which the test task's
+ * own JaCoCo agent cannot see. A JaCoCo agent runs inside each container in {@code output=tcpserver} mode;
+ * before the container stops, the JaCoCo CLI dumps its data to a file in the container and the file is
+ * copied to the host for a Gradle {@code JacocoReport}.
  *
- * <p>The production code under test (cluster, HTTP/WS/SSE interfaces) runs in separate container
- * JVMs, so the test task's own JaCoCo agent cannot see it. Instead we start a JaCoCo agent
- * <em>inside</em> each container in {@code output=tcpserver} mode: the agent holds coverage in
- * memory and listens on {@link #AGENT_PORT} on the container's loopback. Before a container is
- * stopped we run the JaCoCo CLI inside the container to dump that data to a file, then copy the file
- * out to the host. A Gradle {@code JacocoReport} then maps those exec files onto the production
- * modules' classfiles.
+ * <p>Design constraints:
+ * <ul>
+ *   <li>tcpserver rather than {@code output=file,dumponexit=true}: the file mode writes in a shutdown hook,
+ *       which is lost if the container is SIGKILL'd first.</li>
+ *   <li>The agent port is never published to the host. Publishing adds it to the exposed-port set, so the
+ *       HTTP readiness wait can probe the agent's binary port instead of the service port and never go ready.</li>
+ *   <li>The agent is spliced into the container entrypoint, not {@code JAVA_TOOL_OPTIONS}. Otherwise every
+ *       {@code docker exec java ...} a test runs (e.g. {@code ClusterTool snapshot}) would inherit the agent
+ *       and abort trying to bind the port the app already holds.</li>
+ * </ul>
  *
- * <p>tcpserver (rather than {@code output=file,dumponexit=true}) is used deliberately: the file mode
- * writes in a JVM shutdown hook, which is lost if the container is SIGKILL'd before the hook
- * finishes. Dumping while the JVM is still healthy does not depend on a clean shutdown.
- *
- * <p>The dump runs <em>inside</em> the container and the exec file is pulled out with
- * {@code copyFileFromContainer}, so the agent port is never published to the host. Publishing it
- * adds it to the container's exposed-port set, and the interface containers' HTTP readiness wait can
- * then probe the agent's binary port instead of the service port and never go ready. Keeping the
- * port internal also makes this behave the same on CI and on Docker Desktop, where container IPs are
- * not routable from the host.
- *
- * <p>The agent is spliced into the container's <em>entrypoint</em> (not {@code JAVA_TOOL_OPTIONS}),
- * so only the application JVM is instrumented. If it were set via the environment, every
- * {@code docker exec java ...} a test runs - e.g. {@code ClusterTool snapshot} - would inherit the
- * {@code -javaagent} too and try to bind the agent's port, which the app already holds, and abort.
- *
- * <p>Entirely opt-in and off by default: unless {@link #ENABLED_PROP} is {@code true}, every method
- * here is a no-op and containers run exactly as before. The test task sets the system properties
- * (see the {@code -PcoverageIt} wiring in the integration module's build).
+ * <p>Opt-in: unless {@link #ENABLED_PROP} is {@code true} every method is a no-op.
  */
 public final class IntegrationCoverage {
 

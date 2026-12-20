@@ -9,37 +9,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Renders a scraped {@link AeronCountersResponse} as Prometheus text exposition format
- * (version 0.0.4) so the Aeron media driver counters can be scraped alongside the JVM metrics.
+ * Renders a scraped {@link AeronCountersResponse} as Prometheus text exposition format (version 0.0.4)
+ * so the Aeron media driver counters can be scraped alongside the JVM metrics.
  *
- * <p>Three metric families are produced:
- * <ul>
- *     <li>{@code aeron_counter{counter_id,type_id,label}} - every allocated driver counter, verbatim.
- *     This is the complete, lossless export and powers the general Aeron transport / media driver
- *     dashboards (the driver's own labels, e.g. "Bytes sent", are stable enough to select on).</li>
- *     <li>The cache request counters registered by the cache tracing service (type id
- *     {@value #CACHE_REQUEST_TYPE_ID}) are additionally parsed into
- *     {@code aeron_cache_requests_total{operation,node}} for a clean per-operation cache dashboard.</li>
- *     <li>The gateway counters (type id {@value #GATEWAY_TYPE_ID}) are additionally parsed into
- *     {@code aeron_gateway_requests_total{type,node}}, {@code aeron_gateway_sessions_connected{node}},
- *     {@code aeron_gateway_sessions_total{node}},
- *     {@code aeron_gateway_stream_updates_published_total{node}}, the subscription gauges
- *     {@code aeron_gateway_subscriptions_active{domain,type,node}} and
- *     {@code aeron_gateway_subscribers{domain,node}}, and the near cache gauges
- *     {@code aeron_gateway_near_warm_caches{domain,node}},
- *     {@code aeron_gateway_near_subscribers{domain,type,node}}, the PATCH subscriber gauge
- *     {@code aeron_gateway_near_patch_subscribers{domain,node}}, the hit counter
- *     {@code aeron_gateway_near_hydrations_served_total{domain,type,node}} and the synthetic patch counter
- *     {@code aeron_gateway_near_patches_total{domain,outcome,node}} for the gateway dashboard.</li>
- *     <li>The subscription metrics counters registered by the cache subscription services (type id
- *     {@value #SUBSCRIPTION_TYPE_ID}) are additionally parsed into
- *     {@code aeron_cache_subscriptions_total{subscription,event,node}} for subscribe/unsubscribe/update
- *     events and {@code aeron_cache_subscriptions_active{subscription,node}} for the active gauge.</li>
- * </ul>
- *
- * <p>The parsed families are a convenience layer on top of the raw {@code aeron_counter} export: a
- * counter whose label does not match the expected structured pattern is simply left out of the parsed
- * families but is always present in {@code aeron_counter}, so nothing is ever dropped.
+ * <p>Every allocated driver counter is exported verbatim as {@code aeron_counter{counter_id,type_id,label}}.
+ * Counters with a known type id ({@link #CACHE_REQUEST_TYPE_ID}, {@link #GATEWAY_TYPE_ID},
+ * {@link #SUBSCRIPTION_TYPE_ID}) are additionally parsed from their structured labels into dedicated
+ * {@code aeron_cache_*} / {@code aeron_gateway_*} families for the dashboards. A counter whose label does
+ * not match the expected pattern is left out of the parsed families but is always present in
+ * {@code aeron_counter}, so nothing is ever dropped.
  */
 public final class AeronCountersPrometheusFormatter {
 

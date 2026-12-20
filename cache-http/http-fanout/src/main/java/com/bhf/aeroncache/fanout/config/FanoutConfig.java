@@ -10,20 +10,15 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * Runtime configuration for the HTTP fan-out aggregator, read from the environment.
- *
- * <p>The aggregator serves two distinct fan-outs, each with its own target set supplied through a
- * {@link GatewayEndpointSource} so the endpoints can later be discovered dynamically rather than only
- * read from the environment:
+ * Runtime configuration for the HTTP fan-out aggregator, read from the environment. It serves two fan-outs,
+ * each with its own {@link GatewayEndpointSource} so endpoints can later be discovered dynamically:
  * <ul>
- *   <li>{@code adminGateways} - the {@code http-server-jooby} gateways (each in front of its own,
- *       disjoint cache cluster) whose admin/observability endpoints are scattered and gathered. Read
- *       from {@code GATEWAY_ADDRESSES}, mirroring how the HTTP gateway reads {@code CLUSTER_ADDRESSES}.</li>
- *   <li>{@code infoGateways} - every gateway instance across all four interfaces (HTTP, WS, SSE,
- *       AERON), whose static {@code /gatewayInfo} is aggregated into a fleet view. Discovered per
- *       {@code GATEWAY_INFO_DISCOVERY}: {@code env} (the default) reads {@code GATEWAY_INFO_ADDRESSES},
- *       falling back to {@code GATEWAY_ADDRESSES}; {@code k8s} discovers annotated gateway pods via
- *       the Kubernetes API.</li>
+ *   <li>{@code adminGateways} - the {@code http-server-jooby} gateways whose admin/observability endpoints
+ *       are scattered and gathered. Read from {@code GATEWAY_ADDRESSES}.</li>
+ *   <li>{@code infoGateways} - every gateway instance across all four interfaces, whose {@code /gatewayInfo}
+ *       is aggregated. Discovered per {@code GATEWAY_INFO_DISCOVERY}: {@code env} (default) reads
+ *       {@code GATEWAY_INFO_ADDRESSES}, falling back to {@code GATEWAY_ADDRESSES}; {@code k8s} uses
+ *       annotated gateway pods.</li>
  * </ul>
  *
  * @param adminGateways   the source of gateways to scatter admin/observability requests to.

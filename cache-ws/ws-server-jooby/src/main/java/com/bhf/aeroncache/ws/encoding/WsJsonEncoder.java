@@ -17,30 +17,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 
 /**
- * JSON encoder for the websocket gateway's hot, fixed-schema streaming frames.
+ * JSON encoder for the websocket gateway's hot, fixed-schema streaming frames ({@link CacheUpdateEvent},
+ * {@link BidiStreamUpdate}, {@link BidiCommandResponse}, {@link BidiError}). These flat records are written
+ * straight to a streaming {@link JsonGenerator}, skipping Jackson databinding (which allocates a fresh
+ * serializer provider per call). Output is byte-for-byte what {@code ObjectMapper.writeValueAsBytes}
+ * produced; {@code WsJsonEncoderTest} pins that. Any other frame falls through to the databinding fallback
+ * {@link ObjectMapper}.
  *
- * <p>The websocket counterpart of the HTTP gateway's {@code JsonResponseEncoder}, applying the same lesson:
- * Jackson databinding allocates a fresh {@code DefaultSerializerProvider} (and the bean-serializer machinery
- * behind it) per call, which an allocation profile showed as the HTTP gateway's remaining Jackson cost once
- * the read path was de-databound. The gateway's hottest websocket frames - the streaming cache update pushed
- * to every subscriber ({@link CacheUpdateEvent} on the one-directional routes, {@link BidiStreamUpdate} on
- * the bidi route) plus the per-command {@link BidiCommandResponse} and {@link BidiError} - are a handful of
- * flat records, so they are written straight to a streaming {@link JsonGenerator} here, skipping databinding
- * while keeping Jackson's UTF-8 generator and escaping.</p>
- *
- * <p>The generator comes from one {@link JsonFactory} with the default {@link JsonRecyclerPools} pool, so its
- * encoding buffers are recycled across the agent and request threads that send frames. Output is byte-for-byte
- * what {@code ObjectMapper.writeValueAsBytes} (and the shared {@code BidiMessageCodec}) produced for these
- * records - field order, null fields and the enum-as-name discriminators are preserved; {@code WsJsonEncoderTest}
- * pins that. Any frame not handled here (the once-per-subscription acks and the batched entries/stats/timers/bulk
- * frames, which carry collections) falls through to a databinding {@link ObjectMapper}, so its wire shape is
- * unchanged - mirroring the HTTP encoder, which also streams only the flat hot records and databinds the rest.</p>
- *
- * <p>Unlike the HTTP encoder this returns a {@code byte[]} rather than a pooled Jooby {@code Output}: the HTTP
- * Context send pipeline owns the buffer and releases it after the flush, whereas the websocket send path wraps
- * whatever buffer it is handed into a Netty {@code ByteBuf} without taking over its release, so a pooled output
- * buffer could be recycled while a frame is still in flight. The per-frame {@code byte[]} is the same single
- * allocation {@code writeValueAsBytes} makes; the databinding it replaces is what the profile charged for.</p>
+ * <p>Returns a {@code byte[]} rather than a pooled buffer because the websocket send path wraps what it is
+ * given into a Netty {@code ByteBuf} without taking over its release, so a pooled buffer could be recycled
+ * while a frame is still in flight.
  */
 public final class WsJsonEncoder {
 
