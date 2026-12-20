@@ -3,6 +3,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.annotations.HappyPath;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
@@ -45,7 +46,9 @@ class CacheSubscriptionRequestPublisherStreamingTest {
     CacheSubscriptionRequestPublisher sut;
 
     final List<CacheUpdateEvent> events = new ArrayList<>();
-    final Consumer<CacheUpdateEvent> consumer = events::add;
+    // Snapshot the fan-out flyweight's fields on receipt (as a real subscriber encodes immediately), since the
+    // publisher reuses one StreamingUpdate instance across a mutation's subscribers and across mutations.
+    final Consumer<StreamingUpdate> consumer = u -> events.add(u.toEvent());
     final Consumer<Void> failureHandler = v -> { };
 
     @BeforeEach

@@ -2,7 +2,7 @@ package com.bhf.aeroncache.sse.handlers;
 
 import com.bhf.aeroncache.encoding.StreamCodec;
 import com.bhf.aeroncache.encoding.StreamCodecs;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -141,9 +141,11 @@ public abstract class AbstractSSERouteHandlers {
     private void subscribe(ServerSentEmitter emitter, List<String> caches, String requestId, boolean hydrate) {
         final Consumer<Void> subscriptionFailureHandler = _ -> emitter.close();
 
-        final Consumer<CacheUpdateEvent> consumer = cacheUpdateEvent -> {
+        // The StreamingUpdate flyweight memoizes its encoding, so a mutation fanned out to many SSE subscribers is
+        // serialized once; the encoded byte[] is owned by the emitted message, so reusing the flyweight is safe.
+        final Consumer<StreamingUpdate> consumer = update -> {
             try {
-                emitter.send(new ServerSentMessage(CODEC.encode(cacheUpdateEvent)).setEvent("message"));
+                emitter.send(new ServerSentMessage(update.encoded(CODEC::encode)).setEvent("message"));
             } catch (Exception e) {
                 log.error("Error trying to convert {} update event to JSON", entityLabel, e);
             }

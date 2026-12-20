@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheClientCommand;
@@ -50,7 +50,7 @@ class NearCacheCoordinatorReplayTest {
         lenient().when(nearCacheManager.get("cacheA")).thenReturn(nearCache);
         lenient().when(nearCache.snapshot()).thenReturn(snapshotOf(entries));
         var coordinator = newCoordinator();
-        var received = new ArrayList<CacheUpdateEvent>();
+        var received = new ArrayList<StreamingUpdate>();
 
         // Act
         coordinator.replay("cacheA", null, "req-1", received::add);
@@ -69,7 +69,7 @@ class NearCacheCoordinatorReplayTest {
         var coordinator = newCoordinator();
         Deque<CacheClientCommand> queue = new ArrayDeque<>();
         coordinator.setTaskRunner(queue::add);
-        var received = new ArrayList<CacheUpdateEvent>();
+        var received = new ArrayList<StreamingUpdate>();
 
         // Act - the first chunk runs inline and yields; the remainder is drained the way the agent would
         coordinator.replay("cacheA", null, "req-1", received::add);

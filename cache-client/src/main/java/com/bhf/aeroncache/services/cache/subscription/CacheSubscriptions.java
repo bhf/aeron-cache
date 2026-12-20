@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.AeronCache;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 
 import java.util.List;
@@ -23,10 +23,13 @@ public interface CacheSubscriptions {
      * @param sessionId                  The client session ID.
      * @param requestId                  The request ID.
      * @param sendSnapshot               Whether to request initial state hydration.
-     * @param consumer                   The consumer of {@link CacheUpdateEvent}.
+     * @param consumer                   The consumer of streamed updates. The fan-out reuses one
+     *                                   {@link StreamingUpdate} flyweight across a mutation's subscribers, so the
+     *                                   consumer must encode or copy out what it needs synchronously and not retain
+     *                                   the instance.
      */
     void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, List<String> cacheId,
-                          String sessionId, String requestId, boolean sendSnapshot, Consumer<CacheUpdateEvent> consumer);
+                          String sessionId, String requestId, boolean sendSnapshot, Consumer<StreamingUpdate> consumer);
 
     /**
      * Subscribe to cache updates for specific keys and a specific subscription mode.
@@ -37,5 +40,5 @@ public interface CacheSubscriptions {
      */
     void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                           List<String> cacheId, List<String> keys, SubscriptionMode mode, String sessionId,
-                          String requestId, boolean sendSnapshot, Consumer<CacheUpdateEvent> consumer);
+                          String requestId, boolean sendSnapshot, Consumer<StreamingUpdate> consumer);
 }

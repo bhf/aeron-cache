@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.encoding;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -23,6 +24,15 @@ public final class JacksonStreamCodec implements StreamCodec {
     public byte[] encode(CacheUpdateEvent<?> event) {
         try {
             return eventEncoder.encode(event);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not encode cache update event", e);
+        }
+    }
+
+    @Override
+    public byte[] encode(StreamingUpdate update) {
+        try {
+            return eventEncoder.encode(update);
         } catch (IOException e) {
             throw new UncheckedIOException("Could not encode cache update event", e);
         }

@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.AgentTaskRunner;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
@@ -39,7 +40,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
          *                           landed, {@code false} otherwise.
          */
         void subscribe(AeronCache cluster, String sessionId, String cacheId, boolean sendSnapshot,
-                       Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete);
+                       Consumer<StreamingUpdate> consumer, Consumer<Boolean> onSnapshotComplete);
 
         /** Remove a session's subscription to a cache, releasing the cluster subscription if it was the last. */
         void unsubscribe(AeronCache cluster, String sessionId, String cacheId);
@@ -221,11 +222,11 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         }
     }
 
-    /** A consumer that writes each event into the near cache before passing it on, to warm it from a client's snapshot. */
-    Consumer<CacheUpdateEvent> tee(Consumer<CacheUpdateEvent> consumer) {
-        return event -> {
-            nearCacheManager.handleCacheUpdate(event);
-            consumer.accept(event);
+    /** A consumer that writes each update into the near cache before passing it on, to warm it from a client's snapshot. */
+    Consumer<StreamingUpdate> tee(Consumer<StreamingUpdate> consumer) {
+        return update -> {
+            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.itemKey(), update.itemValue());
+            consumer.accept(update);
         };
     }
 
@@ -282,7 +283,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
      * Replay a near-cached cache's current contents to a subscriber as {@code ADD_ITEM} events. A key-filtered
      * subscriber gets only its keys; a whole-cache subscriber (empty or {@code null} keys) gets every key.
      */
-    void replay(String cacheId, Set<String> keys, String requestId, Consumer<CacheUpdateEvent> consumer) {
+    void replay(String cacheId, Set<String> keys, String requestId, Consumer<StreamingUpdate> consumer) {
         var nearCache = nearCacheManager.get(cacheId);
         if (nearCache == null) {
             return;
@@ -300,12 +301,12 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
      * thread; with no runner the whole snapshot is emitted inline.
      */
     private void replayChunk(String cacheId, boolean allKeys, Set<String> keys, String requestId,
-                             Consumer<CacheUpdateEvent> consumer, Iterator<Map.Entry<String, Object>> iterator) {
+                             Consumer<StreamingUpdate> consumer, Iterator<Map.Entry<String, Object>> iterator) {
         int processed = 0;
         while (iterator.hasNext()) {
             var entry = iterator.next();
             if (allKeys || keys.contains(entry.getKey())) {
-                consumer.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM,
+                consumer.accept(StreamingUpdate.of(cacheId, CacheUpdateEvent.EventType.ADD_ITEM,
                         entry.getKey(), entry.getValue(), requestId));
             }
             if (taskRunner != null && ++processed >= REPLAY_CHUNK && iterator.hasNext()) {
@@ -325,7 +326,8 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         metrics.recordNearHydrationServed(false);
     }
 
-    private Consumer<CacheUpdateEvent> nearCacheConsumer() {
-        return nearCacheManager::handleCacheUpdate;
+    private Consumer<StreamingUpdate> nearCacheConsumer() {
+        return update -> nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(),
+                update.itemKey(), update.itemValue());
     }
 }

@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.ws.bidi.messages;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 
 /**
  * A streaming cache update pushed to a subscribed client.
@@ -37,5 +38,17 @@ public record BidiStreamUpdate(String type,
     public static BidiStreamUpdate from(CacheUpdateEvent<?> event) {
         return new BidiStreamUpdate(STREAM_UPDATE, event.requestId(), event.eventType(),
                 event.cacheId(), event.itemKey(), event.itemValue());
+    }
+
+    /**
+     * Build a stream-update frame from the fan-out {@link StreamingUpdate} flyweight. The fields are copied out
+     * here, so the flyweight may be reused for the next subscriber once this returns.
+     *
+     * @param update the update produced by the subscription machinery.
+     * @return the frame.
+     */
+    public static BidiStreamUpdate from(StreamingUpdate update) {
+        return new BidiStreamUpdate(STREAM_UPDATE, update.requestId(), update.eventType(),
+                update.cacheId(), update.itemKey(), update.itemValue());
     }
 }

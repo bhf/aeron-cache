@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.encoding;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.fasterxml.jackson.core.JsonEncoding;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -53,10 +54,33 @@ public final class CacheUpdateEventEncoder {
         if (!isStreamableValue(event.itemValue())) {
             return fallback.writeValueAsBytes(event);
         }
+        return streamFields(event.cacheId(), event.eventType(), event.itemKey(), event.itemValue(), event.requestId());
+    }
+
+    /**
+     * Encode a {@link StreamingUpdate} to its JSON bytes, byte-for-byte as {@link #encode(CacheUpdateEvent)}
+     * would for the same fields. The hot path streams the flyweight's fields straight through, with no event
+     * allocated; only the cold databinding fallback (a value type the hand-written path cannot reproduce)
+     * materialises a {@link CacheUpdateEvent}.
+     *
+     * @param update the update to encode.
+     * @return the UTF-8 JSON bytes to send on the stream.
+     * @throws IOException if encoding fails.
+     */
+    public byte[] encode(StreamingUpdate update) throws IOException {
+        if (!isStreamableValue(update.itemValue())) {
+            return fallback.writeValueAsBytes(update.toEvent());
+        }
+        return streamFields(update.cacheId(), update.eventType(), update.itemKey(), update.itemValue(),
+                update.requestId());
+    }
+
+    private byte[] streamFields(String cacheId, CacheUpdateEvent.EventType eventType, String itemKey,
+                                Object itemValue, String requestId) throws IOException {
         ByteArrayBuilder builder = BUILDERS.get();
         builder.reset();
         try (JsonGenerator gen = GEN_FACTORY.createGenerator(builder, JsonEncoding.UTF8)) {
-            write(gen, event);
+            write(gen, cacheId, eventType, itemKey, itemValue, requestId);
         }
         byte[] bytes = builder.toByteArray();
         if (bytes.length > MAX_REUSED_BUILDER_BYTES) {
@@ -87,12 +111,22 @@ public final class CacheUpdateEventEncoder {
      * @throws IOException if writing fails.
      */
     public static void write(JsonGenerator g, CacheUpdateEvent<?> e) throws IOException {
+        write(g, e.cacheId(), e.eventType(), e.itemKey(), e.itemValue(), e.requestId());
+    }
+
+    /**
+     * Write a cache update's fields straight to the generator, byte-for-byte as databinding would. Shared by the
+     * {@link CacheUpdateEvent} and {@link StreamingUpdate} encode paths so both stay identical on the wire; the
+     * caller owns the generator and must have checked {@link #isStreamableValue} on {@code itemValue} first.
+     */
+    public static void write(JsonGenerator g, String cacheId, CacheUpdateEvent.EventType eventType, String itemKey,
+                             Object itemValue, String requestId) throws IOException {
         g.writeStartObject();
-        str(g, "cacheId", e.cacheId());
-        enumName(g, "eventType", e.eventType());
-        str(g, "itemKey", e.itemKey());
-        val(g, "itemValue", e.itemValue());
-        str(g, "requestId", e.requestId());
+        str(g, "cacheId", cacheId);
+        enumName(g, "eventType", eventType);
+        str(g, "itemKey", itemKey);
+        val(g, "itemValue", itemValue);
+        str(g, "requestId", requestId);
         g.writeEndObject();
     }
 

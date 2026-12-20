@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
@@ -26,7 +27,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /**
  * Transport-agnostic publisher that subscribes client sessions to cache update events and fans the
@@ -50,6 +50,15 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
     private final SubscriptionMetrics metrics = new SubscriptionMetrics();
     private final NearCacheCoordinator nearCache;
+
+    // Fan-out flyweights, reset per mutation and reused across its subscribers so one mutation is serialized once
+    // rather than once per subscriber. Confined to the single egress/dispatch thread (the near cache's single-writer
+    // invariant), so they need no synchronization; neither escapes a subscriber's synchronous accept. The full
+    // update is shared by every full-mode subscriber (memoizing its encoding); the patch flyweight is reset per
+    // PATCH subscriber (whose delta is unique), kept separate so it never clobbers the shared full update when the
+    // two kinds interleave in a cache's subscriber list. Per-session hydration/replay builds fresh StreamingUpdates.
+    private final StreamingUpdate dispatchUpdate = new StreamingUpdate();
+    private final StreamingUpdate patchUpdate = new StreamingUpdate();
 
     // Gauge snapshots recomputed on each subscription-membership change (see refreshSubscriptionGauges) and sampled
     // by the Prometheus scrape thread, which therefore reads a plain volatile instead of iterating the subscription
@@ -184,7 +193,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
     @Override
     public void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, List<String> cacheIds,
-                                 String sessionId, String requestId, boolean sendSnapshot, Consumer<CacheUpdateEvent> consumer) {
+                                 String sessionId, String requestId, boolean sendSnapshot, Consumer<StreamingUpdate> consumer) {
         subscribeToCache(cluster, subscriptionFailureHandler, () -> {}, cacheIds, null, SubscriptionMode.FULL, sessionId, requestId, sendSnapshot, consumer);
     }
 
@@ -199,7 +208,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     @Override
     public void subscribeToCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                                  List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
-                                 String requestId, boolean sendSnapshot, Consumer<CacheUpdateEvent> consumer) {
+                                 String requestId, boolean sendSnapshot, Consumer<StreamingUpdate> consumer) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
         var nearEligible = nearCache.isNearCacheEnabled() && sendSnapshot && !nearCache.isInternalSession(sessionId);
 
@@ -231,7 +240,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void subscribeWithoutNearHydration(AeronCache cluster, Consumer<Void> subscriptionFailureHandler,
                                                Runnable subscriptionAckHandler, List<String> cacheIds, List<String> keys,
                                                SubscriptionMode mode, String sessionId, String requestId,
-                                               boolean sendSnapshot, Consumer<CacheUpdateEvent> consumer) {
+                                               boolean sendSnapshot, Consumer<StreamingUpdate> consumer) {
         var keyed = (keys != null);
         if (nearCache.isNearCacheEnabled() && !nearCache.isInternalSession(sessionId) && nearCache.allWarm(cacheIds)) {
             var generatePatch = (mode == SubscriptionMode.PATCH);
@@ -253,7 +262,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                                                     Runnable subscriptionAckHandler, List<String> cacheIds,
                                                     List<String> keys, SubscriptionMode mode, Set<String> distinctCaches,
                                                     String sessionId, String requestId, boolean sendSnapshot,
-                                                    Consumer<CacheUpdateEvent> consumer) {
+                                                    Consumer<StreamingUpdate> consumer) {
         var keyed = (keys != null);
         if (distinctCaches.stream().allMatch(nearCache::isReady)) {
             var generatePatch = (mode == SubscriptionMode.PATCH);
@@ -278,7 +287,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     private void subscribeWholeCacheFromNearCache(AeronCache cluster, Consumer<Void> subscriptionFailureHandler,
                                                   Runnable subscriptionAckHandler, Set<String> distinctCaches,
-                                                  String sessionId, String requestId, Consumer<CacheUpdateEvent> consumer) {
+                                                  String sessionId, String requestId, Consumer<StreamingUpdate> consumer) {
         var readyCaches = new ArrayList<String>();
         var coldCaches = new ArrayList<String>();
         var deferredCaches = new ArrayList<String>();
@@ -308,7 +317,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     /** Ready caches: ride the shared subscription and hydrate from the ready local copy now. */
     private void hydrateReadyCaches(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable ack,
                                     List<String> readyCaches, String sessionId, String requestId,
-                                    Consumer<CacheUpdateEvent> consumer) {
+                                    Consumer<StreamingUpdate> consumer) {
         if (readyCaches.isEmpty()) {
             return;
         }
@@ -327,7 +336,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     private void deferPrimingCaches(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable ack,
                                     List<String> deferredCaches, List<NearCachePrimingTable.Priming> deferredPrimes,
-                                    String sessionId, String requestId, Consumer<CacheUpdateEvent> consumer) {
+                                    String sessionId, String requestId, Consumer<StreamingUpdate> consumer) {
         if (deferredCaches.isEmpty()) {
             return;
         }
@@ -347,7 +356,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     private void primeColdCaches(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable ack,
                                  List<String> coldCaches, String sessionId, String requestId,
-                                 Consumer<CacheUpdateEvent> consumer) {
+                                 Consumer<StreamingUpdate> consumer) {
         if (coldCaches.isEmpty()) {
             return;
         }
@@ -372,7 +381,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
         @Override
         public void subscribe(AeronCache cluster, String sessionId, String cacheId, boolean sendSnapshot,
-                              Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete) {
+                              Consumer<StreamingUpdate> consumer, Consumer<Boolean> onSnapshotComplete) {
             var requestId = UUID.randomUUID().toString();
             doSubscribe(cluster, v -> {}, () -> {}, List.of(cacheId), null, SubscriptionMode.FULL,
                     sessionId, requestId, true, sendSnapshot, false, consumer, onSnapshotComplete);
@@ -394,7 +403,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                              List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
-                             Consumer<CacheUpdateEvent> consumer) {
+                             Consumer<StreamingUpdate> consumer) {
         doSubscribe(cluster, subscriptionFailureHandler, subscriptionAckHandler, cacheIds, keys, mode, sessionId,
                 requestId, clusterSubscribe, sendSnapshot, generatePatch, consumer, succeeded -> {});
     }
@@ -412,7 +421,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void doSubscribe(AeronCache cluster, Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
                              List<String> cacheIds, List<String> keys, SubscriptionMode mode, String sessionId,
                              String requestId, boolean clusterSubscribe, boolean sendSnapshot, boolean generatePatch,
-                             Consumer<CacheUpdateEvent> consumer, Consumer<Boolean> onSnapshotComplete) {
+                             Consumer<StreamingUpdate> consumer, Consumer<Boolean> onSnapshotComplete) {
         var effectiveMode = mode == null ? SubscriptionMode.FULL : mode;
         var subscribeCacheIds = new ArrayList<String>();
         var subscribeKeys = new ArrayList<String>();
@@ -471,7 +480,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private void sendCacheSubscriptionRequest(AeronCache cluster, String requestId, List<String> cacheId, List<String> keys,
                                               List<SubscriptionMode> modes, boolean sendSnapshot,
                                               Consumer<Void> subscriptionFailureHandler, Runnable subscriptionAckHandler,
-                                              Consumer<CacheUpdateEvent> streamingEventConsumer, Consumer<Boolean> onSnapshotComplete) {
+                                              Consumer<StreamingUpdate> streamingEventConsumer, Consumer<Boolean> onSnapshotComplete) {
         // The whole subscribe is one atomic cluster command, so the first confirmed result means every requested
         // subscription is live - ack once. The snapshot may arrive in several batches; fire onSnapshotComplete
         // once, on the terminal result (end-of-batch for success, or any non-success, which carries no more).
@@ -497,7 +506,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             if (subscriptionResult.getEntries() != null && !subscriptionResult.getEntries().isEmpty()) {
                 subscriptionResult.getEntries().forEach((entryKey, entryValue) -> {
                     var key = String.valueOf(entryKey.value());
-                    streamingEventConsumer.accept(new CacheUpdateEvent(subscriptionResult.getCacheId().toString(),
+                    streamingEventConsumer.accept(StreamingUpdate.of(subscriptionResult.getCacheId().toString(),
                             CacheUpdateEvent.EventType.ADD_ITEM, key, entryValue.value(), requestId));
                 });
             }
@@ -572,27 +581,31 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     }
 
     /**
-     * Fan an event out to a cache's subscribers, skipping those whose key filter the (non-null) key misses and
-     * swallowing per-subscriber failures. A {@code null} event from {@code eventFor} means the subscriber was
-     * already served (see the near-cache patch path) and is skipped.
+     * Fan one identical update out to a cache's subscribers, skipping those whose key filter the (non-null) key
+     * misses and swallowing per-subscriber failures. The update is set on the shared {@link #dispatchUpdate}
+     * flyweight on the first matching subscriber and reused for the rest, so it is serialized once across them.
      */
-    private void dispatch(Object cacheKey, String key, Function<KeyFilteredConsumer, CacheUpdateEvent> eventFor) {
+    private void dispatchShared(Object cacheKey, String key, String cacheId, CacheUpdateEvent.EventType eventType,
+                                String itemKey, Object value, String requestId) {
         var subscribers = cacheSubscriptions.get(cacheKey);
         if (subscribers == null) {
             return;
         }
-        subscribers.forEach(subscriber -> {
+        var update = dispatchUpdate;
+        boolean set = false;
+        for (var subscriber : subscribers) {
             if (key != null && !subscriber.matches(key)) {
-                return;
+                continue;
+            }
+            if (!set) {
+                update.set(cacheId, eventType, itemKey, value, requestId);
+                set = true;
             }
             try {
-                var event = eventFor.apply(subscriber);
-                if (event != null) {
-                    subscriber.accept(event);
-                }
+                subscriber.accept(update);
             } catch (Exception ignored) {
             }
-        });
+        }
     }
 
     @Override
@@ -600,8 +613,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         // Drive any pending command response before dispatching the streaming event.
         super.handleCacheCleared(result);
         var cacheId = String.valueOf(result.getCacheId());
-        dispatch(result.getCacheId().value(), null,
-                c -> new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null, result.getRequestId()));
+        dispatchShared(result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE,
+                null, null, result.getRequestId());
     }
 
     @Override
@@ -609,8 +622,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super.handleCacheDeleted(result);
         nearCache.onCacheDeleted(String.valueOf(result.getCacheId().value()));
         var cacheId = String.valueOf(result.getCacheId());
-        dispatch(result.getCacheId().value(), null,
-                c -> new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.DELETE_CACHE, null, null, result.getRequestId()));
+        dispatchShared(result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.DELETE_CACHE,
+                null, null, result.getRequestId());
     }
 
     @Override
@@ -618,8 +631,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super.handleCacheEntryRemoved(result);
         var cacheId = String.valueOf(result.getCacheId());
         var key = result.getKey().value().toString();
-        dispatch(result.getCacheId().value(), key,
-                c -> new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM, key, null, result.getRequestId()));
+        dispatchShared(result.getCacheId().value(), key, cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM,
+                key, null, result.getRequestId());
     }
 
     @Override
@@ -631,19 +644,39 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         var requestId = result.getRequestId();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
 
+        var subscribers = cacheSubscriptions.get(result.getCacheId().value());
+        if (subscribers == null) {
+            return;
+        }
+
         // Capture the warm copy's pre-update value before the near cache session consumer overwrites it, so a
         // near-cache delta is computed old -> new. Only a full (non-cluster-patch) JSON string can be diffed.
         var patchEmitter = nearCache.patchEmitter();
         final String prevJson = patchEmitter.baseline(fromClusterPatch, cacheId, key, value);
         final String newJson = (value instanceof String s) ? s : null;
 
-        dispatch(result.getCacheId().value(), key, subscriber -> {
-            if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
-                patchEmitter.emit(subscriber, cacheId, key, prevJson, newJson, requestId);
-                return null;
+        // Full-mode subscribers all get the one shared update (serialized once); PATCH subscribers get a per-
+        // subscriber delta on a separate flyweight, so interleaving the two kinds never discards the shared
+        // update's memoized encoding.
+        var fullUpdate = dispatchUpdate;
+        boolean fullSet = false;
+        for (var subscriber : subscribers) {
+            if (!subscriber.matches(key)) {
+                continue;
             }
-            return new CacheUpdateEvent(cacheId, eventType, key, value, requestId);
-        });
+            try {
+                if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
+                    patchEmitter.emit(subscriber, patchUpdate, cacheId, key, prevJson, newJson, requestId);
+                } else {
+                    if (!fullSet) {
+                        fullUpdate.set(cacheId, eventType, key, value, requestId);
+                        fullSet = true;
+                    }
+                    subscriber.accept(fullUpdate);
+                }
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @Override
@@ -669,6 +702,6 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
     /** Fan a counter value out to a cache's subscribers as an {@code ADD_ITEM} event. */
     private void dispatchCounterValue(Object cacheKey, String cacheId, String key, Object value, String requestId) {
-        dispatch(cacheKey, key, c -> new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId));
+        dispatchShared(cacheKey, key, cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
     }
 }

@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.AeronCache;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.near.NearCacheManager;
@@ -59,7 +59,7 @@ class CacheSubscriptionRequestPublisherNearRideTest {
 
     private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
     private final Consumer<Void> failureHandler = v -> { };
-    private final Consumer<CacheUpdateEvent> consumer = e -> { };
+    private final Consumer<StreamingUpdate> consumer = u -> { };
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private CacheSubscriptionRequestPublisher newPublisherWithNearCache() {

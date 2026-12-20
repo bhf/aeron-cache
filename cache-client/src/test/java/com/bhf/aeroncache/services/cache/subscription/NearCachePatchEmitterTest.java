@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.annotations.HappyPath;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
@@ -108,7 +109,7 @@ class NearCachePatchEmitterTest {
         var subscriber = new KeyFilteredConsumer("s", Set.of(key), true, delegate);
 
         // Act
-        sut.emit(subscriber, cacheId, key, null, "{\"a\":1}", requestId);
+        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, null, "{\"a\":1}", requestId);
 
         // Assert
         var event = captureEmitted(delegate);
@@ -127,7 +128,7 @@ class NearCachePatchEmitterTest {
         var subscriber = new KeyFilteredConsumer("s", Set.of(key), true, delegate);
 
         // Act
-        sut.emit(subscriber, cacheId, key, "{\"a\":1}", "{\"a\":2}", requestId);
+        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, "{\"a\":1}", "{\"a\":2}", requestId);
 
         // Assert
         var event = captureEmitted(delegate);
@@ -144,7 +145,7 @@ class NearCachePatchEmitterTest {
         var subscriber = new KeyFilteredConsumer("s", Set.of(key), true, delegate);
 
         // Act
-        sut.emit(subscriber, cacheId, key, "{\"a\":1}", "{\"a\":1}", requestId);
+        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, "{\"a\":1}", "{\"a\":1}", requestId);
 
         // Assert
         verifyNoInteractions(delegate);
@@ -160,7 +161,7 @@ class NearCachePatchEmitterTest {
         var subscriber = new KeyFilteredConsumer("s", Set.of(key), true, delegate);
 
         // Act - unparseable JSON forces the merge-patch computer to fail
-        sut.emit(subscriber, cacheId, key, "{", "{", requestId);
+        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, "{", "{", requestId);
 
         // Assert
         var event = captureEmitted(delegate);
@@ -169,8 +170,8 @@ class NearCachePatchEmitterTest {
         assertEquals(1.0, patchCount("full_fallback"));
     }
 
-    private CacheUpdateEvent captureEmitted(Consumer delegate) {
-        var captor = ArgumentCaptor.forClass(CacheUpdateEvent.class);
+    private StreamingUpdate captureEmitted(Consumer delegate) {
+        var captor = ArgumentCaptor.forClass(StreamingUpdate.class);
         verify(delegate).accept(captor.capture());
         return captor.getValue();
     }

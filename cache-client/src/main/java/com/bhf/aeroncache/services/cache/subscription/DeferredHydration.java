@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 
 import java.util.function.Consumer;
 
@@ -11,10 +11,10 @@ import java.util.function.Consumer;
 final class DeferredHydration {
     final String cacheId;
     final String requestId;
-    final Consumer<CacheUpdateEvent> consumer;
+    final Consumer<StreamingUpdate> consumer;
     final Consumer<Void> failureHandler;
 
-    DeferredHydration(String cacheId, String requestId, Consumer<CacheUpdateEvent> consumer,
+    DeferredHydration(String cacheId, String requestId, Consumer<StreamingUpdate> consumer,
                       Consumer<Void> failureHandler) {
         this.cacheId = cacheId;
         this.requestId = requestId;

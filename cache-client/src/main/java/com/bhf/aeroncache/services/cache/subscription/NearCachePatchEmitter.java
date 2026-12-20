@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.patch.MergePatchComputer;
 
@@ -44,18 +45,19 @@ final class NearCachePatchEmitter {
      * patch could be built). Only an empty (no-change) delta is dropped, so a no-op write does not wake the
      * subscriber while a patch failure still delivers the whole value rather than leaving it stale.
      */
-    void emit(KeyFilteredConsumer subscriber, String cacheId, String key, String prevJson, String newJson, String requestId) {
+    void emit(KeyFilteredConsumer subscriber, StreamingUpdate out, String cacheId, String key, String prevJson,
+              String newJson, String requestId) {
         if (prevJson == null) {
-            subscriber.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, newJson, requestId));
+            subscriber.accept(out.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, newJson, requestId));
             metrics.recordNearPatch("baseline");
             return;
         }
         var patch = MERGE_PATCH_COMPUTER.computeMergePatch(prevJson, newJson);
         if (patch.isDelta()) {
-            subscriber.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.PATCH_ITEM, key, patch.delta(), requestId));
+            subscriber.accept(out.set(cacheId, CacheUpdateEvent.EventType.PATCH_ITEM, key, patch.delta(), requestId));
             metrics.recordNearPatch("delta");
         } else if (patch.isFailed()) {
-            subscriber.accept(new CacheUpdateEvent(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, newJson, requestId));
+            subscriber.accept(out.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, newJson, requestId));
             metrics.recordNearPatch("full_fallback");
         } else {
             metrics.recordNearPatch("suppressed");

@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.encoding;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.dslplatform.json.DslJson;
 import com.dslplatform.json.JsonWriter;
@@ -44,16 +45,32 @@ public final class DslJsonStreamCodec implements StreamCodec {
     @Override
     public byte[] encode(CacheUpdateEvent<?> event) {
         if (!CacheUpdateEventEncoder.isStreamableValue(event.itemValue())) {
-            try {
-                return fallback.writeValueAsBytes(event);
-            } catch (IOException e) {
-                throw new UncheckedIOException("Could not encode cache update event", e);
-            }
+            return databind(event);
         }
         final JsonWriter writer = WRITERS.get();
         writer.reset();
-        writeEvent(writer, event);
+        writeEvent(writer, event.cacheId(), event.eventType(), event.itemKey(), event.itemValue(), event.requestId());
         return finish(writer);
+    }
+
+    @Override
+    public byte[] encode(StreamingUpdate update) {
+        if (!CacheUpdateEventEncoder.isStreamableValue(update.itemValue())) {
+            return databind(update.toEvent());
+        }
+        final JsonWriter writer = WRITERS.get();
+        writer.reset();
+        writeEvent(writer, update.cacheId(), update.eventType(), update.itemKey(), update.itemValue(),
+                update.requestId());
+        return finish(writer);
+    }
+
+    private byte[] databind(CacheUpdateEvent<?> event) {
+        try {
+            return fallback.writeValueAsBytes(event);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not encode cache update event", e);
+        }
     }
 
     @Override
@@ -81,22 +98,23 @@ public final class DslJsonStreamCodec implements StreamCodec {
      * fields in record order, explicit nulls, the event type as its enum name, and the opaque value with its
      * native JSON type.
      */
-    private static void writeEvent(JsonWriter writer, CacheUpdateEvent<?> e) {
+    private static void writeEvent(JsonWriter writer, String cacheId, CacheUpdateEvent.EventType eventType,
+                                   String itemKey, Object itemValue, String requestId) {
         writer.writeByte((byte) '{');
         writer.writeAscii(NAME_CACHE_ID);
-        writeString(writer, e.cacheId());
+        writeString(writer, cacheId);
         writer.writeAscii(NAME_EVENT_TYPE);
-        if (e.eventType() == null) {
+        if (eventType == null) {
             writer.writeNull();
         } else {
-            writer.writeString(e.eventType().name());
+            writer.writeString(eventType.name());
         }
         writer.writeAscii(NAME_ITEM_KEY);
-        writeString(writer, e.itemKey());
+        writeString(writer, itemKey);
         writer.writeAscii(NAME_ITEM_VALUE);
-        writeValue(writer, e.itemValue());
+        writeValue(writer, itemValue);
         writer.writeAscii(NAME_REQUEST_ID);
-        writeString(writer, e.requestId());
+        writeString(writer, requestId);
         writer.writeByte((byte) '}');
     }
 
