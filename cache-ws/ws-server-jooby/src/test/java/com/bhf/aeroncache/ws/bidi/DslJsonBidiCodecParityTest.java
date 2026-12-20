@@ -53,8 +53,6 @@ class DslJsonBidiCodecParityTest {
                 dsl.parse(json.getBytes(StandardCharsets.UTF_8)), "byte decode mismatch for " + json);
     }
 
-    // ------------------------------------------------------------------ encode parity
-
     @Test
     void commandResponseEncodeParity() {
         assertEncodeParity(BidiCommandResponse.of("c1", CacheOperationStatus.SUCCESS, "7", "k", "v"));
@@ -125,8 +123,6 @@ class DslJsonBidiCodecParityTest {
                 List.of(new CacheOperationResponse("r1", CacheOperationStatus.SUCCESS, "7", "k", "v")), true));
     }
 
-    // ------------------------------------------------------------------ decode parity
-
     @Test
     void commandDecodeParity() {
         assertDecodeParity("""
@@ -175,8 +171,6 @@ class DslJsonBidiCodecParityTest {
                 {"type":"command","op":"ADD_CACHE_ENTRY","correlationId":"c1","cacheId":"7","key":"naïve","value":"café ☕","ttl":5000}""");
     }
 
-    // ------------------------------------------------------------------ rejection parity
-
     @Test
     void rejectsMalformed() {
         assertThrows(BidiProtocolException.class, () -> dsl.parse("{not json"));
@@ -198,8 +192,6 @@ class DslJsonBidiCodecParityTest {
         assertThrows(BidiProtocolException.class,
                 () -> dsl.parse("{\"type\":\"command\",\"op\":\"FLY_TO_THE_MOON\",\"correlationId\":\"c1\"}"));
     }
-
-    // ------------------------------------------------------------------ flyweight reuse safety
 
     @Test
     void flyweightResetPreventsFieldLeakAcrossFrames() {

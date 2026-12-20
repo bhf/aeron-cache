@@ -148,8 +148,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
         }
     }
 
-    // ---------------------------------------------------------------- round
-
     private void runRound(Variant v) {
         currentCell = v.cell();
         if (v.warm()) {
@@ -215,8 +213,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
 
         cleanup(v, caches, deleted);
     }
-
-    // ---------------------------------------------------------------- live mutation sequences
 
     private void buildFullLive(Variant v, List<String> caches, RoundModel model, Expectations expected,
                                List<String> deleted) {
@@ -364,8 +360,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
         }
     }
 
-    // ---------------------------------------------------------------- warm (synthetic patch) round
-
     /**
      * A round that exercises near-cache synthetic patch generation on the gateway edge: seed a regular cache,
      * prime it so the warm local copy populates, then open a hydrating PATCH subscription served from the warm
@@ -479,8 +473,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
         }
     }
 
-    // ---------------------------------------------------------------- single-key patch outcome primitives
-
     /** First-add a fresh key with a valid value; a visible first-add streams a full ADD_ITEM baseline. */
     private void addFirst(Variant v, String cache, String key, RoundModel model, Expectations expected) {
         var value = regularValue();
@@ -532,8 +524,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
     private boolean visible(Variant v, String key) {
         return v.whole() || keySubscribed.equals(key);
     }
-
-    // ---------------------------------------------------------------- subscription lifecycle
 
     private List<String> createCaches(Variant v) {
         int n = v.multi() ? 2 : 1;
@@ -595,8 +585,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
         verifier.assertSilence(subscriber, Set.copyOf(active), "received stream event after unsubscribe");
         report.recordCount("unsubscribeNegativeChecked");
     }
-
-    // ---------------------------------------------------------------- misc helpers
 
     @Override
     public AssertionError fail(String detail) {

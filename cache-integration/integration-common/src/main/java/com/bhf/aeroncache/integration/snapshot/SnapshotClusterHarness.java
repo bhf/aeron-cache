@@ -56,10 +56,6 @@ public final class SnapshotClusterHarness {
     private SnapshotClusterHarness() {
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Capture
-    // ---------------------------------------------------------------------------------------------
-
     /**
      * Seed the fixture, snapshot it, and write a {@code .tar.gz} artifact (containing {@code node0/}
      * plus {@code manifest.json}) to {@code outputTar}.
@@ -106,10 +102,6 @@ public final class SnapshotClusterHarness {
         tarGz(outputTar, hostPath, "node0", "manifest.json");
         deleteRecursively(Path.of(hostPath));
     }
-
-    // ---------------------------------------------------------------------------------------------
-    // Purge (disk reclamation)
-    // ---------------------------------------------------------------------------------------------
 
     /** Measurements and outcome of a purge run against a live cluster. */
     public record PurgeOutcome(
@@ -219,10 +211,6 @@ public final class SnapshotClusterHarness {
             deleteRecursively(Path.of(hostPath));
         }
     }
-
-    // ---------------------------------------------------------------------------------------------
-    // Scheduled snapshot + purge gating (SnapshotPurgeCheck strategies)
-    // ---------------------------------------------------------------------------------------------
 
     /** Outcome of a scheduled-check soak: whether the in-process scheduler fired, and when. */
     public record ScheduledCheckOutcome(
@@ -484,10 +472,6 @@ public final class SnapshotClusterHarness {
         return total[0];
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Gateway cluster-tools fan-out (live cluster)
-    // ---------------------------------------------------------------------------------------------
-
     /**
      * A running node + clustertools sidecar + HTTP gateway, kept alive so a caller can exercise the
      * gateway's cluster-tools fan-out endpoints ({@code snapshot-info}, {@code aeron-counters},
@@ -582,10 +566,6 @@ public final class SnapshotClusterHarness {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Restore
-    // ---------------------------------------------------------------------------------------------
-
     /** A restored cache kept running so a caller can assert against it, then close to tear down. */
     public static final class RestoredCache implements AutoCloseable {
         private final SnapshotHttp client;
@@ -668,10 +648,6 @@ public final class SnapshotClusterHarness {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Containers
-    // ---------------------------------------------------------------------------------------------
-
     private static GenericContainer<?> clusterNode(Network network, String hostPath) {
         return TestContainersEnvironmentFactory.getSingleNodeClusterContainer(network, hostPath)
                 .waitingFor(Wait.forLogMessage(".*Launching AeronCache Cluster Node.*", 1)
@@ -724,10 +700,6 @@ public final class SnapshotClusterHarness {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Snapshot verification + ClusterTool
-    // ---------------------------------------------------------------------------------------------
-
     private static long recordingLogEntries(Path recordingLog) throws IOException {
         if (!Files.exists(recordingLog)) {
             return 0;
@@ -767,10 +739,6 @@ public final class SnapshotClusterHarness {
     private static void seedRecordingLogFromSnapshot(String hostPath) throws IOException, InterruptedException {
         runClusterTool(hostPath, "seed-recording-log-from-snapshot");
     }
-
-    // ---------------------------------------------------------------------------------------------
-    // Manifest + archive helpers
-    // ---------------------------------------------------------------------------------------------
 
     private static void writeManifest(Path manifest, String artifactVersion) throws IOException {
         var json = new JSONObject()

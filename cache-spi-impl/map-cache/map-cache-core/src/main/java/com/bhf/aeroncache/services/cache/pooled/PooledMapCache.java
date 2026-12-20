@@ -28,20 +28,13 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * A cache implementation backed by a Java {@link Map}, like
- * {@link com.bhf.aeroncache.services.cache.MapCache MapCache}, but which pools the objects that make
- * up each entry to minimise allocation and garbage collection.
+ * A {@link com.bhf.aeroncache.services.cache.MapCache MapCache}-style cache that pools the objects making up
+ * each entry to minimise allocation. The backing map stores {@link PooledMapEntry} wrappers referencing the
+ * <em>stored</em> key and value, so a removal can recover the stored key (which {@code Map.remove} does not
+ * hand back) and release the key, value and wrapper to their pools.
  *
- * <p>Rather than mapping keys straight to values, the backing map stores {@link PooledMapEntry}
- * wrappers that reference the <em>stored</em> key and value instances. This lets a removal recover
- * the stored key (which a plain {@code Map.remove} does not hand back) so that the key, the value
- * and the wrapper itself can all be released back to their pools and reused. Three pools are held:
- * one for keys, one for values and one for the entry wrappers.
- *
- * <p>The {@link Cache} contract's {@link #getAllEntries()} still exposes a {@code Map<K, V>}: a
- * lightweight {@link PooledEntryMapView view} is returned that unwraps values on the fly, so
- * snapshotting, bulk reads and the counters path all see plain values without the pooling being
- * visible to them.
+ * <p>{@link #getAllEntries()} still exposes a {@code Map<K, V>} via a lightweight {@link PooledEntryMapView}
+ * that unwraps values on the fly, so pooling is invisible to snapshotting, bulk reads and the counters path.
  *
  * @param <I> The type the cache is indexed on.
  * @param <K> The type of the key.
@@ -50,9 +43,6 @@ import java.util.function.Supplier;
 @Log4j2
 public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Reusable> extends AbstractCache<I, K, V> {
 
-    /**
-     * Default number of instances pre-created in each pool when the convenience constructor is used.
-     */
     public static final int DEFAULT_INITIAL_POOL_SIZE = 16;
 
     final Map<K, PooledMapEntry<K, V>> cache;

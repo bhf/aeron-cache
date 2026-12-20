@@ -70,7 +70,6 @@ public enum TransportMedia {
         }
     }
 
-    // ------------------------------------------------------------------ channel builders
     //
     // Each method returns a fresh builder so the caller can chain the correlation id, e.g.
     // responseChannel(ep).responseCorrelationId(id).build(). For IPC the endpoint/control-endpoint/

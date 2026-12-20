@@ -160,8 +160,6 @@ public class GatewayClient implements Agent, AutoCloseable {
         listeners.add(listener);
     }
 
-    // ------------------------------------------------------------------ Agent
-
     @Override
     public int doWork() {
         int work = 0;
@@ -212,8 +210,6 @@ public class GatewayClient implements Agent, AutoCloseable {
         return subscription != null && subscription.isConnected() && pub != null && pub.isConnected();
     }
 
-    // ------------------------------------------------------------------ cache commands
-
     public long createCache(String correlationId, String cacheId) {
         return sendCommand(CacheRequestMessageTypes.CREATE_CACHE_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
     }
@@ -261,8 +257,6 @@ public class GatewayClient implements Agent, AutoCloseable {
     public long getTimers(String correlationId) {
         return sendCommand(CacheRequestMessageTypes.GET_TIMERS_MSG_ID, 0L, 0L, correlationId, null, null, null);
     }
-
-    // ------------------------------------------------------------------ counter commands
 
     public long createCounterCache(String correlationId, String cacheId) {
         return sendCommand(CacheRequestMessageTypes.CREATE_COUNTER_CACHE_MSG_ID, 0L, 0L, correlationId, cacheId, null, null);
@@ -316,8 +310,6 @@ public class GatewayClient implements Agent, AutoCloseable {
         return sendCommand(CacheRequestMessageTypes.SET_COUNTER_ENTRY_MSG_ID, ttl, counterValue, correlationId, cacheId, key, null);
     }
 
-    // ------------------------------------------------------------------ subscriptions
-
     /**
      * Subscribe to streaming updates for the given caches.
      *
@@ -355,8 +347,6 @@ public class GatewayClient implements Agent, AutoCloseable {
         return enqueue(buffer, length);
     }
 
-    // ------------------------------------------------------------------ bulk operations
-
     /**
      * Send a batch of cache/counter operations to be applied by the cluster in the order given. A single
      * bulk request may freely mix regular-cache and counter operations. The response is delivered once to
@@ -372,8 +362,6 @@ public class GatewayClient implements Agent, AutoCloseable {
         final int length = requestWriter.get().encodeBulkRequest(buffer, correlationId, operations);
         return enqueue(buffer, length);
     }
-
-    // ------------------------------------------------------------------ internals
 
     private long sendCommand(int msgType, long ttl, long counterValue,
                              String correlationId, String cacheId, String key, String value) {

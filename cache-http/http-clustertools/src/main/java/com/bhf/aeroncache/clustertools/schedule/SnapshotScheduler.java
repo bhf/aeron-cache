@@ -19,21 +19,16 @@ import java.util.function.Consumer;
 /**
  * Periodically takes a cluster snapshot and then purges old log recording segments, reclaiming disk.
  *
- * <p>Each run takes a snapshot via {@link ClusterToolProcessRunner} (which routes to the leader),
- * waits until the snapshot is durable by watching the latest snapshot log position advance in the
- * recording log — the same signal the integration tests trust, rather than the ClusterTool exit code
- * — and only then purges. If the snapshot does not become durable within a timeout, the purge is
- * skipped so segments are never removed without a fresh snapshot to recover from.
+ * <p>Each run snapshots via {@link ClusterToolProcessRunner}, waits until the snapshot is durable by watching
+ * the latest snapshot log position advance in the recording log (rather than trusting the ClusterTool exit
+ * code), and only then purges. If the snapshot is not durable within a timeout the purge is skipped, so
+ * segments are never removed without a fresh snapshot to recover from.
  *
- * <p>Before each scheduled run a {@link SnapshotPurgeCheck} is consulted to decide whether the run is
- * worthwhile; a skipping decision drops that run. The check also owns the polling rate via
- * {@link SnapshotPurgeCheck#getScheduleRate()}, so a cheap default check polls rarely while a growth-
- * or counter-aware check can poll frequently and only occasionally trigger a snapshot. This gating
- * applies only to the scheduled path - {@link #snapshotAndPurge()} itself, used by the on-demand HTTP
- * endpoint, is never gated.
+ * <p>Before each scheduled run a {@link SnapshotPurgeCheck} decides whether it is worthwhile and owns the
+ * polling rate via {@link SnapshotPurgeCheck#getScheduleRate()}. This gating applies only to the scheduled
+ * path; {@link #snapshotAndPurge()}, used by the on-demand HTTP endpoint, is never gated.
  *
- * <p>Disabled unless {@link ClusterToolsConfig#isScheduleEnabled()} is true, so embedding in the
- * monolith does not schedule snapshots implicitly.
+ * <p>Disabled unless {@link ClusterToolsConfig#isScheduleEnabled()} is true.
  */
 @Log4j2
 public class SnapshotScheduler {

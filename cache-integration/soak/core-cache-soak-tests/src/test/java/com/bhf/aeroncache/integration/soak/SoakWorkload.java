@@ -115,8 +115,6 @@ final class SoakWorkload implements SoakRun {
         log.info("Soak run complete: {}", report.progressLine());
     }
 
-    // ---------------------------------------------------------------- setup
-
     private void setupCaches() {
         for (int i = 0; i < cfg.kvCacheCount; i++) {
             var id = "soak-kv-" + i;
@@ -132,8 +130,6 @@ final class SoakWorkload implements SoakRun {
         }
         log.info("Created {} kv caches and {} counter caches", kvCacheIds.size(), counterCacheIds.size());
     }
-
-    // ---------------------------------------------------------------- operation dispatch
 
     private void execute(OpType op) {
         switch (op) {
@@ -280,8 +276,6 @@ final class SoakWorkload implements SoakRun {
         oracle.counterPut(cache, key, 0L);
     }
 
-    // ---------------------------------------------------------------- reconciliation
-
     private void reconcileAll() {
         for (var cache : kvCacheIds) {
             var actual = fetchEntries(cache);
@@ -312,8 +306,6 @@ final class SoakWorkload implements SoakRun {
         sendWithRetry(() -> client.getCounterEntries(corr, cache));
         return awaitEntries(corr, "getCounterEntries " + cache);
     }
-
-    // ---------------------------------------------------------------- await + health (with cleanup)
 
     private SoakRecordingListener.CommandResponse awaitCommand(String corr) {
         var deadline = System.nanoTime() + opTimeoutNanos;
@@ -365,8 +357,6 @@ final class SoakWorkload implements SoakRun {
             LockSupport.parkNanos(PARK_NANOS);
         }
     }
-
-    // ---------------------------------------------------------------- assertions + helpers
 
     private void expectSuccess(SoakRecordingListener.CommandResponse response, String what) {
         if (response.status() != OperationStatus.SUCCESS) {

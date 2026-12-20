@@ -56,8 +56,6 @@ class WsJsonEncoderTest {
                         + " but was " + new String(streamed, StandardCharsets.UTF_8));
     }
 
-    // ---------------------------------------------------------------- one-directional stream frames
-
     @Test
     void cacheUpdateEventWithStringValueMatchesJackson() throws Exception {
         assertMatchesJackson(new CacheUpdateEvent<>("7", CacheUpdateEvent.EventType.ADD_ITEM, "k", "v", "sub1"));
@@ -94,8 +92,6 @@ class WsJsonEncoderTest {
         // The ack carries a list, so it takes the databinding fallback - byte-identical to Jackson.
         assertMatchesJackson(SubscriptionAck.of(List.of("7", "8"), "sub1"));
     }
-
-    // ---------------------------------------------------------------- bidi stream frames
 
     @Test
     void bidiStreamUpdateMatchesJacksonAndCodec() throws Exception {
@@ -147,8 +143,6 @@ class WsJsonEncoderTest {
                 + "\"itemValue\":null,\"requestId\":\"sub1\"}", json);
     }
 
-    // ---------------------------------------------------------------- buffer reuse
-
     @Test
     void concurrentEncodesAreThreadIsolated() throws Exception {
         // The encoder is one shared instance sent from the agent and request threads; the per-thread builder
@@ -192,8 +186,6 @@ class WsJsonEncoderTest {
         }
         assertTrue(errors.isEmpty(), "concurrent encode errors: " + errors);
     }
-
-    // ---------------------------------------------------------------- batched frames fall back
 
     @Test
     void bidiEntriesFallsBackToDatabinding() throws Exception {

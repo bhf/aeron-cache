@@ -149,8 +149,6 @@ final class BidiSoakClient implements AutoCloseable {
         }
     }
 
-    // ---------------------------------------------------------------- send
-
     void command(WsOp op, String correlationId, String cacheId, String key, String value, long ttl, long counterValue) {
         var frame = MAPPER.createObjectNode();
         frame.put("type", BidiClientMessage.COMMAND);

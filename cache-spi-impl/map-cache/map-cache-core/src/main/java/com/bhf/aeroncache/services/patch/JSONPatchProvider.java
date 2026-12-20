@@ -27,30 +27,20 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
     }
 
     /**
-     * Produce an RFC 7386 JSON merge patch describing the change from a pre-existing value to the newly
-     * added value, populating the supplied out-parameter. The outcome is carried on the out-parameter's
-     * status:
+     * Produce an RFC 7386 JSON merge patch from a pre-existing value to the new value into the out-parameter,
+     * signalled by its status:
      * <ul>
-     *   <li>{@link CacheOperationStatus#SUCCESS} - a non-empty delta was produced (carried as the entry
-     *       value); send it as a patch update.</li>
-     *   <li>{@link CacheOperationStatus#UNKNOWN_KEY} - there was no previous value (a first insert), so
-     *       there is nothing to diff against. There is no delta, but the caller should still send the whole
-     *       new value as an initial baseline, otherwise a patch subscriber that joined before the key
-     *       existed would never see the first insert and would hold a stale (empty) view. This mirrors the
-     *       near cache's {@code BASELINE} outcome.</li>
-     *   <li>{@link CacheOperationStatus#ERROR} - a valid merge patch could not be computed (unparseable
-     *       JSON); the caller should fall back to sending the whole value rather than nothing.</li>
-     *   <li>{@link CacheOperationStatus#NONE} - the values were equal, so there was no effective change
-     *       and no update need be sent.</li>
+     *   <li>{@code SUCCESS} - a non-empty delta, carried as the entry value.</li>
+     *   <li>{@code UNKNOWN_KEY} - a first insert, so no delta; the caller should send the whole value as a
+     *       baseline so a patch subscriber that joined earlier is not left stale.</li>
+     *   <li>{@code ERROR} - no valid patch could be computed (unparseable JSON); send the whole value.</li>
+     *   <li>{@code NONE} - the values were equal; send nothing.</li>
      * </ul>
      */
     @Override
     public void produceMergePatch(K key, V previousValue, V newValue, PatchValueResult<I, K, V> mergePatchOut) {
         mergePatchOut.clear();
         if (previousValue == null) {
-            // No prior value to diff against (a first insert): signal a baseline so the caller sends the
-            // whole value as an initial ADD_ITEM rather than nothing. UNKNOWN_KEY reads honestly here - the
-            // key held no value before this add.
             mergePatchOut.getEntryKey().copyFrom(key);
             mergePatchOut.setStatus(CacheOperationStatus.UNKNOWN_KEY);
             return;

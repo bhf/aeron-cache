@@ -17,26 +17,20 @@ import com.dslplatform.json.runtime.Settings;
 import java.nio.charset.StandardCharsets;
 
 /**
- * A dsl-json implementation of the bidi websocket codec, for an allocation A/B against the hand-rolled
- * streaming-Jackson {@code JacksonBidiCodec}. It is byte-for-byte identical on the wire (pinned by the codec
- * parity tests); only the allocation profile differs.
+ * A dsl-json implementation of the bidi websocket codec, for an allocation A/B against the streaming-Jackson
+ * {@code JacksonBidiCodec}. Byte-for-byte identical on the wire (pinned by the codec parity tests).
  *
- * <p><b>Encode.</b> The flat server frames are written by dsl-json's {@code @CompiledJson} generated writers,
- * resolved by naming convention from the shared {@link DslJson}. The output is byte-identical to Jackson for
- * free: a default {@code DslJson} takes the generated "always serialize" path, which emits explicit
- * {@code "field":null}, enum constants by {@code name()} and fields in record-declaration order - exactly what
- * databinding produced. The hottest frame, {@link BidiStreamUpdate}, is written by hand here because its opaque
- * {@code value} rides as its native JSON type (string or number); this mirrors {@code WsJsonEncoder}'s
- * hand-written streaming path for the same frame, keeping the comparison fair on the one frame that dominates.
- * The batched bulk response carries an external request type and is off the profiled path, so it falls back to
- * the shared Jackson codec, byte-identical to the Jackson encoder's own fallback.</p>
+ * <p><b>Encode.</b> Flat server frames use dsl-json's generated {@code @CompiledJson} writers, whose default
+ * output (explicit nulls, enum {@code name()}, record field order) matches databinding. The hottest frame,
+ * {@link BidiStreamUpdate}, is written by hand because its opaque {@code value} rides as its native JSON type,
+ * mirroring {@code WsJsonEncoder}. The batched bulk response is off the profiled path and falls back to the
+ * shared Jackson codec.
  *
- * <p><b>Decode.</b> Inbound frames bind onto a per-thread {@link BidiInboundFrame} flyweight (see its javadoc),
- * so decode allocates only the resulting sealed record and its field strings - the same shape the streaming
- * codec allocates. Bulk frames decode via the shared Jackson codec, which binds their external operation type.</p>
+ * <p><b>Decode.</b> Inbound frames bind onto a per-thread {@link BidiInboundFrame} flyweight, so decode
+ * allocates only the resulting record and its strings. Bulk frames decode via the shared Jackson codec.
  *
- * <p>Thread-safety: the {@link DslJson} and the generated converters are safe for concurrent use; the per-thread
- * reader, writer and flyweight isolate the mutable scratch state across the agent and request threads.</p>
+ * <p>Thread-safe: the {@link DslJson} is shared; the reader, writer and flyweight are per-thread. A writer
+ * grown by an oversized frame is dropped rather than reused, bounding per-thread retention.
  */
 public final class DslJsonBidiCodec implements BidiCodec {
 
@@ -46,8 +40,6 @@ public final class DslJsonBidiCodec implements BidiCodec {
     private static final JsonReader.BindObject<BidiInboundFrame> FRAME_BINDER =
             (JsonReader.BindObject<BidiInboundFrame>) DSL.tryFindBinder(BidiInboundFrame.class);
 
-    // A frame whose encoded size exceeds this drops its grown writer, bounding per-thread retention after a
-    // one-off large frame - mirroring WsJsonEncoder's reused-builder cap so the memory behaviour matches too.
     private static final int MAX_REUSED_WRITER_BYTES = 64 * 1024;
 
     private static final ThreadLocal<JsonWriter> WRITERS = ThreadLocal.withInitial(DSL::newWriter);
@@ -62,7 +54,6 @@ public final class DslJsonBidiCodec implements BidiCodec {
     private static final byte[] NAME_KEY = {',', '"', 'k', 'e', 'y', '"', ':'};
     private static final byte[] NAME_VALUE = {',', '"', 'v', 'a', 'l', 'u', 'e', '"', ':'};
 
-    /** The shared Jackson codec, for the cold bulk frames whose external types dsl-json would otherwise bind. */
     private final BidiMessageCodec jacksonFallback = new BidiMessageCodec();
 
     @Override

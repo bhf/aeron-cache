@@ -12,43 +12,26 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 
 /**
- * Streaming JSON encoder for the hot {@link CacheUpdateEvent} frame pushed to every streaming subscriber.
+ * Streaming JSON encoder for the hot {@link CacheUpdateEvent} frame pushed to every websocket and SSE
+ * subscriber. The event is a handful of flat fields, so it is written straight to a streaming
+ * {@link JsonGenerator}, skipping Jackson databinding (which allocates a serializer provider per event).
+ * {@code WsJsonEncoder} delegates to {@link #write}; the SSE handlers call {@link #encode}.
  *
- * <p>The shared heart of the websocket and SSE gateways' streamed-update path: both push the same
- * {@link CacheUpdateEvent}, and both paid for it through Jackson databinding (a fresh
- * {@code DefaultSerializerProvider} and the bean-serializer machinery per event). The event is a handful of
- * flat fields, so it is written straight to a streaming {@link JsonGenerator} here, skipping databinding
- * while keeping Jackson's UTF-8 generator and escaping. The websocket encoder ({@code WsJsonEncoder})
- * delegates its {@code CacheUpdateEvent} case to {@link #write}; the SSE route handlers call {@link #encode}
- * in place of the {@code ObjectWriter} they used before.</p>
- *
- * <p>Output is byte-for-byte what {@code ObjectMapper.writeValueAsBytes} produced for the event - field
- * order, null fields and the enum-as-name {@code eventType} are preserved; {@code CacheUpdateEventEncoderTest}
- * pins that. The event's {@code itemValue} is opaque: only the value types this encoder reproduces exactly
- * (a string, a boxed integer/long, or null) are streamed; any other runtime value type takes the databinding
- * fallback so parity always holds. The generator comes from one {@link JsonFactory} with the same lock-free
- * {@link JsonRecyclerPools} pool the HTTP gateway's encoder uses, so its encoding buffers are recycled across
- * the agent and request threads that send frames.</p>
+ * <p>Output is byte-for-byte what {@code ObjectMapper.writeValueAsBytes} produced; {@code
+ * CacheUpdateEventEncoderTest} pins that. The opaque {@code itemValue} is streamed only for the types this
+ * encoder reproduces exactly (string, boxed integer/long, null); any other type takes the databinding fallback.
+ * The generator uses a shared {@link JsonRecyclerPools} pool so buffers are recycled across threads, and the
+ * scratch builder is reused per thread but not retained after an oversized frame.
  */
 public final class CacheUpdateEventEncoder {
 
-    // AUTO_CLOSE_TARGET is disabled so closing the generator flushes its bytes into the builder without
-    // closing the builder (which this class still owns and reads from).
     private static final JsonFactory GEN_FACTORY = JsonFactory.builder()
             .recyclerPool(JsonRecyclerPools.newLockFreePool())
             .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
             .build();
 
-    // A frame whose encoded size exceeds this leaves its grown buffer out of the reused builder, bounding
-    // per-thread retention after a one-off large value (streamed values run up to the websocket frame limit);
-    // typical frames are far smaller and keep reusing one builder.
     private static final int MAX_REUSED_BUILDER_BYTES = 64 * 1024;
 
-    // The generator's own encoding buffers are already pooled, so the ByteArrayBuilder was the last per-frame
-    // allocation on this path. It is reused per sending thread rather than reallocated each call - thread-local
-    // because the encoder is one shared instance called from the agent and request threads. toByteArray() still
-    // returns a fresh copy, so the returned bytes (handed to Netty, which does not own their release) are
-    // unaffected; the builder is only scratch.
     private static final ThreadLocal<ByteArrayBuilder> BUILDERS = ThreadLocal.withInitial(ByteArrayBuilder::new);
 
     private final ObjectMapper fallback;

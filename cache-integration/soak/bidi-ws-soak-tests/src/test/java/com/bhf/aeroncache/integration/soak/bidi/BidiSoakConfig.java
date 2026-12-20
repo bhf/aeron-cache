@@ -18,7 +18,6 @@ import java.util.Map;
  */
 final class BidiSoakConfig {
 
-    // ---- phases
     /** Wall-clock duration of the command/oracle phase. */
     final long commandDurationSeconds;
     /** Wall-clock duration of the streaming-coverage phase. */
@@ -26,7 +25,6 @@ final class BidiSoakConfig {
     /** PRNG seed; every random choice derives from it, so a run is reproducible given the seed. */
     final long seed;
 
-    // ---- command phase
     final int kvCacheCount;
     final int counterCacheCount;
     final int keySpace;
@@ -36,14 +34,12 @@ final class BidiSoakConfig {
     final int valueSizeBytes;
     final int verifyEvery;
 
-    // ---- streaming phase
     final int mutationsPerRound;
     final int wholeCacheKeys;
     final boolean includeCounters;
     /** Whether to include the warm near-cache synthetic-patch-generation variants in the streaming matrix. */
     final boolean includeSynthetic;
 
-    // ---- shared
     /**
      * Whether the WS server runs with its near cache enabled. On by default (the synthetic-patch streaming
      * rounds need it). Turning it off makes the command/oracle phase read through to the cluster instead of a
