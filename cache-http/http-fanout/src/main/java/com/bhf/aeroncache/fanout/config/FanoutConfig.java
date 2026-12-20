@@ -33,28 +33,20 @@ public record FanoutConfig(GatewayEndpointSource adminGateways,
                            List<String> corsOrigins,
                            Duration requestTimeout) {
 
-    /** Environment variable carrying the admin/observability fan-out gateway base URLs. */
     public static final String GATEWAY_ADDRESSES_ENV = "GATEWAY_ADDRESSES";
 
-    /** Environment variable carrying the gateway-info fan-out base URLs (all four interfaces). */
     public static final String GATEWAY_INFO_ADDRESSES_ENV = "GATEWAY_INFO_ADDRESSES";
 
-    /** Environment variable selecting how gateway-info targets are discovered, {@code env} or {@code k8s}. */
     public static final String GATEWAY_INFO_DISCOVERY_ENV = "GATEWAY_INFO_DISCOVERY";
 
-    /** Discovery mode: static environment variable (the default). */
     public static final String DISCOVERY_ENV = "env";
 
-    /** Discovery mode: Kubernetes pod annotations. */
     public static final String DISCOVERY_K8S = "k8s";
 
-    /** Default port for the aggregator's HTTP interface (distinct from the HTTP gateway's 7070). */
     public static final int DEFAULT_PORT = 7071;
 
-    /** Default per-gateway request timeout. */
     public static final long DEFAULT_REQUEST_TIMEOUT_MS = 5_000L;
 
-    /** Default CORS origins (local dev), used when {@code CORS_ALLOWED_ORIGINS} is unset. */
     private static final String DEFAULT_CORS = "http://localhost:3000,http://localhost:3001,"
             + "http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,"
             + "http://localhost";

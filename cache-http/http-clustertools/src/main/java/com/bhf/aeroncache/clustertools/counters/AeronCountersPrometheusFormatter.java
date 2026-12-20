@@ -21,33 +21,17 @@ import java.util.regex.Pattern;
  */
 public final class AeronCountersPrometheusFormatter {
 
-    /**
-     * Type id of the counters registered by the cache tracing service
-     * ({@code com.bhf.aeroncache.services.tracing.impl.AeronCounterTracingService}).
-     */
     public static final int CACHE_REQUEST_TYPE_ID = 2000;
 
-    /**
-     * Type id of the counters registered by the gateway metrics
-     * ({@code com.bhf.aeroncache.gateway.metrics.AeronCounterGatewayMetrics}).
-     */
     public static final int GATEWAY_TYPE_ID = 2100;
 
-    /**
-     * Type id of the counters registered by the cache subscription services
-     * ({@code com.bhf.aeroncache.services.subscription.metrics.AeronCounterSubscriptionServiceMetrics}).
-     */
     public static final int SUBSCRIPTION_TYPE_ID = 2200;
 
-    // AeronCache-Requests-<Operation>-node<nodeId> (operation labels never contain a hyphen).
     private static final Pattern CACHE_REQUEST =
             Pattern.compile("^AeronCache-Requests-([^-]+)-node(.+)$");
-    // AeronCache-Subscriptions-<type>-<Event>-node<nodeId> (type and event labels never contain a hyphen).
     private static final Pattern SUBSCRIPTION =
             Pattern.compile("^AeronCache-Subscriptions-([^-]+)-([^-]+)-node(.+)$");
-    // The one subscription event that is a gauge rather than a monotonic counter.
     private static final String SUBSCRIPTION_ACTIVE_EVENT = "Active";
-    // AeronCache-Gateway-Requests-<Type>-<nodeId> (request-type labels never contain a hyphen).
     private static final Pattern GATEWAY_REQUEST =
             Pattern.compile("^AeronCache-Gateway-Requests-([^-]+)-(.+)$");
     private static final Pattern GATEWAY_SESSIONS_CONNECTED =
@@ -56,25 +40,18 @@ public final class AeronCountersPrometheusFormatter {
             Pattern.compile("^AeronCache-Gateway-SessionsTotal-(.+)$");
     private static final Pattern GATEWAY_STREAM_UPDATES =
             Pattern.compile("^AeronCache-Gateway-StreamUpdatesPublished-(.+)$");
-    // AeronCache-Gateway-Subscriptions-<domain>-<type>-<nodeId> (domain and type never contain a hyphen).
     private static final Pattern GATEWAY_SUBSCRIPTIONS =
             Pattern.compile("^AeronCache-Gateway-Subscriptions-([^-]+)-([^-]+)-(.+)$");
-    // AeronCache-Gateway-Subscribers-<domain>-<nodeId> (domain never contains a hyphen).
     private static final Pattern GATEWAY_SUBSCRIBERS =
             Pattern.compile("^AeronCache-Gateway-Subscribers-([^-]+)-(.+)$");
-    // AeronCache-Gateway-NearWarmCaches-<domain>-<nodeId> (domain never contains a hyphen).
     private static final Pattern GATEWAY_NEAR_WARM_CACHES =
             Pattern.compile("^AeronCache-Gateway-NearWarmCaches-([^-]+)-(.+)$");
-    // AeronCache-Gateway-NearSubscribers-<domain>-<type>-<nodeId> (domain and type never contain a hyphen).
     private static final Pattern GATEWAY_NEAR_SUBSCRIBERS =
             Pattern.compile("^AeronCache-Gateway-NearSubscribers-([^-]+)-([^-]+)-(.+)$");
-    // AeronCache-Gateway-NearHydrationsServed-<domain>-<type>-<nodeId> (domain and type never contain a hyphen).
     private static final Pattern GATEWAY_NEAR_HYDRATIONS =
             Pattern.compile("^AeronCache-Gateway-NearHydrationsServed-([^-]+)-([^-]+)-(.+)$");
-    // AeronCache-Gateway-NearPatchSubscribers-<domain>-<nodeId> (domain never contains a hyphen).
     private static final Pattern GATEWAY_NEAR_PATCH_SUBSCRIBERS =
             Pattern.compile("^AeronCache-Gateway-NearPatchSubscribers-([^-]+)-(.+)$");
-    // AeronCache-Gateway-NearPatches-<domain>-<outcome>-<nodeId> (domain and outcome never contain a hyphen).
     private static final Pattern GATEWAY_NEAR_PATCHES =
             Pattern.compile("^AeronCache-Gateway-NearPatches-([^-]+)-([^-]+)-(.+)$");
 

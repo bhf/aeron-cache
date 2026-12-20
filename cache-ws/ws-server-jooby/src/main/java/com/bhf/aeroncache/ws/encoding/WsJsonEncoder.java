@@ -26,27 +26,18 @@ import java.io.IOException;
  *
  * <p>Returns a {@code byte[]} rather than a pooled buffer because the websocket send path wraps what it is
  * given into a Netty {@code ByteBuf} without taking over its release, so a pooled buffer could be recycled
- * while a frame is still in flight.
+ * while a frame is still in flight. The scratch {@code ByteArrayBuilder} is reused per thread, and not
+ * retained once a frame exceeds 64 KB so one large frame cannot pin memory.
  */
 public final class WsJsonEncoder {
 
-    // AUTO_CLOSE_TARGET is disabled so closing the generator flushes its bytes into the builder without
-    // closing the builder (which this class still owns and reads from).
     private static final JsonFactory GEN_FACTORY = JsonFactory.builder()
             .recyclerPool(JsonRecyclerPools.defaultPool())
             .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
             .build();
 
-    // A frame whose encoded size exceeds this leaves its grown buffer out of the reused builder, bounding
-    // per-thread retention after a one-off large frame (values run up to the websocket frame limit); typical
-    // frames are far smaller and keep reusing one builder.
     private static final int MAX_REUSED_BUILDER_BYTES = 64 * 1024;
 
-    // The generator's own encoding buffers are already pooled, so the ByteArrayBuilder was the last per-frame
-    // allocation on this path. It is reused per sending thread rather than reallocated each call - thread-local
-    // because the encoder is one shared instance called from the agent and request threads. toByteArray() still
-    // returns a fresh copy, so the returned bytes (which the websocket send path wraps into a Netty ByteBuf
-    // without owning their release) are unaffected; the builder is only scratch.
     private static final ThreadLocal<ByteArrayBuilder> BUILDERS = ThreadLocal.withInitial(ByteArrayBuilder::new);
 
     private final ObjectMapper fallback;

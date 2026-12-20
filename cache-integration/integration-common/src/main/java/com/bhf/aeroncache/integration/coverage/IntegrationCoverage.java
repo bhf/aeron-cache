@@ -31,16 +31,11 @@ import java.util.UUID;
  */
 public final class IntegrationCoverage {
 
-    /** {@code true} to instrument backend containers and dump their coverage. */
     public static final String ENABLED_PROP = "aeroncache.coverage.enabled";
-    /** Host path to the JaCoCo agent jar (org.jacoco.agent:runtime) copied into each container. */
     public static final String AGENT_JAR_PROP = "aeroncache.coverage.agentJar";
-    /** Host path to the JaCoCo CLI jar (org.jacoco.cli:nodeps) copied into each container. */
     public static final String CLI_JAR_PROP = "aeroncache.coverage.cliJar";
-    /** Host directory the dumped {@code .exec} files are written to. */
     public static final String OUTPUT_DIR_PROP = "aeroncache.coverage.outputDir";
 
-    /** Port the in-container JaCoCo agent listens on (container-internal; never published). */
     public static final int AGENT_PORT = 6300;
 
     private static final String AGENT_PATH = "/agent/jacocoagent.jar";

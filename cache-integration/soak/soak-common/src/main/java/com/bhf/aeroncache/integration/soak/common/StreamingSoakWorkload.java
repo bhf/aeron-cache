@@ -44,7 +44,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
     private static final long PARK_NANOS = 50_000L;
     private static final long PROGRESS_EVERY = 50L;
 
-    /** A value that is not parseable JSON, so no merge patch can be computed and the whole value is sent. */
     private static final String UNPARSEABLE_VALUE = "not json";
 
     private static final String OUTCOME_DELTA = "delta";
@@ -65,9 +64,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
     private final SoakPayloads payloads;
     private final Map<String, Long> nearPatchOutcomes = new TreeMap<>();
 
-    // Size-aware keys, derived once from the payload generator. The subscribed/other keys live inside the
-    // k0..kN whole-cache range; the delta/suppress/fallback keys are kept outside it so the random overwrite
-    // phase never touches them.
     private final String keySubscribed;
     private final String keyOther;
     private final String keyDelta;

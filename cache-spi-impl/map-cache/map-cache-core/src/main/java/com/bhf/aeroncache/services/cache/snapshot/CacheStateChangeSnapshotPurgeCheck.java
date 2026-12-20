@@ -20,24 +20,17 @@ import java.util.function.Supplier;
  * from the scheduler's single timer thread. The baseline advances on approval even if that snapshot then
  * fails; the next threshold crossing re-triggers. If the total drops (media driver restarted), the baseline
  * is re-established and that poll skips rather than reporting a negative delta.
+ *
+ * <p>The counter type id and operation labels mirror {@code AeronCounterTracingService}, duplicated here
+ * because that class lives in a module this sidecar does not depend on.
  */
 @Log4j2
 public final class CacheStateChangeSnapshotPurgeCheck implements SnapshotPurgeCheck {
 
-    /**
-     * Type id the cache registers its request counters under in the media driver. Must match
-     * {@code AeronCounterTracingService.COUNTER_TYPE_ID} (duplicated here because that class lives in a
-     * module this sidecar does not depend on).
-     */
     public static final int CACHE_REQUEST_COUNTER_TYPE_ID = 2000;
 
     private static final String REQUEST_LABEL_PREFIX = "AeronCache-Requests-";
 
-    /**
-     * Operation labels (as used in the counter labels) whose counters represent a change to cache state.
-     * Mirrors the state-changing entries of {@code AeronCounterTracingService.Operation}; read-only and
-     * subscription operations are deliberately omitted.
-     */
     private static final Set<String> STATE_CHANGING_OPERATIONS = Set.of(
             "DeleteCache",
             "ClearCache",
