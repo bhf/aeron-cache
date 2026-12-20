@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.encoding;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 
 /**
@@ -19,6 +20,13 @@ public interface StreamCodec {
 
     /** Encode the hot streamed cache-update frame to the UTF-8 JSON bytes to push to a subscriber. */
     byte[] encode(CacheUpdateEvent<?> event);
+
+    /**
+     * Encode the hot streamed cache-update frame from the fan-out {@link StreamingUpdate} flyweight, byte-for-byte
+     * as {@link #encode(CacheUpdateEvent)} would for the same fields. This is the path the streaming gateways take
+     * per subscriber; the flyweight memoizes the result so one mutation is serialized once across its subscribers.
+     */
+    byte[] encode(StreamingUpdate update);
 
     /** Encode the once-per-subscription acknowledgement frame to its UTF-8 JSON bytes. */
     byte[] encode(SubscriptionAck ack);

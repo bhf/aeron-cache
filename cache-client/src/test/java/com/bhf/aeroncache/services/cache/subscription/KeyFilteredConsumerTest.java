@@ -1,7 +1,7 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.annotations.HappyPath;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +24,7 @@ class KeyFilteredConsumerTest {
         // Arrange
         var delegate = mock(Consumer.class);
         var sut = new KeyFilteredConsumer("session-1", Set.of("k1"), false, delegate);
-        var event = mock(CacheUpdateEvent.class);
+        var event = new StreamingUpdate();
 
         // Act
         sut.accept(event);

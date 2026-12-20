@@ -1,6 +1,6 @@
 package com.bhf.aeroncache.ws.bidi;
 
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.near.NearCache;
@@ -354,8 +354,8 @@ public class BidiWsRouteHandler {
                 session.send(BidiError.of(correlationId, CacheOperationStatus.ERROR, "Subscription failed"));
         final Runnable ackHandler = () ->
                 session.send(BidiSubscribeAck.of(correlationId, cacheIds));
-        final Consumer<CacheUpdateEvent> updateConsumer = event ->
-                session.send(BidiStreamUpdate.from(event));
+        final Consumer<StreamingUpdate> updateConsumer = update ->
+                session.send(BidiStreamUpdate.from(update));
 
         // A subscription where no selector named a key is a whole-cache subscription. Pass a null key list
         // (rather than a list of nulls) so the shared publisher recognises it as whole-cache and can serve it

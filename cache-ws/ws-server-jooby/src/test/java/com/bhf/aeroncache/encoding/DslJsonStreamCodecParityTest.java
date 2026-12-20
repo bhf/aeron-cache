@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.encoding;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,13 @@ class DslJsonStreamCodecParityTest {
         assertArrayEquals(databound, viaDsl,
                 "expected " + new String(databound, StandardCharsets.UTF_8)
                         + " but was " + new String(viaDsl, StandardCharsets.UTF_8));
+
+        // The StreamingUpdate fan-out flyweight must encode byte-for-byte as its CacheUpdateEvent does, under both
+        // codecs: the gateways take this overload per subscriber, so any divergence would corrupt the stream.
+        var update = StreamingUpdate.of(event.cacheId(), event.eventType(), event.itemKey(), event.itemValue(),
+                event.requestId());
+        assertArrayEquals(databound, jackson.encode(update), "jackson StreamingUpdate diverged from databinding");
+        assertArrayEquals(databound, dsl.encode(update), "dsl StreamingUpdate diverged from databinding");
     }
 
     private void assertAckParity(SubscriptionAck ack) throws Exception {

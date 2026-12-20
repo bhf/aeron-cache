@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
@@ -92,8 +93,9 @@ class CacheSubscriptionRequestPublisherConcurrentColdHydrationTest {
 
         List<CacheUpdateEvent<Object>> primerEvents = new ArrayList<>();
         List<CacheUpdateEvent<Object>> deferredEvents = new ArrayList<>();
-        Consumer<CacheUpdateEvent<Object>> primerConsumer = primerEvents::add;
-        Consumer<CacheUpdateEvent<Object>> deferredConsumer = deferredEvents::add;
+        // Snapshot the flyweight's fields on receipt, as a real subscriber does, so collected entries are stable.
+        Consumer<StreamingUpdate> primerConsumer = u -> primerEvents.add(u.toEvent());
+        Consumer<StreamingUpdate> deferredConsumer = u -> deferredEvents.add(u.toEvent());
         var primerAcked = new AtomicBoolean(false);
         var deferredAcked = new AtomicBoolean(false);
 
@@ -157,7 +159,7 @@ class CacheSubscriptionRequestPublisherConcurrentColdHydrationTest {
         sut.handleCacheSubscribeResponse((CacheSubscriptionResult) successEob("req-primer"));
 
         List<CacheUpdateEvent<Object>> lateEvents = new ArrayList<>();
-        Consumer<CacheUpdateEvent<Object>> lateConsumer = lateEvents::add;
+        Consumer<StreamingUpdate> lateConsumer = u -> lateEvents.add(u.toEvent());
         var lateAcked = new AtomicBoolean(false);
 
         // Act - a later subscriber on the now-ready cache.

@@ -2,7 +2,7 @@ package com.bhf.aeroncache.ws.handlers;
 
 import com.bhf.aeroncache.encoding.StreamCodec;
 import com.bhf.aeroncache.encoding.StreamCodecs;
-import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -145,10 +145,10 @@ public abstract class AbstractWsRouteHandlers {
         var requestId = getRequestId(ws.getContext());
         final Consumer<Void> subscriptionFailureHandler = _ ->
                 ws.close(WebSocketCloseStatus.SERVER_ERROR);
-        final Runnable subscriptionAckHandler = () -> send(ws, SubscriptionAck.of(caches, requestId));
+        final Runnable subscriptionAckHandler = () -> sendAck(ws, SubscriptionAck.of(caches, requestId));
         var params = expandSubscription(ws.getContext(), caches, allowPatch);
 
-        Consumer<CacheUpdateEvent> asyncSend = event -> send(ws, event);
+        Consumer<StreamingUpdate> asyncSend = update -> sendUpdate(ws, update);
 
         // Marshal the subscription registration and its hydration replay onto the single agent thread (when the
         // queued agent is active) so the subscription services and near cache stay single-threaded. The
@@ -160,32 +160,37 @@ public abstract class AbstractWsRouteHandlers {
     }
 
     /**
-     * Serialize and send a frame on the websocket. Sends are asynchronous so a slow client never blocks the
-     * agent thread; Netty queues frames and delivers them in submission order.
+     * Serialize and asynchronously send a streamed update. The {@link StreamingUpdate} flyweight memoizes its
+     * encoding, so one mutation fanned out to many subscribers is serialized once rather than once per send. Sends
+     * are asynchronous so a slow client never blocks the agent thread; Netty queues frames and delivers them in
+     * submission order, and owns the byte array, so reusing the flyweight for the next subscriber is safe.
      *
-     * @param ws    the websocket to send on.
-     * @param frame the frame to serialize and send.
+     * @param ws     the websocket to send on.
+     * @param update the update to serialize and send.
      */
-    private static void send(WebSocket ws, Object frame) {
+    private static void sendUpdate(WebSocket ws, StreamingUpdate update) {
         try {
-            ws.send(encode(frame), (socket, cause) -> {
-                if (cause != null) {
-                    log.warn("Async send failed for ws sessionId {}", socket.attribute(SESSION_ID), cause);
-                }
-            });
+            send(ws, update.encoded(CODEC::encode));
         } catch (Exception e) {
             log.warn("Failed to encode frame for ws sessionId {}", sessionId(ws), e);
         }
     }
 
-    private static byte[] encode(Object frame) {
-        if (frame instanceof CacheUpdateEvent<?> event) {
-            return CODEC.encode(event);
+    /** Serialize and asynchronously send the once-per-subscription acknowledgement frame. */
+    private static void sendAck(WebSocket ws, SubscriptionAck ack) {
+        try {
+            send(ws, CODEC.encode(ack));
+        } catch (Exception e) {
+            log.warn("Failed to encode ack for ws sessionId {}", sessionId(ws), e);
         }
-        if (frame instanceof SubscriptionAck ack) {
-            return CODEC.encode(ack);
-        }
-        throw new IllegalStateException("Not a streamable websocket frame: " + frame.getClass().getName());
+    }
+
+    private static void send(WebSocket ws, byte[] bytes) {
+        ws.send(bytes, (socket, cause) -> {
+            if (cause != null) {
+                log.warn("Async send failed for ws sessionId {}", socket.attribute(SESSION_ID), cause);
+            }
+        });
     }
 
     private void onParseError(WebSocket ws) {
