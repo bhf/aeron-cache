@@ -1,8 +1,9 @@
 package com.bhf.aeroncache.types;
 
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 
-public class ReusableString implements Reusable<String> {
+public class ReusableString implements Reusable<String>, TextValue {
 
     String valueReference;
     final static String EMPTY_STRING = "";
@@ -37,6 +38,16 @@ public class ReusableString implements Reusable<String> {
     @Override
     public String value(){
         return valueReference;
+    }
+
+    @Override
+    public String asText() {
+        return valueReference;
+    }
+
+    @Override
+    public void fromText(String text) {
+        copyFrom(text);
     }
 
     @Override

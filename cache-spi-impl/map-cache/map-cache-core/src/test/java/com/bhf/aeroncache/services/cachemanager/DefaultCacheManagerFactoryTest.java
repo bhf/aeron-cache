@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.services.cachemanager;
 
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.types.ReusableString;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,5 +43,34 @@ class DefaultCacheManagerFactoryTest {
         assertNotNull(factory.getKeyComparator());
         assertNotNull(factory.getCountersRequestDecoder());
         assertNotNull(factory.getCountersResponseEncoder());
+    }
+
+    @Test
+    @DisplayName("the bytes toggle wires reusable-bytes suppliers and still builds working managers")
+    void bytesToggleWiresBytesStack() {
+        // Arrange - select the buffer-backed representation for one factory instance
+        String previous = System.getProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY);
+        System.setProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY, "bytes");
+        try {
+            // Act
+            var bytesFactory = new DefaultCacheManagerFactory();
+
+            // Assert - suppliers, codecs and managers all resolve against the bytes stack
+            assertInstanceOf(ReusableBytes.class, bytesFactory.getIndexSupplier().get());
+            assertInstanceOf(ReusableBytes.class, bytesFactory.getKeySupplier().get());
+            assertInstanceOf(ReusableBytes.class, bytesFactory.getValueSupplier().get());
+            assertInstanceOf(MapCacheManager.class, bytesFactory.getCacheManager());
+            assertInstanceOf(MapCountersCacheManager.class, bytesFactory.getCountersCacheManager());
+            assertNotNull(bytesFactory.getCacheResponseEncoder());
+            assertNotNull(bytesFactory.getCacheRequestDecoder());
+            assertNotNull(bytesFactory.getCountersRequestDecoder());
+            assertNotNull(bytesFactory.getCountersResponseEncoder());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY);
+            } else {
+                System.setProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY, previous);
+            }
+        }
     }
 }

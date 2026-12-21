@@ -166,7 +166,9 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         contentHasher.reset();
         for (var key : getSortedKeys(cache)) {
             V value = cache.get(key);
-            contentHasher.addToHash(String.valueOf(key.value())).addToHash(String.valueOf(value.value()));
+            // Hash the textual form so this is correct whether keys/values are backed by a String or a
+            // byte buffer; both (and ReusableLong) render their content via toString().
+            contentHasher.addToHash(key.toString()).addToHash(value.toString());
         }
         return contentHasher.getHash();
     }

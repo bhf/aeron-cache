@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.types;
 
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
@@ -31,7 +32,7 @@ import java.nio.charset.StandardCharsets;
  * <p>Not thread-safe; like every {@link Reusable} it is designed for single-threaded reuse on an
  * agent thread.</p>
  */
-public class ReusableBytes implements Reusable<DirectBuffer> {
+public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
 
     private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
@@ -165,6 +166,16 @@ public class ReusableBytes implements Reusable<DirectBuffer> {
             return "";
         }
         return activeBuffer.getStringWithoutLengthUtf8(activeOffset, length);
+    }
+
+    @Override
+    public String asText() {
+        return asString();
+    }
+
+    @Override
+    public void fromText(String text) {
+        copyFrom(text);
     }
 
     @Override
