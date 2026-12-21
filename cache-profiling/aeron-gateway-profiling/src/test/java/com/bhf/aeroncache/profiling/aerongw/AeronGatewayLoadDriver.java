@@ -22,12 +22,18 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * A lean, profiling-tuned binary Aeron load driver for the transport gateway. It is a pure {@link GatewayClient}
- * (SBE over Aeron, the same path the soaks use) that connects to the gateway child JVM over the shared external
- * media driver, creates caches, then drives a steady, rate-paced mix of writes ({@code addEntry} with a changing
- * value) and reads ({@code getEntry}) so the gateway continuously exercises its ingress decode, backend
- * round-trips and near-cache reads. Unlike {@link MutationGateway} it does NOT host
- * the gateway: the gateway under profile is a separate process, so nothing here lands in its profile.
+ * A lean, profiling-tuned binary Aeron load driver for the transport gateway. Each driving client is a pure
+ * {@link GatewayClient} (SBE over Aeron, the same path the soaks use) that connects to the gateway child JVM over
+ * the shared external media driver, then drives a steady, rate-paced mix of writes ({@code addEntry} with a
+ * changing value) and reads ({@code getEntry}) so the gateway continuously exercises its ingress decode, backend
+ * round-trips and near-cache reads. Unlike {@link MutationGateway} it does NOT host the gateway: the gateway under
+ * profile is a separate process, so nothing here lands in its profile.
+ * <p>
+ * It can drive {@code clientCount} independent clients. They share one {@link Aeron} connection to the media driver
+ * but each has its own request publication and response subscription ({@code control-mode=response}, so all clients
+ * share the same gateway request/response endpoints), driven on its own agent thread. Caches are created once and
+ * the requests are round-robined across the clients, so the target rate is the aggregate across all of them: raising
+ * the client count isolates the cost of client/connection count at a fixed total request load.
  */
 final class AeronGatewayLoadDriver implements AutoCloseable {
 
@@ -38,37 +44,53 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     private static final int REQUEST_STREAM_ID = 100;
     private static final int RESPONSE_STREAM_ID = 101;
 
-    private final CommandResponseListener listener = new CommandResponseListener();
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
 
     private Aeron aeron;
-    private GatewayClient client;
-    private AgentRunner runner;
+    private GatewayClient[] clients;
+    private CommandResponseListener[] listeners;
+    private AgentRunner[] runners;
 
-    /** Connect the binary client to the gateway over the shared media driver at {@code aeronDir}. */
+    /** Connect a single binary client to the gateway over the shared media driver at {@code aeronDir}. */
     AeronGatewayLoadDriver connect(String aeronDir, long connectTimeoutSeconds) {
+        return connect(aeronDir, connectTimeoutSeconds, 1);
+    }
+
+    /** Connect {@code clientCount} binary clients to the gateway over the shared media driver at {@code aeronDir}. */
+    AeronGatewayLoadDriver connect(String aeronDir, long connectTimeoutSeconds, int clientCount) {
+        var count = Math.max(1, clientCount);
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
-        client = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
-                RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listener);
-        runner = new AgentRunner(new SleepingMillisIdleStrategy(1), Throwable::printStackTrace, null, client);
-        AgentRunner.startOnThread(runner);
+        clients = new GatewayClient[count];
+        listeners = new CommandResponseListener[count];
+        runners = new AgentRunner[count];
+        for (int i = 0; i < count; i++) {
+            listeners[i] = new CommandResponseListener();
+            clients[i] = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
+                    RESPONSE_CONTROL_ENDPOINT, RESPONSE_STREAM_ID, listeners[i]);
+            runners[i] = new AgentRunner(new SleepingMillisIdleStrategy(1), Throwable::printStackTrace, null, clients[i]);
+            AgentRunner.startOnThread(runners[i]);
+        }
 
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(connectTimeoutSeconds);
-        while (!client.isConnected()) {
-            client.getStats(next());
-            LockSupport.parkNanos(100_000_000L);
-            if (System.nanoTime() > deadline) {
-                throw new IllegalStateException("Load driver client not connected within "
-                        + connectTimeoutSeconds + "s");
+        for (var client : clients) {
+            while (!client.isConnected()) {
+                client.getStats(next());
+                LockSupport.parkNanos(100_000_000L);
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("Load driver clients not all connected within "
+                            + connectTimeoutSeconds + "s");
+                }
             }
         }
-        log.info("Aeron gateway load driver connected");
+        log.info("Aeron gateway load driver connected with {} client(s)", count);
         return this;
     }
 
-    /** Create {@code cacheCount} caches, blocking on each acknowledgement so the drive phase has real caches. */
+    /** Create {@code cacheCount} caches on the first client, blocking on each acknowledgement so the drive phase has real caches. */
     void setupCaches(int cacheCount, long timeoutSeconds) {
+        var client = clients[0];
+        var listener = listeners[0];
         for (int i = 0; i < cacheCount; i++) {
             var corr = next();
             client.createCache(corr, cacheId(i));
@@ -81,14 +103,17 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
             }
         }
         // Stop retaining command responses so the steady write load does not accumulate them.
-        listener.capture = false;
-        listener.responses.clear();
+        for (var l : listeners) {
+            l.capture = false;
+            l.responses.clear();
+        }
     }
 
     /**
      * Drive a rate-paced read/write mix for {@code seconds}. {@code readRatio} is the fraction of requests that
      * are reads ({@code getEntry}); the rest are writes ({@code addEntry}) of a changing value so overwrites are
-     * real changes. Returns the number of requests issued.
+     * real changes. Requests are round-robined across the clients so {@code ratePerSecond} is the aggregate target.
+     * Returns the number of requests issued.
      */
     long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond, double readRatio) {
         var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
@@ -98,6 +123,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         long next = start;
         long issued = 0;
         while (System.nanoTime() < deadline) {
+            var client = clients[(int) (issued % clients.length)];
             var cacheId = cacheId((int) (issued % cacheCount));
             var key = "k" + (issued % keySpace);
             if (ThreadLocalRandom.current().nextDouble() < readRatio) {
@@ -115,8 +141,8 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
                 }
             }
         }
-        log.info("Issued {} requests in {}s ({}/s target, readRatio {}); {} responses observed",
-                issued, seconds, ratePerSecond, readRatio, completed.get() - completedAtStart);
+        log.info("Issued {} requests in {}s ({}/s target, readRatio {}) across {} clients; {} responses observed",
+                issued, seconds, ratePerSecond, readRatio, clients.length, completed.get() - completedAtStart);
         return issued;
     }
 
@@ -147,7 +173,11 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
     @Override
     public void close() {
-        CloseHelper.quietClose(runner);
+        if (runners != null) {
+            for (var runner : runners) {
+                CloseHelper.quietClose(runner);
+            }
+        }
         CloseHelper.quietClose(aeron);
     }
 

@@ -38,6 +38,10 @@ on:
         description: 'Reading clients subscribed to each cache (streaming-ws/sse only; fans each write out to N connections)'
         type: string
         default: '1'
+      clientCount:
+        description: 'Driving client connections (http/bidi-ws/aeron only; the aggregate request rate is split across them)'
+        type: string
+        default: '1'
       gateways:
         description: 'JSON array of gateways to profile (narrow it to e.g. ["bidi-ws"] for a focused A/B run)'
         type: string
@@ -94,6 +98,7 @@ jobs:
           -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
           -Pprofile.readRatio=${{ inputs.readRatio }}
           -Pprofile.subscribersPerCache=${{ inputs.subscribersPerCache }}
+          -Pprofile.clientCount=${{ inputs.clientCount }}
           -Pprofile.asprof=$ASPROF
 
       - name: Upload profile

@@ -35,14 +35,25 @@ final class HttpLoadDriver implements AutoCloseable {
     private final AtomicLong completed = new AtomicLong();
     private final AtomicLong errors = new AtomicLong();
 
-    private OkHttpClient client;
+    // One independent client per driving connection. Each has its own dispatcher and connection pool, so the
+    // gateway sees clientCount distinct client connection sets rather than one. Warm-up and cache creation use
+    // client 0; the steady drive round-robins requests across all of them.
+    private OkHttpClient[] clients;
     private String base;
 
     HttpLoadDriver connect(String baseUrl) {
-        var dispatcher = new Dispatcher();
-        dispatcher.setMaxRequests(512);
-        dispatcher.setMaxRequestsPerHost(512);
-        this.client = new OkHttpClient.Builder().dispatcher(dispatcher).build();
+        return connect(baseUrl, 1);
+    }
+
+    HttpLoadDriver connect(String baseUrl, int clientCount) {
+        var count = Math.max(1, clientCount);
+        this.clients = new OkHttpClient[count];
+        for (int i = 0; i < count; i++) {
+            var dispatcher = new Dispatcher();
+            dispatcher.setMaxRequests(512);
+            dispatcher.setMaxRequestsPerHost(512);
+            this.clients[i] = new OkHttpClient.Builder().dispatcher(dispatcher).build();
+        }
         this.base = baseUrl + "/api/v1/cache/";
         return this;
     }
@@ -51,7 +62,7 @@ final class HttpLoadDriver implements AutoCloseable {
     void warmUp(long timeoutSeconds) {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (System.nanoTime() < deadline) {
-            try (var response = client.newCall(putCache("__http_profile_warmup__")).execute()) {
+            try (var response = clients[0].newCall(putCache("__http_profile_warmup__")).execute()) {
                 if (response.isSuccessful() || response.code() == 409) {
                     log.info("HTTP gateway ready after warm-up");
                     return;
@@ -67,7 +78,7 @@ final class HttpLoadDriver implements AutoCloseable {
     /** Create {@code cacheCount} caches to drive load against. */
     void setupCaches(int cacheCount) {
         for (int i = 0; i < cacheCount; i++) {
-            try (var response = client.newCall(putCache(cacheId(i))).execute()) {
+            try (var response = clients[0].newCall(putCache(cacheId(i))).execute()) {
                 if (!response.isSuccessful() && response.code() != 409) {
                     throw new IllegalStateException("Could not create cache " + cacheId(i) + ": HTTP " + response.code());
                 }
@@ -93,10 +104,12 @@ final class HttpLoadDriver implements AutoCloseable {
         while (System.nanoTime() < deadline) {
             var cacheId = cacheId((int) (issued % cacheCount));
             var key = "k" + (issued % keySpace);
+            // Round-robin each request across the clients so the fixed aggregate rate is split evenly between them.
+            var client = clients[(int) (issued % clients.length)];
             if (ThreadLocalRandom.current().nextDouble() < readRatio) {
-                enqueue(new Request.Builder().url(base + cacheId + "/" + key).get().build());
+                enqueue(client, new Request.Builder().url(base + cacheId + "/" + key).get().build());
             } else {
-                enqueue(new Request.Builder().url(base + cacheId).post(itemBody(key, valueSizeBytes, issued)).build());
+                enqueue(client, new Request.Builder().url(base + cacheId).post(itemBody(key, valueSizeBytes, issued)).build());
             }
             issued++;
             if (intervalNanos > 0) {
@@ -107,13 +120,13 @@ final class HttpLoadDriver implements AutoCloseable {
                 }
             }
         }
-        log.info("Issued {} requests in {}s ({}/s target, readRatio {}); {} completed, {} errors",
-                issued, seconds, ratePerSecond, readRatio,
+        log.info("Issued {} requests in {}s ({}/s target, readRatio {}) across {} clients; {} completed, {} errors",
+                issued, seconds, ratePerSecond, readRatio, clients.length,
                 completed.get() - completedAtStart, errors.get() - errorsAtStart);
         return issued;
     }
 
-    private void enqueue(Request request) {
+    private void enqueue(OkHttpClient client, Request request) {
         client.newCall(request).enqueue(new Callback() {
             @Override
             public void onResponse(Call call, Response response) {
@@ -154,9 +167,13 @@ final class HttpLoadDriver implements AutoCloseable {
 
     @Override
     public void close() {
-        if (client != null) {
-            client.dispatcher().executorService().shutdown();
-            client.connectionPool().evictAll();
+        if (clients != null) {
+            for (var client : clients) {
+                if (client != null) {
+                    client.dispatcher().executorService().shutdown();
+                    client.connectionPool().evictAll();
+                }
+            }
         }
     }
 }
