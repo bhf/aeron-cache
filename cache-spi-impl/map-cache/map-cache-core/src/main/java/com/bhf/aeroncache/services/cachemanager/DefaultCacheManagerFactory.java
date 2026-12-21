@@ -28,11 +28,14 @@ import java.util.function.Supplier;
 /**
  * Wires the default cache manager stack.
  *
- * <p>The in-memory representation of cache keys and values is selectable: the default is the
- * String-backed {@code ReusableString} stack; set the {@value #VALUE_REPR_PROPERTY} system property (or
- * the {@value #VALUE_REPR_ENV_VAR} environment variable) to {@code bytes} to use the buffer-backed
- * {@code ReusableBytes} stack instead. The SBE wire format is identical either way; only the internal
- * representation and the backend decode/encode path change.</p>
+ * <p>The in-memory representation of cache keys and values is selectable via the
+ * {@value #VALUE_REPR_PROPERTY} system property (or the {@value #VALUE_REPR_ENV_VAR} environment
+ * variable): {@code bytes} selects the buffer-backed {@code ReusableBytes} stack, {@code string} the
+ * String-backed {@code ReusableString} stack. The SBE wire format is identical either way; only the
+ * internal representation and the backend decode/encode path change.</p>
+ *
+ * <p><b>TEMPORARY:</b> the default when unset is currently {@code bytes}, so CI exercises the
+ * buffer-backed path. Revert {@link #isBytesRepr()} to default to {@code string} before this ships.</p>
  */
 public class DefaultCacheManagerFactory extends MapCacheManagerFactory<Reusable<?>, Reusable<?>, Reusable<?>> {
 
@@ -84,12 +87,18 @@ public class DefaultCacheManagerFactory extends MapCacheManagerFactory<Reusable<
     }
 
     /**
-     * @return {@code true} if the buffer-backed representation is selected via the system property or
-     *         environment variable, else {@code false} (the default String representation).
+     * @return {@code true} if the buffer-backed representation should be used. The representation is
+     *         selected by the system property or environment variable; <b>temporarily</b>, an unset
+     *         value defaults to {@code bytes} (return {@code false} on unset to restore the String
+     *         default).
      */
     public static boolean isBytesRepr() {
         String fromProperty = System.getProperty(VALUE_REPR_PROPERTY);
         String selected = fromProperty != null ? fromProperty : System.getenv(VALUE_REPR_ENV_VAR);
-        return selected != null && BYTES_REPR.equalsIgnoreCase(selected.trim());
+        if (selected == null || selected.isBlank()) {
+            // TEMPORARY: default to the buffer-backed representation so CI exercises it.
+            return true;
+        }
+        return BYTES_REPR.equalsIgnoreCase(selected.trim());
     }
 }

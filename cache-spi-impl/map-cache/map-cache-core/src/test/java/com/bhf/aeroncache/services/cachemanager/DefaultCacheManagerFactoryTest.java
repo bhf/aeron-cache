@@ -18,12 +18,38 @@ class DefaultCacheManagerFactoryTest {
     private final DefaultCacheManagerFactory factory = new DefaultCacheManagerFactory();
 
     @Test
-    @DisplayName("constructs with the default map-cache codecs, hashers and reusable-string suppliers")
+    @DisplayName("constructs with the default map-cache codecs and suppliers (temporarily reusable-bytes)")
     void constructsWithDefaults() {
+        // TEMPORARY: the unset default representation is currently bytes (see DefaultCacheManagerFactory).
         assertInstanceOf(MapCacheManagerFactory.class, factory);
-        assertInstanceOf(ReusableString.class, factory.getIndexSupplier().get());
-        assertInstanceOf(ReusableString.class, factory.getKeySupplier().get());
-        assertInstanceOf(ReusableString.class, factory.getValueSupplier().get());
+        assertInstanceOf(ReusableBytes.class, factory.getIndexSupplier().get());
+        assertInstanceOf(ReusableBytes.class, factory.getKeySupplier().get());
+        assertInstanceOf(ReusableBytes.class, factory.getValueSupplier().get());
+    }
+
+    @Test
+    @DisplayName("the string toggle wires reusable-string suppliers and still builds working managers")
+    void stringToggleWiresStringStack() {
+        // Arrange - explicitly select the String representation for one factory instance
+        String previous = System.getProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY);
+        System.setProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY, "string");
+        try {
+            // Act
+            var stringFactory = new DefaultCacheManagerFactory();
+
+            // Assert
+            assertInstanceOf(ReusableString.class, stringFactory.getIndexSupplier().get());
+            assertInstanceOf(ReusableString.class, stringFactory.getKeySupplier().get());
+            assertInstanceOf(ReusableString.class, stringFactory.getValueSupplier().get());
+            assertInstanceOf(MapCacheManager.class, stringFactory.getCacheManager());
+            assertInstanceOf(MapCountersCacheManager.class, stringFactory.getCountersCacheManager());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY);
+            } else {
+                System.setProperty(DefaultCacheManagerFactory.VALUE_REPR_PROPERTY, previous);
+            }
+        }
     }
 
     @Test
