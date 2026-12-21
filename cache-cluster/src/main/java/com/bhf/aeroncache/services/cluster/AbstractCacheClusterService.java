@@ -39,6 +39,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.IdleStrategy;
+import org.agrona.concurrent.UnsafeBuffer;
 
 import java.util.Comparator;
 import java.util.function.Consumer;
@@ -63,6 +64,12 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     private Cluster cluster;
     private final MutableDirectBuffer egressBuffer = new ExpandableArrayBuffer();
     private final MutableDirectBuffer snapshotBuffer = new ExpandableArrayBuffer();
+    // Reusable zero-length buffer wrapped (zero-copy) onto each add request's requestId var-data region at
+    // decode time, then written straight back into the response via putRequestId - this avoids allocating
+    // the requestId as a String on the single-add hot path. Safe because the add is handled synchronously
+    // against the ingress buffer while the response is built in the separate egressBuffer, and the service
+    // is single-writer so one shared view instance is enough.
+    private final UnsafeBuffer requestIdView = new UnsafeBuffer(new byte[0]);
     private final CacheTracingService tracingService;
     private final SubscriptionServiceMetricsFactory subscriptionMetricsFactory;
     private final PublicationFailureHandler publicationFailureHandler = new NoOpPublicationFailureHandler();
@@ -631,21 +638,22 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param cacheTimerService_
      */
     <VT extends Reusable> void handleAddCacheEntry(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, CacheResponseEncoder<I, K, VT> responseEncoder, AddCacheEntryRequestDetails<I, K, VT> addCacheEntryRequestDetails, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> cacheTimerService_) {
-        AddCacheEntryRequestDetails<I, K, VT> requestDetails = getAddCacheEntryRequestDetails(session, buffer, offset, decoder, addCacheEntryRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        AddCacheEntryRequestDetails<I, K, VT> requestDetails = getAddCacheEntryRequestDetails(session, buffer, offset, decoder, addCacheEntryRequestDetails, requestIdView);
         tracingService.startAddCacheEntry(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
         VT value = requestDetails.getValue();
         long ttl = requestDetails.getTtl();
-        var requestId = requestDetails.getRequestId();
-        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, requestId, session, buffer, offset, responseEncoder, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, null, session, buffer, offset, requestIdView, responseEncoder, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
 
         log.info("Result for add entry, key: {}, status: {}, ", addCacheEntryResult.getEntryKey(), addCacheEntryResult.getStatus());
-        handlePostAddCacheEntry(cacheId, key, value, addCacheEntryResult, session, responseEncoder, subscriptionService, patchSubscriptionService, mergePatchOut);
+        handlePostAddCacheEntry(cacheId, key, value, addCacheEntryResult, session, responseEncoder, subscriptionService, patchSubscriptionService, mergePatchOut, requestIdView);
         tracingService.endAddCacheEntry(requestDetails);
     }
 
-    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, String requestId, ClientSession session, DirectBuffer buffer, int offset, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
+    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, String requestId, ClientSession session, DirectBuffer buffer, int offset, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
         log.info("Got add cache entry request for cache id {}, key {}, value {}, ttl {}, request Id: {}", cacheId, key, value, ttl, requestId);
         var cache = cacheManager.getCache(cacheId);
 
@@ -656,10 +664,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 cache = cacheManager.getCache(cacheId);
             } else {
                 if(session!=null){
-                    handleMissingCacheOnAddEntry(session, buffer, offset, cacheId, key, value, requestId, responseEncoder, subscriptionService);
+                    // Direct (non-bulk) path: the requestId lives in requestIdView, not a String.
+                    handleMissingCacheOnAddEntry(session, buffer, offset, cacheId, key, value, requestIdView, responseEncoder, subscriptionService);
                 }
                 addEntryFailureResult.clear();
-                addEntryFailureResult.setRequestId(requestId);
+                // On the direct add path requestId is null and travels via requestIdView instead; the bulk
+                // path supplies a String that still needs stamping onto the result for the bulk response.
+                if (requestId != null) {
+                    addEntryFailureResult.setRequestId(requestId);
+                }
                 addEntryFailureResult.getCacheId().copyFrom(cacheId);
                 addEntryFailureResult.getEntryKey().copyFrom(key);
                 addEntryFailureResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
@@ -682,7 +695,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         }
 
         var addCacheEntryResult = cache.add(key, value, patchOut);
-        addCacheEntryResult.setRequestId(requestId);
+        // On the direct add path requestId is null (it travels via requestIdView and is written straight
+        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            addCacheEntryResult.setRequestId(requestId);
+        }
 
         if (ttl > 0 && addCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
             long now = cluster.time();
@@ -700,15 +717,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param cacheId   The Cache ID.
      * @param key       The key we tried to add the entry on.
      * @param value     The value we tried to add against the key.
-     * @param requestId The original request ID.
+     * @param requestIdView Buffer wrapped onto the original request's requestId bytes, echoed into the response.
      */
-    private <VT extends Reusable> void handleMissingCacheOnAddEntry(ClientSession session, DirectBuffer buffer, int offset, I cacheId, K key, VT value, String requestId, CacheResponseEncoder<I, K, VT> responseEncoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
+    private <VT extends Reusable> void handleMissingCacheOnAddEntry(ClientSession session, DirectBuffer buffer, int offset, I cacheId, K key, VT value, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
         addEntryFailureResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
-        addEntryFailureResult.setRequestId(requestId);
+        // requestId is echoed from requestIdView by the encode, so it is not stamped onto the result here.
         addEntryFailureResult.getCacheId().copyFrom(cacheId);
         log.info("Cache {} doesn't exist, tried to add on key key: {}", cacheId, addEntryFailureResult.getEntryKey());
 
-        handlePostAddCacheEntry(cacheId, key, value, addEntryFailureResult, session, responseEncoder, subscriptionService, null, null);
+        handlePostAddCacheEntry(cacheId, key, value, addEntryFailureResult, session, responseEncoder, subscriptionService, null, null, requestIdView);
     }
 
     /**
@@ -1178,7 +1195,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         K key = op.getKey();
         var ttl = op.getTtl();
         var requestId = op.getRequestId();
-        var result = processAddCacheEntry(cacheId, key, value, ttl, requestId, null, null, 0, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var result = processAddCacheEntry(cacheId, key, value, ttl, requestId, null, null, 0, null, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
         log.info("Bulk request, add item result: {}, value: {}", result, value);
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getEntryKey());
 
@@ -1271,6 +1288,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      */
     protected <VT extends Reusable> AddCacheEntryRequestDetails<I, K, VT> getAddCacheEntryRequestDetails(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, AddCacheEntryRequestDetails<I, K, VT> addCacheEntryRequestDetails) {
         decoder.decodeAddCacheEntryRequest(buffer, offset, addCacheEntryRequestDetails);
+        return addCacheEntryRequestDetails;
+    }
+
+    /**
+     * Decode an AddCacheEntry request, wrapping its requestId var-data onto {@code requestIdView} (zero-copy)
+     * instead of materializing it as a String. Used by the allocation-free direct add path.
+     */
+    protected <VT extends Reusable> AddCacheEntryRequestDetails<I, K, VT> getAddCacheEntryRequestDetails(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, AddCacheEntryRequestDetails<I, K, VT> addCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        decoder.decodeAddCacheEntryRequest(buffer, offset, addCacheEntryRequestDetails, requestIdView);
         return addCacheEntryRequestDetails;
     }
 
@@ -1433,6 +1459,40 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
+     * Allocation-free variant of {@link #handlePostAddCacheEntry} used by the direct (non-bulk) add path.
+     * The echoed requestId is written straight from {@code requestIdView} into every response message -
+     * the direct client reply, the subscriber broadcast and any patch-subscriber notification - so no
+     * requestId String is materialized. The result's own String requestId is not read on this path.
+     *
+     * @param requestIdView Buffer wrapped onto the original request's requestId bytes.
+     */
+    protected <VT extends Reusable> void handlePostAddCacheEntry(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchResult, DirectBuffer requestIdView) {
+        var addCacheEntryResultLength = encoder.encodeAddCacheEntryResult(cacheId, key, addCacheEntryResult, requestIdView, egressBuffer);
+        sendMessage(session, egressBuffer, addCacheEntryResultLength);
+
+        var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, addCacheEntryResult, requestIdView, egressBuffer);
+        subscriptionService.handleEntryAdded(addCacheEntryResult, egressBuffer, key, value, entryUpdatedLength);
+
+        // See the String-based overload for the SUCCESS / UNKNOWN_KEY / ERROR / NONE merge-patch rationale.
+        if (patchSubscriptionService != null && mergePatchResult != null) {
+            var patchStatus = mergePatchResult.getStatus();
+            if (patchStatus == CacheOperationStatus.SUCCESS) {
+                VT patchValue = mergePatchResult.getEntryValue();
+                patchEntryUpdateResult.clear();
+                // requestId is echoed from requestIdView by the encode, not stamped onto the result.
+                patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
+                patchEntryUpdateResult.getEntryKey().copyFrom(key);
+                patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
+
+                var entryPatchedLength = encoder.encodeEntryPatched(key, patchValue, patchEntryUpdateResult, requestIdView, egressBuffer);
+                patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, patchValue, entryPatchedLength);
+            } else if (patchStatus == CacheOperationStatus.UNKNOWN_KEY || patchStatus == CacheOperationStatus.ERROR) {
+                notifyPatchSubscriberWithFullValue(cacheId, key, value, addCacheEntryResult, encoder, patchSubscriptionService, requestIdView);
+            }
+        }
+    }
+
+    /**
      * Notify patch subscribers with the whole value as a full {@code ADD_ITEM}, used both for the initial
      * baseline of a first insert (no prior value to diff against) and as the fallback when a valid merge
      * patch could not be computed. In either case sending the whole value - rather than nothing - keeps the
@@ -1453,6 +1513,21 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
 
         var fullValueLength = encoder.encodeEntryUpdated(key, value, patchEntryUpdateResult, egressBuffer);
+        patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, fullValueLength);
+    }
+
+    /**
+     * Allocation-free variant of {@link #notifyPatchSubscriberWithFullValue} that echoes the requestId
+     * straight from {@code requestIdView} rather than off the result's String.
+     */
+    private <VT extends Reusable> void notifyPatchSubscriberWithFullValue(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> patchSubscriptionService, DirectBuffer requestIdView) {
+        patchEntryUpdateResult.clear();
+        // requestId is echoed from requestIdView by the encode, not stamped onto the result.
+        patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
+        patchEntryUpdateResult.getEntryKey().copyFrom(key);
+        patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
+
+        var fullValueLength = encoder.encodeEntryUpdated(key, value, patchEntryUpdateResult, requestIdView, egressBuffer);
         patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, fullValueLength);
     }
 

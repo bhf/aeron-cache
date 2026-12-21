@@ -8,6 +8,7 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.types.ReusableString;
+import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.apache.logging.log4j.util.Strings;
 
@@ -107,6 +108,18 @@ public class ReusableStringCountersCacheResponseEncoder implements CountersCache
     }
 
     @Override
+    public int encodeAddCacheEntryResult(ReusableString cacheId, ReusableString key, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        entryCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        entryCreatedEncoder
+                .status(getOperationStatus(addCacheEntryResult.getStatus()))
+                .cacheId(cacheId.value())
+                .putRequestId(requestIdView, 0, requestIdView.capacity())
+                .counterId(key.value());
+
+        return entryCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> int encodeEntryUpdated(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, MutableDirectBuffer egressBuffer) {
         entryUpdateEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryUpdateEncoder.value((Long) value.value());
@@ -114,6 +127,18 @@ public class ReusableStringCountersCacheResponseEncoder implements CountersCache
         entryUpdateEncoder.cacheId(addCacheEntryResult.getCacheId().value())
                 .key(key.value())
                 .requestId(addCacheEntryResult.getRequestId());
+
+        return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
+    }
+
+    @Override
+    public <VT extends Reusable> int encodeEntryUpdated(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        entryUpdateEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        entryUpdateEncoder.value((Long) value.value());
+        entryUpdateEncoder.eventType(UpdateEventType.ADD_ITEM);
+        entryUpdateEncoder.cacheId(addCacheEntryResult.getCacheId().value())
+                .key(key.value())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
     }

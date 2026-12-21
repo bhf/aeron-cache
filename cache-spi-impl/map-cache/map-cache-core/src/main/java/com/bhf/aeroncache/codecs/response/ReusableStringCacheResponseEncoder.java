@@ -7,6 +7,7 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.types.ReusableString;
+import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.apache.logging.log4j.util.Strings;
 
@@ -67,13 +68,35 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
     }
 
     @Override
+    public int encodeAddCacheEntryResult(ReusableString cacheId, ReusableString key, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        entryCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        entryCreatedEncoder
+                .status(getOperationStatus(addCacheEntryResult.getStatus()))
+                .cacheId(cacheId.value())
+                .key(key.value())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
+
+        return entryCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> int encodeEntryUpdated(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, MutableDirectBuffer egressBuffer) {
         return encodeEntryUpdate(key, value, addCacheEntryResult, UpdateEventType.ADD_ITEM, egressBuffer);
     }
 
     @Override
+    public <VT extends Reusable> int encodeEntryUpdated(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        return encodeEntryUpdate(key, value, addCacheEntryResult, UpdateEventType.ADD_ITEM, requestIdView, egressBuffer);
+    }
+
+    @Override
     public <VT extends Reusable> int encodeEntryPatched(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, MutableDirectBuffer egressBuffer) {
         return encodeEntryUpdate(key, value, addCacheEntryResult, UpdateEventType.PATCH_ITEM, egressBuffer);
+    }
+
+    @Override
+    public <VT extends Reusable> int encodeEntryPatched(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        return encodeEntryUpdate(key, value, addCacheEntryResult, UpdateEventType.PATCH_ITEM, requestIdView, egressBuffer);
     }
 
     private <VT extends Reusable> int encodeEntryUpdate(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, UpdateEventType eventType, MutableDirectBuffer egressBuffer) {
@@ -83,6 +106,17 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
                 .key(key.value())
                 .value(value.value().toString())
                 .requestId(addCacheEntryResult.getRequestId());
+
+        return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
+    }
+
+    private <VT extends Reusable> int encodeEntryUpdate(ReusableString key, VT value, AddCacheEntryResult<ReusableString, ReusableString> addCacheEntryResult, UpdateEventType eventType, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        entryUpdateEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        entryUpdateEncoder.eventType(eventType);
+        entryUpdateEncoder.cacheId((String) addCacheEntryResult.getCacheId().value())
+                .key(key.value())
+                .value(value.value().toString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
     }
