@@ -99,7 +99,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
 
     @Override
     public AddCacheEntryResult<I, K> add(K key, V value) {
-        addCacheEntryResult.clear();
+        addCacheEntryResult.clearReusableFields();
         addCacheEntryResult.getEntryKey().copyFrom(key);
         putPooled(key, value);
         addCacheEntryResult.setEntryAdded(true);
@@ -157,7 +157,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
 
     @Override
     public GetCacheEntryResult<I, K, V> get(K key) {
-        getCacheEntryResult.clear();
+        getCacheEntryResult.clearReusableFields();
         getCacheEntryResult.getEntryKey().copyFrom(key);
 
         PooledMapEntry<K, V> entry = cache.get(key);
@@ -174,7 +174,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
 
     @Override
     public PatchValueResult<I, K, V> patchValue(K key, V patch) {
-        patchValueResult.clear();
+        patchValueResult.clearReusableFields();
         patchValueResult.getEntryKey().copyFrom(key);
 
         PooledMapEntry<K, V> entry = cache.get(key);
@@ -204,7 +204,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
 
     @Override
     public RemoveCacheEntryResult<I, K> remove(K key) {
-        removeCacheEntryResult.clear();
+        removeCacheEntryResult.clearReusableFields();
         removeCacheEntryResult.getKey().copyFrom(key);
         PooledMapEntry<K, V> entry = cache.remove(key);
         boolean removed = entry != null;
@@ -224,7 +224,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
 
     @Override
     public ClearCacheResult<I> clearEntries() {
-        clearCacheResult.clear();
+        clearCacheResult.clearReusableFields();
         for (PooledMapEntry<K, V> entry : cache.values()) {
             recycleEntry(entry);
         }
