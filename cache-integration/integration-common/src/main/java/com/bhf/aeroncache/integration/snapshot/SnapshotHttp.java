@@ -16,6 +16,7 @@ public final class SnapshotHttp {
 
     private static final String CACHE_API = "/api/v1/cache/";
     private static final String COUNTERS_API = "/api/v1/counters/";
+    private static final String NEAR_CACHE_API = "/api/v1/near/cache/";
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -88,6 +89,26 @@ public final class SnapshotHttp {
         }
         var json = new JSONObject(res.body());
         return json.has("value") ? json.getLong("value") : null;
+    }
+
+    /**
+     * Prime (warm) the near cache for a cache up front. This opens a whole-cache subscription to the
+     * cluster and replays its snapshot into the local copy, so it drives the cluster's subscription
+     * metrics (subscribe + the per-entry update publishes of the hydration).
+     */
+    public void primeNearCache(String cacheId) {
+        var res = send(HttpRequest.newBuilder(URI.create(base + NEAR_CACHE_API + cacheId))
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.noBody()));
+        expect2xx("prime near cache " + cacheId, res);
+    }
+
+    /** Stop near caching a cache, dropping its cluster subscription. */
+    public void stopNearCache(String cacheId) {
+        var res = send(HttpRequest.newBuilder(URI.create(base + NEAR_CACHE_API + cacheId))
+                .header("Accept", "application/json")
+                .DELETE());
+        expect2xx("stop near cache " + cacheId, res);
     }
 
     /** Seed every cache and entry of the fixture, including counter caches. */

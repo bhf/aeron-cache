@@ -35,7 +35,7 @@ import java.util.UUID;
  */
 public final class SnapshotClusterHarness {
 
-    private static final String HOST_ROOT = "/tmp/aeron-cache";
+    static final String HOST_ROOT = "/tmp/aeron-cache";
     private static final String DATA_MOUNT = "/tmp/data";
     private static final String CLUSTER_DIR_IN_DATA = "node0/cluster";
     private static final String JAVA_TOOL_OPTIONS =
@@ -416,7 +416,7 @@ public final class SnapshotClusterHarness {
      *
      * @return the aeron directory (parent of {@code cnc.dat}), or null if not found.
      */
-    private static String discoverAeronDir(GenericContainer<?> node) {
+    static String discoverAeronDir(GenericContainer<?> node) {
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         while (System.nanoTime() < deadline) {
             try {
@@ -648,7 +648,7 @@ public final class SnapshotClusterHarness {
         }
     }
 
-    private static GenericContainer<?> clusterNode(Network network, String hostPath) {
+    static GenericContainer<?> clusterNode(Network network, String hostPath) {
         return TestContainersEnvironmentFactory.getSingleNodeClusterContainer(network, hostPath)
                 .waitingFor(Wait.forLogMessage(".*Launching AeronCache Cluster Node.*", 1)
                         .withStartupTimeout(Duration.ofMinutes(2)));
@@ -659,7 +659,7 @@ public final class SnapshotClusterHarness {
      * is reachable at {@code node0:7080} and can see the running node's aeron dir under
      * {@code /dev/shm}; it mounts the same data dir and is pointed at the absolute cluster folder.
      */
-    private static GenericContainer<?> clustertoolsSidecar(GenericContainer<?> node) {
+    static GenericContainer<?> clustertoolsSidecar(GenericContainer<?> node) {
         String ref = "container:" + node.getContainerId();
         return IntegrationCoverage.instrument(new GenericContainer<>(TestContainersEnvironmentFactory.getImageName("aeroncache-http-clustertools"))
                 .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
@@ -675,9 +675,14 @@ public final class SnapshotClusterHarness {
     }
 
     private static GenericContainer<?> httpInterface(Network network) {
+        return httpInterface(network, false);
+    }
+
+    static GenericContainer<?> httpInterface(Network network, boolean nearCacheEnabled) {
         // The HTTP interface runs in its own network namespace (its own loopback), so the coverage
         // agent's fixed port never clashes with the node/sidecar pair that share node0's namespace.
-        return IntegrationCoverage.instrument(TestContainersEnvironmentFactory.getClusteredHTTPContainer(1, network));
+        return IntegrationCoverage.instrument(
+                TestContainersEnvironmentFactory.getClusteredHTTPContainer(1, network, nearCacheEnabled));
     }
 
     private static String nodeHostPath(GenericContainer<?> node) {
@@ -694,7 +699,7 @@ public final class SnapshotClusterHarness {
      * throws) when coverage is off or the container is not running, so this is safe to call
      * unconditionally and must run before the containers are stopped.
      */
-    private static void dumpCoverage(GenericContainer<?>... containers) {
+    static void dumpCoverage(GenericContainer<?>... containers) {
         for (GenericContainer<?> container : containers) {
             IntegrationCoverage.dump(container);
         }
@@ -774,7 +779,7 @@ public final class SnapshotClusterHarness {
     }
 
     /** Best-effort recursive delete of a harness host directory; failures are non-fatal. */
-    private static void deleteRecursively(Path dir) {
+    static void deleteRecursively(Path dir) {
         if (!Files.exists(dir)) {
             return;
         }

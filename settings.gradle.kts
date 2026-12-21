@@ -47,6 +47,7 @@ include("cache-integration:clustered:snapshot-restore-tests")
 include("cache-integration:clustered:recording-purge-tests")
 include("cache-integration:clustered:scheduled-snapshot-tests")
 include("cache-integration:clustered:gateway-clustertools-tests")
+include("cache-integration:clustered:aeron-counter-metrics-tests")
 
 include("cache-integration:ephemeral:core-integration-tests")
 include("cache-integration:ephemeral:dynamic-integration-tests")

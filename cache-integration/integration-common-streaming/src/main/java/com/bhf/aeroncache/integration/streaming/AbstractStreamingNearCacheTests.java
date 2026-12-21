@@ -466,6 +466,95 @@ public abstract class AbstractStreamingNearCacheTests {
         MatcherAssert.assertThat(warmListedAfter, Matchers.is(warmListed - 1));
     }
 
+    @Test
+    @DisplayName("Active subscription and near-subscriber gauges on /prometheus reflect a live whole-cache subscription")
+    @HappyPath
+    void shouldExposeActiveSubscriptionGaugesForLiveSubscription(BackendTestResource backend) {
+        // Arrange: a seeded source cache, primed warm so a subsequent subscription rides the near cache.
+        var cacheId = getCacheId() + "-sub-gauge";
+        CacheTestUtils.createCache(cacheId, backend, httpEndpoints);
+        CacheTestUtils.addItem(cacheId, "Key1", "Value1", backend, httpEndpoints);
+        primeAndAwaitWarm(backend, cacheId);
+
+        // Act: open a long-lived whole-cache hydrating subscription. The large event count means the
+        // collect future never completes, so the subscription stays open while we read the gauges.
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        var held = streamingHelper.getEventsWithHydration(backend, cacheId, Integer.MAX_VALUE, ready);
+        Awaitility.await().atMost(AWAIT_SECONDS, TimeUnit.SECONDS).until(ready::isDone);
+
+        // Assert: while the subscription is live, the domain's active subscription and subscriber gauges and
+        // the near subscriber gauge each count it. Polling absorbs the gauge sampling at scrape time.
+        try {
+            Awaitility.await().atMost(AWAIT_SECONDS, TimeUnit.SECONDS).untilAsserted(() -> {
+                MatcherAssert.assertThat("held subscription should still be open",
+                        held.isDone(), Matchers.is(false));
+                MatcherAssert.assertThat(gauge(backend, "aeroncache_subscriptions_active",
+                        Map.of("domain", "cache", "type", "whole")), Matchers.greaterThanOrEqualTo(1.0));
+                MatcherAssert.assertThat(gauge(backend, "aeroncache_subscribers_active",
+                        Map.of("domain", "cache")), Matchers.greaterThanOrEqualTo(1.0));
+                MatcherAssert.assertThat(gauge(backend, "aeroncache_near_subscribers",
+                        Map.of("domain", "cache", "type", "whole")), Matchers.greaterThanOrEqualTo(1.0));
+            });
+        } finally {
+            stopNearCache(backend, cacheId);
+        }
+    }
+
+    @Test
+    @DisplayName("Near patch-subscriber gauge on /prometheus reflects a live PATCH-mode subscription")
+    @HappyPath
+    void shouldExposeNearPatchSubscribersGaugeForLivePatchSubscription(BackendTestResource backend) {
+        // Arrange: a seeded source cache with a JSON value, primed warm so the patch subscription is served
+        // by the near cache (a patch subscriber only exists against a warm copy).
+        var cacheId = getCacheId() + "-patch-gauge";
+        CacheTestUtils.createCache(cacheId, backend, httpEndpoints);
+        CacheTestUtils.addItem(cacheId, "Key1", "{\"v\":1}", backend, httpEndpoints);
+        primeAndAwaitWarm(backend, cacheId);
+
+        // Act: open a long-lived PATCH-mode hydrating subscription, held open as above.
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        var held = streamingHelper.getPatchEventsWithHydration(backend, cacheId, Integer.MAX_VALUE, ready);
+        Awaitility.await().atMost(AWAIT_SECONDS, TimeUnit.SECONDS).until(ready::isDone);
+
+        // Assert: while the PATCH subscription is live, the near patch-subscriber gauge counts it.
+        try {
+            Awaitility.await().atMost(AWAIT_SECONDS, TimeUnit.SECONDS).untilAsserted(() -> {
+                MatcherAssert.assertThat("held subscription should still be open",
+                        held.isDone(), Matchers.is(false));
+                MatcherAssert.assertThat(gauge(backend, "aeroncache_near_patch_subscribers",
+                        Map.of("domain", "cache")), Matchers.greaterThanOrEqualTo(1.0));
+            });
+        } finally {
+            stopNearCache(backend, cacheId);
+        }
+    }
+
+    /** Prime (warm) the near cache for a cache up front and wait until it is listed warm. */
+    private void primeAndAwaitWarm(BackendTestResource backend, String cacheId) {
+        RestAssured.given().port(managementPort(backend)).baseUri(managementBaseUri(backend))
+                .accept(ContentType.JSON)
+                .when().post(NEAR_CACHE_PREFIX + cacheId)
+                .then().assertThat().statusCode(200);
+        Awaitility.await().atMost(AWAIT_SECONDS, TimeUnit.SECONDS).untilAsserted(() ->
+                RestAssured.given().port(managementPort(backend)).baseUri(managementBaseUri(backend))
+                        .accept(ContentType.JSON)
+                        .when().get(NEAR_CACHES_ENDPOINT)
+                        .then().assertThat().statusCode(200)
+                        .body("cacheId", Matchers.hasItem(cacheId)));
+    }
+
+    private void stopNearCache(BackendTestResource backend, String cacheId) {
+        RestAssured.given().port(managementPort(backend)).baseUri(managementBaseUri(backend))
+                .accept(ContentType.JSON)
+                .when().delete(NEAR_CACHE_PREFIX + cacheId)
+                .then().assertThat().statusCode(200);
+    }
+
+    /** Sum the samples of a Micrometer gauge on the streaming interface's {@code /prometheus} by label subset. */
+    private double gauge(BackendTestResource backend, String name, Map<String, String> labels) {
+        return PrometheusMetrics.sampleValue(managementBaseUri(backend), managementPort(backend), name, labels);
+    }
+
     private int warmCacheCount(BackendTestResource backend) {
         return RestAssured.given().port(managementPort(backend)).baseUri(managementBaseUri(backend))
                 .accept(ContentType.JSON)
