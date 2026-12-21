@@ -49,10 +49,6 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
         length = 0;
     }
 
-    // ------------------------------------------------------------------
-    // Owning copies
-    // ------------------------------------------------------------------
-
     /**
      * Copy {@code srcLength} bytes from {@code src} into this instance's owned buffer, entering owning
      * mode. The source may safely be reused afterwards.
@@ -109,10 +105,6 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
         copyFrom(source.toString());
     }
 
-    // ------------------------------------------------------------------
-    // Zero-copy view
-    // ------------------------------------------------------------------
-
     /**
      * Point this instance at a region of an external buffer without copying (view mode). The instance
      * is only valid while that buffer is unchanged, so a view must never be stored in the cache.
@@ -126,10 +118,6 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
     public void wrap(DirectBuffer buffer) {
         wrap(buffer, 0, buffer.capacity());
     }
-
-    // ------------------------------------------------------------------
-    // Accessors
-    // ------------------------------------------------------------------
 
     /** The buffer holding the active bytes. Pair with {@link #byteOffset()} and {@link #length()}. */
     public DirectBuffer buffer() {
@@ -182,10 +170,6 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
     public String toString() {
         return asString();
     }
-
-    // ------------------------------------------------------------------
-    // Identity over the active byte range
-    // ------------------------------------------------------------------
 
     @Override
     public boolean equals(Object obj) {
