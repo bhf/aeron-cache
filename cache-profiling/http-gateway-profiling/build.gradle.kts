@@ -65,6 +65,7 @@ tasks.test {
         "profile.valueSizeBytes",
         "profile.mutationsPerSecond",
         "profile.readRatio",
+        "profile.clientCount",
         "aeron.cache.term.length"
     ).forEach { prop -> profileProp(prop)?.let { systemProperty(prop, it) } }
 

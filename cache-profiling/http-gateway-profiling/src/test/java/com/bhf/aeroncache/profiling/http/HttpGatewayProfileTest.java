@@ -49,6 +49,10 @@ class HttpGatewayProfileTest {
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
         var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
+        // How many independent client connections drive the load. The aggregate request rate above is split
+        // evenly across them (not multiplied), so this isolates the cost of client/connection count at a fixed
+        // total load. Default 1 keeps the historical single-client behaviour.
+        var clientCount = ProfileProps.intProp("profile.clientCount", 1);
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so the shared external media driver and the "
@@ -75,9 +79,10 @@ class HttpGatewayProfileTest {
             gateway = GatewayLauncher.launch(GATEWAY_MAIN, GATEWAY_PORT, gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
-            driver = new HttpLoadDriver().connect("http://localhost:" + GATEWAY_PORT);
+            driver = new HttpLoadDriver().connect("http://localhost:" + GATEWAY_PORT, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
             driver.setupCaches(cacheCount);
+            log.info("Driving HTTP load with {} client(s)", clientCount);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
             driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
@@ -86,7 +91,8 @@ class HttpGatewayProfileTest {
             driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
             profiler.stop(gateway.pid());
 
-            new ProfileReport("http", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString())
+            new ProfileReport("http", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
+                    java.util.Map.of("clientCount", clientCount))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);

@@ -22,12 +22,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * A lean, profiling-tuned bidi websocket load driver: it stands up a set of caches with patch subscriptions
  * and then drives a steady stream of single-key writes so the gateway continuously encodes commands, streams
  * updates and regenerates near-cache patches. Unlike the soak client it keeps no expectation model and does
  * not verify correctness - it only generates representative load. It runs entirely in the (unprofiled)
  * orchestrator, so its own cost never enters the gateway's profile.
+ * <p>
+ * It can drive {@code clientCount} independent websocket connections. Each is a full bidi client: it opens a
+ * patch subscription on every cache and shares the write load, so every write fans out to all {@code N}
+ * subscribed connections. The target rate is the aggregate across all connections (writes are round-robined),
+ * so raising the client count isolates the cost of connection/fan-out count at a fixed total write load.
  */
 final class BidiLoadDriver implements AutoCloseable {
 
@@ -35,106 +42,75 @@ final class BidiLoadDriver implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long IDLE_PARK_NANOS = 200_000_000L;
 
-    // Only populated while capturing is on (warm-up), so nothing accumulates during the steady load.
-    private final Map<String, String> commandResponses = new ConcurrentHashMap<>();
-    private final AtomicLong streamUpdates = new AtomicLong();
-    private volatile boolean capturing;
-    private volatile boolean failed;
-
-    private final CompletableFuture<Void> connected = new CompletableFuture<>();
-    private OkHttpClient client;
-    private WebSocket webSocket;
+    private Connection[] connections;
 
     BidiLoadDriver connect(String uri) {
-        client = new OkHttpClient.Builder()
-                .pingInterval(30, TimeUnit.SECONDS)
-                .readTimeout(0, TimeUnit.MILLISECONDS)
-                .build();
-        webSocket = client.newWebSocket(new Request.Builder().url(uri).build(), new WebSocketListener() {
-            @Override
-            public void onOpen(WebSocket ws, Response response) {
-                connected.complete(null);
-            }
+        return connect(uri, 1);
+    }
 
-            @Override
-            public void onMessage(WebSocket ws, String text) {
-                dispatch(text);
-            }
-
-            @Override
-            public void onFailure(WebSocket ws, Throwable t, Response response) {
-                failed = true;
-                if (!connected.isDone()) {
-                    connected.completeExceptionally(t);
-                }
-                log.warn("Load driver socket failure", t);
-            }
-        });
-        try {
-            connected.get(30, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            throw new IllegalStateException("Could not connect bidi load driver to " + uri, e);
+    BidiLoadDriver connect(String uri, int clientCount) {
+        var count = Math.max(1, clientCount);
+        connections = new Connection[count];
+        for (int i = 0; i < count; i++) {
+            connections[i] = new Connection(uri, i);
         }
         return this;
     }
 
     /**
-     * Round-trip a create/delete until the backend answers, so the timed capture starts against a ready
-     * gateway. Mirrors the soak harness's connection warm-up.
+     * Round-trip a create/delete on the first connection until the backend answers, so the timed capture starts
+     * against a ready gateway. Mirrors the soak harness's connection warm-up.
      */
     void warmUp(long timeoutSeconds) {
-        capturing = true;
-        var warmupCache = "__bidi_profile_warmup__";
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        while (System.nanoTime() < deadline) {
-            var corr = "warmup-" + System.nanoTime();
-            command(WsOp.CREATE_CACHE, corr, warmupCache, null, null);
-            var status = awaitResponse(corr, 2);
-            if ("SUCCESS".equals(status) || "CACHE_EXISTS".equals(status)) {
-                command(WsOp.DELETE_CACHE, "warmup-del-" + System.nanoTime(), warmupCache, null, null);
-                capturing = false;
-                commandResponses.clear();
-                log.info("Bidi gateway ready after warm-up");
-                return;
-            }
-            LockSupport.parkNanos(IDLE_PARK_NANOS);
-        }
-        capturing = false;
-        throw new IllegalStateException("Bidi gateway not ready within " + timeoutSeconds + "s");
+        connections[0].warmUp(timeoutSeconds);
     }
 
-    /** Create {@code cacheCount} caches and open a whole-cache patch subscription on each. */
+    /**
+     * Create {@code cacheCount} caches once, then open a whole-cache patch subscription on each cache from every
+     * connection, so each write fans out to all connections.
+     */
     void setupCaches(int cacheCount) {
+        var creator = connections[0];
         for (int i = 0; i < cacheCount; i++) {
-            var cacheId = cacheId(i);
-            command(WsOp.CREATE_CACHE, "create-" + i, cacheId, null, null);
-            subscribePatch("sub-" + i, cacheId);
+            creator.command(WsOp.CREATE_CACHE, "create-" + i, cacheId(i), null, null);
+        }
+        for (var connection : connections) {
+            for (int i = 0; i < cacheCount; i++) {
+                connection.subscribePatch("sub-" + connection.index + "-" + i, cacheId(i));
+            }
         }
     }
 
     /**
      * Drive single-key writes across the caches for {@code seconds} at {@code ratePerSecond} (<= 0 means
      * unbounded), cycling keys within {@code keySpace} and sending {@code valueSizeBytes}-sized values, so the
-     * gateway continuously streams updates and regenerates near-cache patches. A steady, paced rate keeps the
-     * gateway off its saturation point so the profile reflects real work, not websocket backpressure. Returns
-     * the number of writes issued.
+     * gateway continuously streams updates and regenerates near-cache patches. Writes are round-robined across the
+     * connections so {@code ratePerSecond} is the aggregate target. A steady, paced rate keeps the gateway off its
+     * saturation point so the profile reflects real work, not websocket backpressure. Returns the number of writes
+     * issued.
      */
     long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond) {
         var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
         var start = System.nanoTime();
         var deadline = start + TimeUnit.SECONDS.toNanos(seconds);
-        var updatesAtStart = streamUpdates.get();
+        var updatesAtStart = new long[connections.length];
+        for (int i = 0; i < connections.length; i++) {
+            updatesAtStart[i] = connections[i].streamUpdates.get();
+        }
         long next = start;
         long writes = 0;
         while (System.nanoTime() < deadline) {
+            var connection = connections[(int) (writes % connections.length)];
             var cacheId = cacheId((int) (writes % cacheCount));
             var key = "k" + (writes % keySpace);
             // A changing value each write so every overwrite is a real merge-patch (a constant value would be a
             // no-op patch and stream nothing after the first baseline), keeping the near-cache patch path hot.
-            command(WsOp.ADD_CACHE_ENTRY, "w" + writes, cacheId, key, value(valueSizeBytes, writes));
+            connection.command(WsOp.ADD_CACHE_ENTRY, "w" + writes, cacheId, key, value(valueSizeBytes, writes));
             writes++;
-            if (failed) {
-                throw new IllegalStateException("Load driver socket failed during drive");
+            for (var c : connections) {
+                if (c.failed) {
+                    throw new IllegalStateException("Load driver socket " + c.index + " failed during drive");
+                }
             }
             if (intervalNanos > 0) {
                 next += intervalNanos;
@@ -144,80 +120,35 @@ final class BidiLoadDriver implements AutoCloseable {
                 }
             }
         }
-        log.info("Drove {} writes in {}s ({}/s target); {} stream updates observed",
-                writes, seconds, ratePerSecond, streamUpdates.get() - updatesAtStart);
+        long totalUpdates = 0;
+        for (int i = 0; i < connections.length; i++) {
+            totalUpdates += connections[i].streamUpdates.get() - updatesAtStart[i];
+        }
+        log.info("Drove {} writes in {}s ({}/s target) across {} connections; {} stream updates observed",
+                writes, seconds, ratePerSecond, connections.length, totalUpdates);
         return writes;
     }
 
-    private void command(WsOp op, String correlationId, String cacheId, String key, String value) {
-        var frame = MAPPER.createObjectNode();
-        frame.put("type", BidiClientMessage.COMMAND);
-        frame.put("op", op.name());
-        frame.put("correlationId", correlationId);
-        if (cacheId != null) {
-            frame.put("cacheId", cacheId);
-        }
-        if (key != null) {
-            frame.put("key", key);
-        }
-        if (value != null) {
-            frame.put("value", value);
-        }
-        frame.put("ttl", 0L);
-        frame.put("counterValue", 0L);
-        webSocket.send(frame.toString());
-    }
-
-    private void subscribePatch(String correlationId, String cacheId) {
-        var frame = MAPPER.createObjectNode();
-        frame.put("type", BidiClientMessage.SUBSCRIBE);
-        frame.put("correlationId", correlationId);
-        frame.put("counters", false);
-        frame.put("sendSnapshot", false);
-        ArrayNode caches = frame.putArray("caches");
-        ObjectNode selector = caches.addObject();
-        selector.put("cacheId", cacheId);
-        selector.put("mode", "PATCH");
-        webSocket.send(frame.toString());
-    }
-
-    private String awaitResponse(String correlationId, long withinSeconds) {
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(withinSeconds);
-        while (System.nanoTime() < deadline) {
-            var status = commandResponses.remove(correlationId);
-            if (status != null) {
-                return status;
-            }
-            LockSupport.parkNanos(10_000_000L);
-        }
-        return null;
-    }
-
-    private void dispatch(String text) {
-        final JsonNode node;
-        try {
-            node = MAPPER.readTree(text);
-        } catch (Exception e) {
+    /**
+     * Fail if any connection received no stream updates at all while writes were being driven. A silent
+     * connection means it never actually subscribed (or its socket dropped), which would otherwise pass as a
+     * deceptively cheap profile. Mirrors the one-directional streaming harness's fan-out health check.
+     */
+    void assertFanOutHealthy(long totalWrites) {
+        if (totalWrites <= 0) {
             return;
         }
-        switch (node.path("type").asText("")) {
-            case BidiServerMessage.STREAM_UPDATE -> streamUpdates.incrementAndGet();
-            case BidiServerMessage.COMMAND_RESPONSE -> {
-                if (capturing) {
-                    var corr = node.path("correlationId").asText(null);
-                    if (corr != null) {
-                        commandResponses.put(corr, node.path("status").asText("UNKNOWN"));
-                    }
-                }
-            }
-            default -> {
-                // subscribe acks, entries, errors etc. are not needed by the load driver.
+        long silent = 0;
+        for (var connection : connections) {
+            if (connection.streamUpdates.get() == 0) {
+                silent++;
             }
         }
-    }
-
-    private static String cacheId(int i) {
-        return "profcache-" + i;
+        long finalSilent = silent;
+        assertEquals(0, silent,
+                () -> finalSilent + " of " + connections.length + " bidi connections received no stream updates "
+                        + "while their caches were driven - the fan-out did not reach every subscribed client. "
+                        + "Check the subscriptions and websocket backpressure");
     }
 
     private static String value(int valueSizeBytes, long sequence) {
@@ -227,14 +158,165 @@ final class BidiLoadDriver implements AutoCloseable {
         return "{\"v\":\"" + "x".repeat(valueSizeBytes) + "\",\"n\":" + sequence + "}";
     }
 
+    private static String cacheId(int i) {
+        return "profcache-" + i;
+    }
+
     @Override
     public void close() {
-        if (webSocket != null) {
-            webSocket.close(1000, "profiling complete");
+        if (connections != null) {
+            for (var connection : connections) {
+                if (connection != null) {
+                    connection.close();
+                }
+            }
         }
-        if (client != null) {
-            client.dispatcher().executorService().shutdown();
-            client.connectionPool().evictAll();
+    }
+
+    /** One independent bidi websocket connection: its own socket, client and stream-update tally. */
+    private static final class Connection {
+
+        private final int index;
+        // Only populated while capturing is on (warm-up), so nothing accumulates during the steady load.
+        private final Map<String, String> commandResponses = new ConcurrentHashMap<>();
+        private final AtomicLong streamUpdates = new AtomicLong();
+        private volatile boolean capturing;
+        private volatile boolean failed;
+
+        private final CompletableFuture<Void> connected = new CompletableFuture<>();
+        private final OkHttpClient client;
+        private final WebSocket webSocket;
+
+        private Connection(String uri, int index) {
+            this.index = index;
+            this.client = new OkHttpClient.Builder()
+                    .pingInterval(30, TimeUnit.SECONDS)
+                    .readTimeout(0, TimeUnit.MILLISECONDS)
+                    .build();
+            this.webSocket = client.newWebSocket(new Request.Builder().url(uri).build(), new WebSocketListener() {
+                @Override
+                public void onOpen(WebSocket ws, Response response) {
+                    connected.complete(null);
+                }
+
+                @Override
+                public void onMessage(WebSocket ws, String text) {
+                    dispatch(text);
+                }
+
+                @Override
+                public void onFailure(WebSocket ws, Throwable t, Response response) {
+                    failed = true;
+                    if (!connected.isDone()) {
+                        connected.completeExceptionally(t);
+                    }
+                    log.warn("Load driver socket {} failure", index, t);
+                }
+            });
+            try {
+                connected.get(30, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException("Could not connect bidi load driver connection " + index
+                        + " to " + uri, e);
+            }
+        }
+
+        private void warmUp(long timeoutSeconds) {
+            capturing = true;
+            var warmupCache = "__bidi_profile_warmup__";
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            while (System.nanoTime() < deadline) {
+                var corr = "warmup-" + System.nanoTime();
+                command(WsOp.CREATE_CACHE, corr, warmupCache, null, null);
+                var status = awaitResponse(corr, 2);
+                if ("SUCCESS".equals(status) || "CACHE_EXISTS".equals(status)) {
+                    command(WsOp.DELETE_CACHE, "warmup-del-" + System.nanoTime(), warmupCache, null, null);
+                    capturing = false;
+                    commandResponses.clear();
+                    log.info("Bidi gateway ready after warm-up");
+                    return;
+                }
+                LockSupport.parkNanos(IDLE_PARK_NANOS);
+            }
+            capturing = false;
+            throw new IllegalStateException("Bidi gateway not ready within " + timeoutSeconds + "s");
+        }
+
+        private void command(WsOp op, String correlationId, String cacheId, String key, String value) {
+            var frame = MAPPER.createObjectNode();
+            frame.put("type", BidiClientMessage.COMMAND);
+            frame.put("op", op.name());
+            frame.put("correlationId", correlationId);
+            if (cacheId != null) {
+                frame.put("cacheId", cacheId);
+            }
+            if (key != null) {
+                frame.put("key", key);
+            }
+            if (value != null) {
+                frame.put("value", value);
+            }
+            frame.put("ttl", 0L);
+            frame.put("counterValue", 0L);
+            webSocket.send(frame.toString());
+        }
+
+        private void subscribePatch(String correlationId, String cacheId) {
+            var frame = MAPPER.createObjectNode();
+            frame.put("type", BidiClientMessage.SUBSCRIBE);
+            frame.put("correlationId", correlationId);
+            frame.put("counters", false);
+            frame.put("sendSnapshot", false);
+            ArrayNode caches = frame.putArray("caches");
+            ObjectNode selector = caches.addObject();
+            selector.put("cacheId", cacheId);
+            selector.put("mode", "PATCH");
+            webSocket.send(frame.toString());
+        }
+
+        private String awaitResponse(String correlationId, long withinSeconds) {
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(withinSeconds);
+            while (System.nanoTime() < deadline) {
+                var status = commandResponses.remove(correlationId);
+                if (status != null) {
+                    return status;
+                }
+                LockSupport.parkNanos(10_000_000L);
+            }
+            return null;
+        }
+
+        private void dispatch(String text) {
+            final JsonNode node;
+            try {
+                node = MAPPER.readTree(text);
+            } catch (Exception e) {
+                return;
+            }
+            switch (node.path("type").asText("")) {
+                case BidiServerMessage.STREAM_UPDATE -> streamUpdates.incrementAndGet();
+                case BidiServerMessage.COMMAND_RESPONSE -> {
+                    if (capturing) {
+                        var corr = node.path("correlationId").asText(null);
+                        if (corr != null) {
+                            commandResponses.put(corr, node.path("status").asText("UNKNOWN"));
+                        }
+                    }
+                }
+                default -> {
+                    // subscribe acks, entries, errors etc. are not needed by the load driver.
+                }
+            }
+        }
+
+        private void close() {
+            if (webSocket != null) {
+                webSocket.close(1000, "profiling complete");
+            }
+            if (client != null) {
+                client.dispatcher().executorService().shutdown();
+                client.connectionPool().evictAll();
+            }
         }
     }
 }

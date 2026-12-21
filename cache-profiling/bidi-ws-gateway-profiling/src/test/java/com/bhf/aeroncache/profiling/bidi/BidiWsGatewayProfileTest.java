@@ -48,6 +48,10 @@ class BidiWsGatewayProfileTest {
         var keySpace = ProfileProps.intProp("profile.keySpace", 256);
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var mutationsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
+        // How many independent bidi websocket clients drive the load. Each subscribes to every cache and shares
+        // the write load, so the aggregate write rate above is split across them (not multiplied) while every
+        // write fans out to all N connections. Default 1 keeps the historical single-client behaviour.
+        var clientCount = ProfileProps.intProp("profile.clientCount", 1);
         // Mirror the gateway's runtime default (dsl-json); pass -Pprofile.bidiJsonImpl=jackson to profile the
         // original streaming-Jackson path for the A/B comparison.
         var bidiJsonImpl = ProfileProps.str("profile.bidiJsonImpl", "dsljson");
@@ -81,19 +85,22 @@ class BidiWsGatewayProfileTest {
             gateway = GatewayLauncher.launch(GATEWAY_MAIN, GATEWAY_PORT, gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
-            driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH);
+            driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
             driver.setupCaches(cacheCount);
+            log.info("Driving bidi-ws load with {} client(s)", clientCount);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long warmupWrites = driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
 
             profiler.start(gateway.pid(), jfr);
-            driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long captureWrites = driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
             profiler.stop(gateway.pid());
 
+            driver.assertFanOutHealthy(warmupWrites + captureWrites);
+
             new ProfileReport("bidi-ws", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    java.util.Map.of("bidiJsonImpl", bidiJsonImpl))
+                    java.util.Map.of("bidiJsonImpl", bidiJsonImpl, "clientCount", clientCount))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);

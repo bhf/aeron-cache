@@ -53,6 +53,11 @@ class AeronGatewayProfileTest {
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
         var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
+        // How many independent binary clients drive the load. They share the gateway's request/response endpoints
+        // (Aeron control-mode=response) but each has its own publication, response subscription and agent thread.
+        // The aggregate request rate above is split across them (not multiplied), so this isolates the cost of
+        // client/connection count at a fixed total load. Default 1 keeps the historical single-client behaviour.
+        var clientCount = ProfileProps.intProp("profile.clientCount", 1);
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so the shared external media driver, the "
@@ -83,8 +88,9 @@ class AeronGatewayProfileTest {
             gateway = GatewayLauncher.launch(GATEWAY_MAIN, GATEWAY_HEALTH_PORT, gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
-            driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS);
+            driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS, clientCount);
             driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS);
+            log.info("Driving aeron load with {} client(s)", clientCount);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
             driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
@@ -93,7 +99,8 @@ class AeronGatewayProfileTest {
             driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
             profiler.stop(gateway.pid());
 
-            new ProfileReport("aeron-gateway", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString())
+            new ProfileReport("aeron-gateway", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
+                    java.util.Map.of("clientCount", clientCount))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);

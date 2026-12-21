@@ -64,6 +64,7 @@ tasks.test {
         "profile.valueSizeBytes",
         "profile.mutationsPerSecond",
         "profile.bidiJsonImpl",
+        "profile.clientCount",
         "aeron.cache.term.length"
     ).forEach { prop -> profileProp(prop)?.let { systemProperty(prop, it) } }
 
