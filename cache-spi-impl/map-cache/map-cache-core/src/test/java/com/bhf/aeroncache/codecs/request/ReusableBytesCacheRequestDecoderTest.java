@@ -171,6 +171,27 @@ class ReusableBytesCacheRequestDecoderTest {
     }
 
     @Test
+    @DisplayName("reusing the decoder across requests does not leak stale cache id bytes")
+    void reuseDoesNotLeakStaleCacheId() {
+        // Arrange - a long cache id first, then a shorter one through the same decoder
+        encoder.encodeAddCacheEntry(REQUEST_ID, rs("a-much-longer-cache-id"), rs(KEY), rs(VALUE), 1L, buffer);
+        var first = new AddCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes(), new ReusableBytes());
+        decoder.decodeAddCacheEntryRequest(buffer, 0, first);
+
+        var buffer2 = new ExpandableArrayBuffer();
+        encoder.encodeAddCacheEntry(REQUEST_ID, rs("c2"), rs(KEY), rs(VALUE), 1L, buffer2);
+        var second = new AddCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes(), new ReusableBytes());
+
+        // Act
+        decoder.decodeAddCacheEntryRequest(buffer2, 0, second);
+
+        // Assert - the second decode's cache id is exactly "c2", with no trailing bytes from the first
+        assertEquals("c2", second.getCacheId().asString());
+        assertEquals(2, ((ReusableBytes) second.getCacheId()).length());
+        assertEquals("a-much-longer-cache-id", first.getCacheId().asString());
+    }
+
+    @Test
     @DisplayName("bulk operations round-trip every operation in order")
     void bulkRoundTrips() {
         // Arrange
