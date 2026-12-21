@@ -47,6 +47,9 @@ public class MapCacheFactory<I extends Reusable, K extends Reusable, V extends R
     }
 
     private static boolean isPoolingEnabled() {
-        return Boolean.parseBoolean(System.getenv(POOLING_ENABLED_ENV_VAR));
+        // TEMPORARY: default pooling on when unset so CI exercises the pooled cache with the bytes
+        // representation. Revert to Boolean.parseBoolean(System.getenv(...)) before shipping.
+        String value = System.getenv(POOLING_ENABLED_ENV_VAR);
+        return value == null || value.isBlank() || Boolean.parseBoolean(value);
     }
 }
