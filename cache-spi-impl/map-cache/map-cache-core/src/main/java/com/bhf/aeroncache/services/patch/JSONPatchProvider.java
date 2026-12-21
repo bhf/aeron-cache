@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.patch;
 
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.PatchValueResult;
 
@@ -17,10 +18,12 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
      */
     @Override
     public <V extends Reusable> boolean applyPatch(V patch, V existingValue){
-        return JsonMergePatch.applyMergePatchChecked(existingValue.value().toString(), patch.value().toString())
+        // Read and write the value as text via the TextValue seam, so the provider works whether the
+        // value is backed by a String (ReusableString) or a byte buffer (ReusableBytes).
+        var existingText = (TextValue) existingValue;
+        return JsonMergePatch.applyMergePatchChecked(existingText.asText(), ((TextValue) patch).asText())
                 .map(mergedJson -> {
-                    existingValue.clear();
-                    existingValue.copyFrom(mergedJson);
+                    existingText.fromText(mergedJson);
                     return true;
                 })
                 .orElse(false);
@@ -48,10 +51,10 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
         mergePatchOut.getEntryKey().copyFrom(key);
 
         MergePatchResult result =
-                JsonMergePatch.computeMergePatch(previousValue.value().toString(), newValue.value().toString());
+                JsonMergePatch.computeMergePatch(((TextValue) previousValue).asText(), ((TextValue) newValue).asText());
         switch (result.kind()) {
             case DELTA -> {
-                mergePatchOut.getEntryValue().copyFrom(result.delta());
+                ((TextValue) mergePatchOut.getEntryValue()).fromText(result.delta());
                 mergePatchOut.setStatus(CacheOperationStatus.SUCCESS);
             }
             case FAILED -> mergePatchOut.setStatus(CacheOperationStatus.ERROR);

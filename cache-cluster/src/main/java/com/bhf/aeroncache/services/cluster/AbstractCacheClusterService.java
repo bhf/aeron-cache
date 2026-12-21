@@ -1173,7 +1173,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         // The read value may be of a different type to the bulk result's (string) value type (e.g. a
         // numeric counter), so marshal it as its string form, exactly as the non-bulk GET path returns it.
         var entryValue = result.getEntryValue();
-        String value = (entryValue != null && entryValue.value() != null) ? String.valueOf(entryValue.value()) : null;
+        String value = (entryValue != null && entryValue.value() != null) ? entryValue.toString() : null;
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getEntryKey(), value);
     }
 

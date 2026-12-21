@@ -14,9 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 class MapCacheFactoryTest {
 
     @Test
-    @DisplayName("returns a plain MapCache when pooling is not enabled (the default)")
-    void returnsMapCacheByDefault() {
-        // Arrange: pooling is off unless AERON_CACHE_POOLING_ENABLED=true in the environment.
+    @DisplayName("returns a PooledMapCache by default (TEMPORARY: pooling defaulted on for CI)")
+    void returnsPooledMapCacheByDefault() {
+        // Arrange: TEMPORARY - pooling is defaulted on unless AERON_CACHE_POOLING_ENABLED is set to a
+        // falsey value. Revert this (and MapCacheFactory#isPoolingEnabled) to assert MapCache by default
+        // before shipping.
         var factory = new MapCacheFactory<ReusableString, ReusableString, ReusableString>();
 
         // Act
@@ -26,6 +28,6 @@ class MapCacheFactoryTest {
                 new ReusableStringCacheEntrySnapshotCodec(new NoOpStreamingHasher<>()));
 
         // Assert
-        assertInstanceOf(MapCache.class, cache);
+        assertInstanceOf(com.bhf.aeroncache.services.cache.pooled.PooledMapCache.class, cache);
     }
 }

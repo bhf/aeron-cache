@@ -2,6 +2,7 @@ package com.bhf.aeroncache.models.results;
 
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.pool.DequeReusableObjectPool;
 import com.bhf.aeroncache.pool.ReusableObjectPool;
 import lombok.Getter;
@@ -130,7 +131,7 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
         var cacheOpResult = acquireResult(operationStatus, requestId, cacheId);
         cacheOpResult.getKey().copyFrom(key);
         if (value != null) {
-            cacheOpResult.getValue().copyFrom(value);
+            ((TextValue) cacheOpResult.getValue()).fromText(value);
         }
         operations.add(cacheOpResult);
     }

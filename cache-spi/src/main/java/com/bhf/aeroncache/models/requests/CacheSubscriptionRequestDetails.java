@@ -3,6 +3,7 @@ package com.bhf.aeroncache.models.requests;
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.pool.DequeReusableObjectPool;
 import com.bhf.aeroncache.pool.ReusableObjectPool;
 import lombok.Getter;
@@ -59,14 +60,14 @@ public class CacheSubscriptionRequestDetails<I extends Reusable, K extends Reusa
      */
     public void addSubscription(final String cacheIdValue, final String keyValue, final SubscriptionMode mode) {
         final I pooledCacheId = cacheIdPool.acquire();
-        pooledCacheId.copyFrom(cacheIdValue);
+        ((TextValue) pooledCacheId).fromText(cacheIdValue);
         cacheId.add(pooledCacheId);
 
         if (keyValue == null || keyValue.isEmpty()) {
             subscriptionKey.add(null);
         } else {
             final K pooledKey = subscriptionKeyPool.acquire();
-            pooledKey.copyFrom(keyValue);
+            ((TextValue) pooledKey).fromText(keyValue);
             subscriptionKey.add(pooledKey);
         }
 
