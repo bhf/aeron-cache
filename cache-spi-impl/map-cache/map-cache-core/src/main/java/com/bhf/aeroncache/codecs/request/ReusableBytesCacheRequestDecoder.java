@@ -11,10 +11,11 @@ import org.agrona.concurrent.UnsafeBuffer;
  * Buffer-backed counterpart to {@link ReusableStringCacheRequestDecoder}.
  *
  * <p>The wire format is unchanged (SBE {@code varStringEncoding} = length-prefixed UTF-8). The
- * difference is purely internal: the hot key/value var-data fields are wrapped zero-copy
- * ({@code wrapKey}/{@code wrapEntryValue}) and their bytes copied straight into the request details'
- * owning {@link ReusableBytes}, rather than first materialising a {@code String}. The low-traffic
- * control fields (cacheId, requestId) continue to go through the String bridge for simplicity.</p>
+ * difference is purely internal: the var-data fields are wrapped zero-copy
+ * ({@code wrapCacheId}/{@code wrapKey}/{@code wrapEntryValue}) and their bytes copied straight into
+ * the request details' owning {@link ReusableBytes}, rather than first materialising a {@code String}.
+ * The requestId still goes through the String bridge on the non-flyweight add decode; the flyweight
+ * {@code decodeAddCacheEntryRequest} overload wraps it zero-copy for echo instead.</p>
  */
 public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<ReusableBytes, ReusableBytes, ReusableBytes> {
 
@@ -40,6 +41,7 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
     private final ReusableBytes reusableValue = new ReusableBytes();
 
     // Zero-copy views onto the inbound buffer's var-data; content is copied out before the next wrap.
+    private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
 
@@ -114,12 +116,13 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
             addCacheEntryRequestDetails.clear();
             addCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
             var ttl = addCacheEntryDecoder.ttl();
-            var cacheId = addCacheEntryDecoder.cacheId();
+            // Wrap the var-data fields zero-copy and copy bytes straight into the owning reusables,
+            // avoiding a String (and its UTF-8 re-encode) for the cacheId and the hot key/value fields.
+            addCacheEntryDecoder.wrapCacheId(cacheIdView);
             var requestID = addCacheEntryDecoder.requestId();
-            // Hot fields: wrap zero-copy and copy bytes straight into the owning reusables.
             addCacheEntryDecoder.wrapKey(keyView);
             addCacheEntryDecoder.wrapEntryValue(valueView);
-            addCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+            addCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
             addCacheEntryRequestDetails.getKey().copyFrom(keyView);
             addCacheEntryRequestDetails.getValue().copyFrom(valueView);
             addCacheEntryRequestDetails.setRequestId(requestID);
@@ -131,14 +134,13 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
             addCacheEntryRequestDetails.clear();
             addCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
             var ttl = addCacheEntryDecoder.ttl();
-            var cacheId = addCacheEntryDecoder.cacheId();
-            // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
-            // This advances the decoder limit identically to requestId(), preserving the read order of
-            // the following key/value var-data fields.
+            // Wrap every var-data field onto a view (zero-copy) instead of decoding it to a String.
+            // Each wrap advances the decoder limit identically to its accessor, preserving read order.
+            addCacheEntryDecoder.wrapCacheId(cacheIdView);
             addCacheEntryDecoder.wrapRequestId(requestIdView);
             addCacheEntryDecoder.wrapKey(keyView);
             addCacheEntryDecoder.wrapEntryValue(valueView);
-            addCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+            addCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
             addCacheEntryRequestDetails.getKey().copyFrom(keyView);
             addCacheEntryRequestDetails.getValue().copyFrom(valueView);
             addCacheEntryRequestDetails.setTtl(ttl);

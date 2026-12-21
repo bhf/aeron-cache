@@ -6,6 +6,7 @@ import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.requests.*;
 import com.bhf.aeroncache.types.ReusableBytes;
 import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 
 public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRequestDecoder<ReusableBytes, ReusableBytes, ReusableLong> {
 
@@ -26,6 +27,9 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     private final DecrementCounterRequestDecoder decrementCounterRequestDecoder = new DecrementCounterRequestDecoder();
     private final SetCounterRequestDecoder setCounterRequestDecoder = new SetCounterRequestDecoder();
     private final GetCounterCacheHashDecoder getCacheHashDecoder = new GetCounterCacheHashDecoder();
+
+    // Zero-copy view onto the inbound buffer's cacheId var-data; content is copied out before the next wrap.
+    private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
 
     @Override
     public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableBytes, ReusableBytes, VT> patchValueRequestDetails) {
@@ -104,11 +108,14 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         addCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var counterValue = addCacheEntryDecoder.initialValue();
         var ttl = addCacheEntryDecoder.ttl();
-        var cacheId = addCacheEntryDecoder.cacheId();
+        // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
+        // avoiding a String (and its UTF-8 re-encode). Wrapped at the same point cacheId() was read,
+        // preserving the read order of the following counterId/requestId var-data fields.
+        addCacheEntryDecoder.wrapCacheId(cacheIdView);
         var key = addCacheEntryDecoder.counterId();
         var requestId = addCacheEntryDecoder.requestId();
 
-        addCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        addCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
         addCacheEntryRequestDetails.getKey().copyFrom(key);
         addCacheEntryRequestDetails.getValue().copyFrom(counterValue);
         addCacheEntryRequestDetails.setTtl(ttl);
@@ -121,13 +128,13 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         addCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var counterValue = addCacheEntryDecoder.initialValue();
         var ttl = addCacheEntryDecoder.ttl();
-        var cacheId = addCacheEntryDecoder.cacheId();
+        // Wrap the cacheId and requestId var-data onto views (zero-copy) instead of decoding to Strings.
+        // Each wrap advances the decoder limit identically to its accessor, preserving read order.
+        addCacheEntryDecoder.wrapCacheId(cacheIdView);
         var key = addCacheEntryDecoder.counterId();
-        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
-        // Called at the same point in the var-data sequence as requestId(), preserving read order.
         addCacheEntryDecoder.wrapRequestId(requestIdView);
 
-        addCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        addCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
         addCacheEntryRequestDetails.getKey().copyFrom(key);
         addCacheEntryRequestDetails.getValue().copyFrom(counterValue);
         addCacheEntryRequestDetails.setTtl(ttl);
