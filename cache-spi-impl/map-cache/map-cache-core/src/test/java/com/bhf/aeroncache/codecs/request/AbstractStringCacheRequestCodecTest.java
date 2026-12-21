@@ -23,12 +23,15 @@ import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.SupplierUtils;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -117,6 +120,32 @@ abstract class AbstractStringCacheRequestCodecTest {
         assertEquals(VALUE, details.getValue().value());
         assertEquals(42L, details.getTtl());
         assertEquals(REQUEST_ID, details.getRequestId());
+    }
+
+    @Test
+    @DisplayName("add cache entry request wraps the request id onto the view while still decoding every other field in order")
+    void addWrapsRequestIdViewAndPreservesFieldOrder() {
+        // Arrange
+        encodeAdd(REQUEST_ID, CACHE_ID, KEY, VALUE, 42L, buffer);
+        var details = new AddCacheEntryRequestDetails<>(new ReusableString(), new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        // Act
+        decoder.decodeAddCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        // Assert - the request id is wrapped zero-copy onto the view rather than materialized as a String
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        // the details' String request id is intentionally left cleared on this allocation-free path
+        assertEquals("", details.getRequestId());
+        // every other var-data field still decodes correctly, proving the wrap preserves read order
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+        assertEquals(VALUE, details.getValue().value());
+        assertEquals(42L, details.getTtl());
     }
 
     @Test
