@@ -14,6 +14,9 @@ import java.util.concurrent.TimeUnit;
  */
 public class ContainerRestartUtils {
 
+    private static final long CLUSTER_RESTART_TIMEOUT_SECONDS = 180;
+    private static final long CONTAINER_STOP_TIMEOUT_SECONDS = 90;
+
     public static void awaitWSReadiness(BackendTestResource backend) {
         String host = backend.getBaseWsUri().replace("ws://", "http://");
         int port = backend.getWsPort();
@@ -116,49 +119,35 @@ public class ContainerRestartUtils {
      * @param backend
      */
     public static void awaitAeronCacheClusterRestart(BackendTestResource backend) {
-        backend.getContainers().clusterContainers().forEach(ContainerRestartUtils::startWithRetry);
-        awaitOnFirstRestartAttempt();
-
-        int clusterNodesLaunched = 0;
-        while (clusterNodesLaunched != BackendTestLauncher.NODES) {
-            int nodesUp = 0;
-
-            for (var container : backend.getContainers().clusterContainers()) {
-                if (container.isRunning()) {
-                    nodesUp++;
-                }
-            }
-            if (nodesUp < BackendTestLauncher.NODES) {
-                System.out.println("Only "+nodesUp+" cache nodes up");
-                backend.getContainers().clusterContainers().forEach(ContainerRestartUtils::startWithRetry);
-            } else {
-                System.out.println("All cache nodes started and running");
-                clusterNodesLaunched = nodesUp;
-            }
-        }
+        awaitClusterNodesRunning(backend, BackendTestLauncher.NODES);
     }
 
     public static void awaitEphemeralAeronCacheClusterRestart(BackendTestResource backend) {
+        awaitClusterNodesRunning(backend, 1);
+    }
+
+    private static void awaitClusterNodesRunning(BackendTestResource backend, int requiredNodes) {
         backend.getContainers().clusterContainers().forEach(ContainerRestartUtils::startWithRetry);
         awaitOnFirstRestartAttempt();
 
-        int clusterNodesLaunched = 0;
-        while (clusterNodesLaunched != 1) {
-            int nodesUp = 0;
-
-            for (var container : backend.getContainers().clusterContainers()) {
-                if (container.isRunning()) {
-                    nodesUp++;
-                }
-            }
-            if (nodesUp < 1) {
-                System.out.println("Only "+nodesUp+" cache nodes up");
-                backend.getContainers().clusterContainers().forEach(ContainerRestartUtils::startWithRetry);
-            } else {
-                System.out.println("All cache nodes started and running");
-                clusterNodesLaunched = nodesUp;
-            }
-        }
+        Awaitility.await("cluster restart: " + requiredNodes + " node(s) running")
+                .atMost(CLUSTER_RESTART_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .pollInterval(1, TimeUnit.SECONDS)
+                .until(() -> {
+                    int nodesUp = 0;
+                    for (var container : backend.getContainers().clusterContainers()) {
+                        if (container.isRunning()) {
+                            nodesUp++;
+                        }
+                    }
+                    if (nodesUp < requiredNodes) {
+                        System.out.println("Only " + nodesUp + " cache nodes up");
+                        backend.getContainers().clusterContainers().forEach(ContainerRestartUtils::startWithRetry);
+                        return false;
+                    }
+                    System.out.println("All cache nodes started and running");
+                    return true;
+                });
     }
 
     private static void awaitOnFirstRestartAttempt() {
@@ -195,61 +184,38 @@ public class ContainerRestartUtils {
     }
 
     public static void stopWebsocketContainer(BackendTestResource backend) {
-        while (backend.getContainers().wsContainer().isRunning()) {
-            backend.getContainers().wsContainer().stop();
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        awaitContainerStopped(backend.getContainers().wsContainer());
     }
 
     public static void stopSSEContainer(BackendTestResource backend) {
-        while (backend.getContainers().sseContainer().isRunning()) {
-            backend.getContainers().sseContainer().stop();
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        awaitContainerStopped(backend.getContainers().sseContainer());
     }
 
     public static void stopClusterContainers(BackendTestResource backend) {
-        var clusterContainers = backend.getContainers().clusterContainers();
-        for (GenericContainer<?> clusterContainer : clusterContainers) {
-            while (clusterContainer.isRunning()) {
-                clusterContainer.stop();
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-            }
+        for (GenericContainer<?> clusterContainer : backend.getContainers().clusterContainers()) {
+            awaitContainerStopped(clusterContainer);
         }
     }
 
     public static void stopHTTPInterface(BackendTestResource backend) {
-        while (backend.getContainers().httpContainer().isRunning()) {
-            backend.getContainers().httpContainer().stop();
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        awaitContainerStopped(backend.getContainers().httpContainer());
     }
 
     public static void stopEphemeralContainers(BackendTestResource backend) {
-        while (backend.getContainers().clusterContainers().get(0).isRunning()) {
-            backend.getContainers().clusterContainers().get(0).stop();
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        awaitContainerStopped(backend.getContainers().clusterContainers().get(0));
+    }
+
+    private static void awaitContainerStopped(GenericContainer<?> container) {
+        Awaitility.await("container stop: " + container.getDockerImageName())
+                .atMost(CONTAINER_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .pollInterval(1, TimeUnit.SECONDS)
+                .until(() -> {
+                    if (container.isRunning()) {
+                        container.stop();
+                        return false;
+                    }
+                    return true;
+                });
     }
 
 

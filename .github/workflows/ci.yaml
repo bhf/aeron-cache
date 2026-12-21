@@ -134,6 +134,9 @@ jobs:
   integration-tests:
     needs: [discover-test-modules, build-images]
     runs-on: ubuntu-latest
+    # Bound each matrix job so a hung test fails fast instead of pinning a runner
+    # until GitHub's 6h job cap. Suites normally finish in ~2-4 min.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

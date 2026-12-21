@@ -4,16 +4,17 @@ import com.bhf.aeroncache.models.Reusable;
 
 public class ReusableString implements Reusable<String> {
 
-    final StringBuilder sb = new StringBuilder();
+    String valueReference;
+    final static String EMPTY_STRING = "";
 
     @Override
     public void clear() {
-        sb.setLength(0);
+        valueReference = EMPTY_STRING;
     }
 
     @Override
     public void copyFrom(String source) {
-        sb.append(source);
+        valueReference = source;
     }
 
     @Override
@@ -22,41 +23,41 @@ public class ReusableString implements Reusable<String> {
     }
 
     public void copyFrom(ReusableString source) {
-        sb.append(source.sb);
+        valueReference = source.valueReference;
     }
 
     public void copyFrom(CharSequence source) {
-        sb.append(source);
+        valueReference = source.toString();
     }
 
     public void copyFrom(StringBuilder source) {
-        sb.append(source);
+        valueReference = source.toString();
     }
 
     @Override
     public String value(){
-        return sb.toString();
+        return valueReference;
     }
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof ReusableString && sb.toString().equals(obj.toString()) ||
-                obj instanceof StringBuilder && sb.toString().equals(obj.toString()) ||
-                obj instanceof String && sb.toString().equals(obj.toString());
+        return obj instanceof ReusableString && valueReference.equals(((ReusableString) obj).valueReference) ||
+                obj instanceof StringBuilder && valueReference.equals(obj.toString()) ||
+                obj instanceof String && valueReference.equals(obj);
     }
 
     @Override
     public String toString() {
-        return sb.toString();
+        return valueReference;
     }
 
     @Override
     public int hashCode() {
-        return sb.toString().hashCode();
+        return valueReference.hashCode();
     }
 
     public void append(char c) {
-        sb.append(c);
+
     }
 
     public static ReusableString build(String value){
