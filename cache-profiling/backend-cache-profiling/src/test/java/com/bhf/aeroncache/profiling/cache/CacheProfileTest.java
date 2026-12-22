@@ -14,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -113,7 +114,8 @@ class CacheProfileTest {
                         driver.totalStreamUpdates(), cacheCount);
             }
 
-            new ProfileReport("backend-cache", backend.label(), warmupSeconds, durationSeconds, cache.pid(), jfr.toString())
+            new ProfileReport("backend-cache", backend.label(), warmupSeconds, durationSeconds, cache.pid(),
+                    jfr.toString(), Map.of("subscriptionMode", subscriptionMode))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);
