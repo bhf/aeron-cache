@@ -19,6 +19,7 @@ public final class AsyncProfilerControl {
     private static final Logger log = LogManager.getLogger(AsyncProfilerControl.class);
 
     private final String asprof;
+    private final String asprofLib;
     private final String allocInterval;
 
     /**
@@ -26,12 +27,37 @@ public final class AsyncProfilerControl {
      * @param allocInterval allocation sampling interval, e.g. {@code 512k}.
      */
     public AsyncProfilerControl(String asprof, String allocInterval) {
+        this(asprof, null, allocInterval);
+    }
+
+    /**
+     * @param asprof        path to the {@code asprof} binary, or {@code null}/blank to disable attach profiling.
+     * @param asprofLib     path to {@code libasyncProfiler.so}, or {@code null}/blank to disable the startup agent.
+     * @param allocInterval allocation sampling interval, e.g. {@code 512k}.
+     */
+    public AsyncProfilerControl(String asprof, String asprofLib, String allocInterval) {
         this.asprof = asprof;
+        this.asprofLib = asprofLib;
         this.allocInterval = allocInterval;
     }
 
     public boolean enabled() {
         return asprof != null && !asprof.isBlank();
+    }
+
+    public boolean agentEnabled() {
+        return asprofLib != null && !asprofLib.isBlank();
+    }
+
+    /**
+     * The {@code -agentpath} JVM argument that starts a combined cpu+alloc capture at JVM init, writing the JFR
+     * to {@code jfr}. Used for the snapshot <em>load</em> profile, whose recovery ({@code onStart} -&gt;
+     * {@code loadSnapshot}) runs before an attach could catch it, so the profiler must be live from the first
+     * instruction. The running session is ended and flushed by {@link #stop} (asprof can stop a session an
+     * agent started), so stopping at the readiness barrier excludes any shutdown-time snapshot work.
+     */
+    public String agentJvmArg(Path jfr) {
+        return "-agentpath:" + asprofLib + "=start,event=cpu,alloc=" + allocInterval + ",jfr,file=" + jfr;
     }
 
     /** Start a combined cpu+alloc capture on {@code pid}, written to {@code jfr} when stopped. */

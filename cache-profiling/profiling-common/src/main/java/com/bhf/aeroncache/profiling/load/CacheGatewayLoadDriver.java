@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.profiling.cache;
+package com.bhf.aeroncache.profiling.load;
 
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * The load generator for the backend-cache profile. It hosts, in the (unprofiled) orchestrator, an SBE
+ * The load generator for the backend-cache profiles. It hosts, in the (unprofiled) orchestrator, an SBE
  * {@link GatewayApplication} and a binary Aeron {@link GatewayClient} that drives a steady read/write mix
  * through the gateway into the backend cache under profile - exactly the path the soaks use. Everything here
  * (the gateway, its agent thread, the binary client) runs in the orchestrator and attaches to the shared
@@ -37,8 +37,11 @@ import java.util.concurrent.locks.LockSupport;
  * The gateway's near cache is deliberately left <em>off</em>: with it on, reads would be served locally and
  * never reach the backend, under-representing the cache's read path. With it off, every read and write round
  * trips to the cache child, which is the component being profiled.
+ * <p>
+ * Shared by the steady-state {@code backend-cache-profiling} harness and the {@code snapshot-profiling}
+ * harness, which reuses the connect/create/write path to seed cache state before snapshotting it.
  */
-final class CacheGatewayLoadDriver implements AutoCloseable {
+public final class CacheGatewayLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(CacheGatewayLoadDriver.class);
 
@@ -65,10 +68,10 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * @param clustered             whether the gateway connects to the cache in clustered (RAFT) mode.
      * @param connectTimeoutSeconds how long to wait for gateway readiness and client connection.
      */
-    CacheGatewayLoadDriver start(String aeronDir, boolean clustered, long connectTimeoutSeconds) {
+    public CacheGatewayLoadDriver start(String aeronDir, boolean clustered, long connectTimeoutSeconds) {
         // Near cache off: force every read/write to reach the backend cache so the profile reflects its work.
         GatewayApplication.start(GATEWAY_HEALTH_PORT, clustered, false);
-        awaitGatewayReady(connectTimeoutSeconds);
+        awaitBackendReady(connectTimeoutSeconds);
 
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
         client = new GatewayClient(aeron, REQUEST_ENDPOINT, REQUEST_STREAM_ID,
@@ -93,8 +96,12 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * Poll the gateway's HTTP readiness endpoint until it reports the backend connected. This is the real
      * startup barrier for the clustered backend: the gateway only becomes ready once it has joined the cluster
      * child, so a create issued before then cannot be silently dropped as not-ready.
+     * <p>
+     * Re-usable after a backend bounce: the gateway's reconnecting cache flips readiness back once a restarted
+     * node recovers, so the snapshot <em>load</em> profile waits on this to confirm {@code loadSnapshot}
+     * finished and the node serves again.
      */
-    private void awaitGatewayReady(long timeoutSeconds) {
+    public void awaitBackendReady(long timeoutSeconds) {
         var url = "http://localhost:" + GATEWAY_HEALTH_PORT + "/readiness/";
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (System.nanoTime() < deadline) {
@@ -123,7 +130,11 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * Creates are re-sent while waiting so a transient drop during backend warm-up does not wedge setup; a
      * repeat create of an existing cache is acknowledged (already-exists), so re-sending is safe.
      */
-    void setupCaches(int cacheCount, long timeoutSeconds) {
+    public void setupCaches(int cacheCount, long timeoutSeconds) {
+        // Re-enable response capture so this is safe to call again after a backend bounce (a repeat create of an
+        // existing cache is acknowledged already-exists), which the snapshot load profile uses as its post-
+        // recovery serves check.
+        listener.capture = true;
         for (int i = 0; i < cacheCount; i++) {
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             var corr = next();
@@ -162,7 +173,7 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * @param patch          {@code true} for patch-mode subscriptions, {@code false} for full-mode.
      * @param timeoutSeconds how long to wait for every subscription to be acknowledged.
      */
-    void subscribeAll(int cacheCount, boolean patch, long timeoutSeconds) {
+    public void subscribeAll(int cacheCount, boolean patch, long timeoutSeconds) {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         for (int i = 0; i < cacheCount; i++) {
             subscribe(cacheId(i), patch);
@@ -199,7 +210,7 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * write-driven load every subscribed cache must receive pushes, so a non-empty result means the backend's
      * subscription dispatch is not reaching the client.
      */
-    List<String> silentCaches(int cacheCount) {
+    public List<String> silentCaches(int cacheCount) {
         var silent = new ArrayList<String>();
         for (int i = 0; i < cacheCount; i++) {
             var count = listener.updatesPerCache.get(cacheId(i));
@@ -211,7 +222,7 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
     }
 
     /** Total streaming updates observed across all subscribed caches. */
-    long totalStreamUpdates() {
+    public long totalStreamUpdates() {
         long total = 0;
         for (var count : listener.updatesPerCache.values()) {
             total += count.get();
@@ -224,7 +235,7 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
      * are reads ({@code getEntry}); the rest are writes ({@code addEntry}) of a changing value so overwrites are
      * real changes. Returns the number of requests issued.
      */
-    long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond, double readRatio) {
+    public long drive(long seconds, int cacheCount, int keySpace, int valueSizeBytes, int ratePerSecond, double readRatio) {
         var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
         var start = System.nanoTime();
         var deadline = start + TimeUnit.SECONDS.toNanos(seconds);
@@ -252,6 +263,37 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
         log.info("Issued {} requests in {}s ({}/s target, readRatio {}); {} responses observed",
                 issued, seconds, ratePerSecond, readRatio, completed.get() - completedAtStart);
         return issued;
+    }
+
+    /**
+     * Write {@code keySpace} distinct keys into every one of {@code cacheCount} caches, blocking until the
+     * whole fill round-trips, so a subsequent snapshot has real state to serialize. Unlike {@link #drive} this
+     * is a one-shot bounded fill (not rate-paced), used to seed the snapshot profiles. Returns the number of
+     * entries written ({@code cacheCount * keySpace}).
+     */
+    public long seedEntries(int cacheCount, int keySpace, int valueSizeBytes, long timeoutSeconds) {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        var target = completed.get() + (long) cacheCount * keySpace;
+        long written = 0;
+        for (int c = 0; c < cacheCount; c++) {
+            var cacheId = cacheId(c);
+            for (int k = 0; k < keySpace; k++) {
+                var value = value(valueSizeBytes, written);
+                var key = "k" + k;
+                offer(() -> client.addEntry(next(), cacheId, key, value, 0L));
+                written++;
+            }
+        }
+        // Wait for the backend to acknowledge the whole fill so the state is in the map before any snapshot.
+        while (completed.get() < target) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("Seed fill did not complete within " + timeoutSeconds
+                        + "s (" + completed.get() + " of " + target + " responses)");
+            }
+            LockSupport.parkNanos(10_000_000L);
+        }
+        log.info("Seeded {} entries ({} caches x {} keys, {}B values)", written, cacheCount, keySpace, valueSizeBytes);
+        return written;
     }
 
     /** Best-effort offer: a few retries absorb transient backpressure without blocking the target rate. */
