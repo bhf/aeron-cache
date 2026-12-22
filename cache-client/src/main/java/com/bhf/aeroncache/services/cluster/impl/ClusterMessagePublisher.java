@@ -12,6 +12,7 @@ import com.bhf.aeroncache.services.cluster.BlockingClusterRequestPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 import org.agrona.ExpandableDirectByteBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.IdleStrategy;
@@ -135,6 +136,53 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
         var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeIncrementCounterRequest(requestId, cacheId, key, amount, ttl, msgBuffer);
         publishToCache(msgBuffer, 0, length);
         log.info("Sent increment counter request on cache {}, key {}, amount {}, with request Id {}", cacheId, key, amount, requestId);
+    }
+
+    /*
+     * Zero-copy forward overloads: encode the cacheId/key/value DirectBuffer views straight through the encoder's
+     * putXxx setters and publish, with no String or UTF-8 re-encode. requestId stays a String (the response key).
+     */
+
+    @Override
+    public void sendCreateCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeCreateCacheRequest(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void addCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
+        var length = cacheRequestEncoder.encodeAddCacheEntry(requestId, cacheId, key, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void patchValue(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value) {
+        var length = cacheRequestEncoder.encodePatchValue(requestId, cacheId, key, value, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void removeCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeRemoveCacheEntry(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void cancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeCancelItemRemoval(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void clearCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeClearCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void deleteCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeDeleteCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
     }
 
     @Override

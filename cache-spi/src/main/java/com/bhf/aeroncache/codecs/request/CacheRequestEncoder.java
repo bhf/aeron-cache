@@ -2,6 +2,7 @@ package com.bhf.aeroncache.codecs.request;
 
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
+import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
 import java.util.ArrayList;
@@ -27,6 +28,45 @@ public interface CacheRequestEncoder<I, K, V> {
     int encodeGetCacheEntries(String requestId, I cacheId, MutableDirectBuffer msgBuffer);
 
     int encodeGetCacheHash(String requestId, I cacheId, MutableDirectBuffer msgBuffer);
+
+    /*
+     * Zero-copy overloads. These mirror the String/typed encode methods above but take the cacheId/key/value
+     * var-data as length-bounded DirectBuffer views (offset 0, length == capacity, e.g. from an SBE decoder's
+     * wrapXxx) and write them straight into the message with the generated SBE putXxx setters. No String is
+     * materialized and no UTF-8 re-encode (getBytes) happens, so an inbound field's bytes travel decoder ->
+     * encoder untouched. requestId stays a String: it is small and is also used as the async response key.
+     *
+     * Default to UnsupportedOperationException so encoders that have not opted in are unaffected; the ones on
+     * an allocation-sensitive forward path override them.
+     */
+
+    default int encodeCreateCacheRequest(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy createCache not supported by this encoder");
+    }
+
+    default int encodeAddCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy addCacheEntry not supported by this encoder");
+    }
+
+    default int encodePatchValue(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy patchValue not supported by this encoder");
+    }
+
+    default int encodeRemoveCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy removeCacheEntry not supported by this encoder");
+    }
+
+    default int encodeCancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy cancelItemRemoval not supported by this encoder");
+    }
+
+    default int encodeClearCache(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy clearCache not supported by this encoder");
+    }
+
+    default int encodeDeleteCache(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy deleteCache not supported by this encoder");
+    }
 
     /**
      * Encode a whole-cache subscription request in {@link SubscriptionMode#FULL} mode. Delegates to the

@@ -3,6 +3,7 @@ package com.bhf.aeroncache.services.cache;
 
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
+import org.agrona.DirectBuffer;
 
 import java.util.List;
 
@@ -84,5 +85,40 @@ public interface CacheRequestPublisher<BI,BK,BV> {
     /** Send a message to set a counter to a given value. */
     default void setCounter(String requestId, BI cacheId, BK key, long value, long ttl) {
         throw new UnsupportedOperationException("Set counter is only supported for counter caches");
+    }
+
+    /*
+     * Zero-copy forward overloads. The cacheId/key/value are passed as length-bounded DirectBuffer views (e.g.
+     * wrapped straight off an inbound SBE message) and forwarded without being turned into BI/BK/BV or re-encoded
+     * to UTF-8. requestId stays a String. Default to UnsupportedOperationException; a publisher on an
+     * allocation-sensitive forward path overrides the ones it supports.
+     */
+
+    default void sendCreateCache(String requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy createCache not supported by this publisher");
+    }
+
+    default void addCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy addCacheEntry not supported by this publisher");
+    }
+
+    default void patchValue(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value) {
+        throw new UnsupportedOperationException("Zero-copy patchValue not supported by this publisher");
+    }
+
+    default void removeCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        throw new UnsupportedOperationException("Zero-copy removeCacheEntry not supported by this publisher");
+    }
+
+    default void cancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        throw new UnsupportedOperationException("Zero-copy cancelItemRemoval not supported by this publisher");
+    }
+
+    default void clearCache(String requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy clearCache not supported by this publisher");
+    }
+
+    default void deleteCache(String requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy deleteCache not supported by this publisher");
     }
 }

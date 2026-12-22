@@ -59,6 +59,7 @@ import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.ManyToOneConcurrentArrayQueue;
+import org.agrona.concurrent.UnsafeBuffer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -109,6 +110,14 @@ public class GatewayIngressAgent implements Agent {
     private final GatewayUnsubscribeDecoder unsubscribeDecoder = new GatewayUnsubscribeDecoder();
     private final GatewayBulkRequestDecoder bulkRequestDecoder = new GatewayBulkRequestDecoder();
     private final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
+
+    // Zero-copy views over the inbound command's cacheId/key/value var-data, wrapped in place instead of
+    // decoding each to a String. Owned by the ingress agent thread and only valid during the synchronous
+    // forward of one command (the cluster publisher copies the bytes out before returning), so they are
+    // never read from the asynchronous response callback, which echoes cacheId/key off the result instead.
+    private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
+    private final UnsafeBuffer keyView = new UnsafeBuffer();
+    private final UnsafeBuffer valueView = new UnsafeBuffer();
 
     // Reused intermediate structures. The ingress agent thread decodes requests (bulkRequestOps); the
     // cluster egress listener thread builds responses (the remaining flyweight lists and the entries map).
@@ -369,9 +378,17 @@ public class GatewayIngressAgent implements Agent {
         final long ttl = commandDecoder.ttl();
         final long counterValue = commandDecoder.counterValue();
         final String correlationId = requestId(commandDecoder.correlationId());
+
+        // Regular-cache writes forward to the cluster with zero-copy views over the inbound cacheId/key/value
+        // and never need them as Strings (the response echoes cacheId/key off the cluster result). They are
+        // handled before the var-data is decoded to Strings, which the remaining read, near-cache and counter
+        // commands below still do.
+        if (handleRegularCacheWrite(responsePublication, msgType, correlationId, ttl)) {
+            return;
+        }
+
         final String cacheId = commandDecoder.cacheId();
         final String key = commandDecoder.key();
-        final String value = commandDecoder.value();
 
         metrics.onRequest(commandRequestType(msgType));
 
@@ -384,12 +401,6 @@ public class GatewayIngressAgent implements Agent {
         }
 
         switch (msgType) {
-            case CREATE_CACHE_MSG_ID -> cacheSubs.sendCreateCache(correlationId, cacheId,
-                    (Consumer<CreateCacheResult>) o -> respondStatus(responsePublication, correlationId, ((CreateCacheResult) o).getStatus(), cacheId));
-            case ADD_CACHE_ENTRY_MSG_ID -> cacheSubs.addCacheEntry(correlationId, cacheId, key, value, ttl,
-                    (Consumer<AddCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((AddCacheEntryResult) o).getStatus(), cacheId, key, null));
-            case PATCH_CACHE_ENTRY_MSG_ID -> cacheSubs.patchValue(correlationId, cacheId, key, value,
-                    (Consumer<PatchValueResult>) o -> respondStatus(responsePublication, correlationId, ((PatchValueResult) o).getStatus(), cacheId, key, null));
             case GET_CACHE_ENTRY_MSG_ID -> {
                 if (cacheNearCache != null) {
                     nearGetEntry(responsePublication, correlationId, cacheNearCache, cacheSubs, cacheId, key);
@@ -398,14 +409,6 @@ public class GatewayIngressAgent implements Agent {
                             (Consumer<GetCacheEntryResult>) o -> respondEntry(responsePublication, correlationId, (GetCacheEntryResult) o));
                 }
             }
-            case CLEAR_CACHE_MSG_ID -> cacheSubs.clearCache(correlationId, cacheId,
-                    (Consumer<ClearCacheResult>) o -> respondStatus(responsePublication, correlationId, ((ClearCacheResult) o).getStatus(), cacheId));
-            case DELETE_CACHE_MSG_ID -> cacheSubs.deleteCache(correlationId, cacheId,
-                    (Consumer<DeleteCacheResult>) o -> respondStatus(responsePublication, correlationId, ((DeleteCacheResult) o).getStatus(), cacheId));
-            case REMOVE_CACHE_ENTRY_MSG_ID -> cacheSubs.removeCacheEntry(correlationId, cacheId, key,
-                    (Consumer<RemoveCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((RemoveCacheEntryResult) o).getStatus(), cacheId, key, null));
-            case CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> cacheSubs.cancelItemRemoval(correlationId, cacheId, key,
-                    (Consumer<CancelItemRemovalResult>) o -> respondStatus(responsePublication, correlationId, ((CancelItemRemovalResult) o).getStatus(), cacheId, key, null));
             case GET_CACHE_ENTRIES_MSG_ID -> {
                 if (cacheNearCache != null) {
                     nearGetEntries(responsePublication, correlationId, cacheNearCache, cacheSubs, cacheId);
@@ -477,6 +480,60 @@ public class GatewayIngressAgent implements Agent {
                 egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Unknown msgType " + msgType);
             }
         }
+    }
+
+    /**
+     * Handle a regular-cache write command (create/add/patch/remove/cancel/clear/delete) without materializing its
+     * cacheId/key/value as Strings: the inbound var-data is wrapped zero-copy and forwarded straight to the cluster,
+     * and the response echoes cacheId/key off the cluster result (populated on egress decode) rather than the
+     * request. Returns {@code false} for any other command, having consumed no var-data, so the caller can decode
+     * the remaining read/near-cache/counter commands as Strings.
+     */
+    private boolean handleRegularCacheWrite(Publication responsePublication, int msgType, String correlationId, long ttl) {
+        switch (msgType) {
+            case CREATE_CACHE_MSG_ID, ADD_CACHE_ENTRY_MSG_ID, PATCH_CACHE_ENTRY_MSG_ID, CLEAR_CACHE_MSG_ID,
+                    DELETE_CACHE_MSG_ID, REMOVE_CACHE_ENTRY_MSG_ID, CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> { }
+            default -> {
+                return false;
+            }
+        }
+
+        // Wrap the var-data in wire order (cacheId, key, value); each wrap advances the decoder limit identically
+        // to the String accessor it replaces. The views are only read during the synchronous forward below.
+        commandDecoder.wrapCacheId(cacheIdView);
+        commandDecoder.wrapKey(keyView);
+        commandDecoder.wrapValue(valueView);
+
+        metrics.onRequest(commandRequestType(msgType));
+
+        if (!clusterConnected) {
+            log.warn("Rejecting gateway command msgType {}: backend cache not connected", msgType);
+            egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
+            return true;
+        }
+
+        switch (msgType) {
+            case CREATE_CACHE_MSG_ID -> cacheSubs.sendCreateCache(correlationId, cacheIdView,
+                    (Consumer<CreateCacheResult>) o -> respondStatus(responsePublication, correlationId, ((CreateCacheResult) o).getStatus(), str(((CreateCacheResult) o).getCacheId())));
+            case ADD_CACHE_ENTRY_MSG_ID -> cacheSubs.addCacheEntry(correlationId, cacheIdView, keyView, valueView, ttl,
+                    (Consumer<AddCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((AddCacheEntryResult) o).getStatus(), str(((AddCacheEntryResult) o).getCacheId()), str(((AddCacheEntryResult) o).getEntryKey()), null));
+            case PATCH_CACHE_ENTRY_MSG_ID -> cacheSubs.patchValue(correlationId, cacheIdView, keyView, valueView,
+                    (Consumer<PatchValueResult>) o -> respondStatus(responsePublication, correlationId, ((PatchValueResult) o).getStatus(), str(((PatchValueResult) o).getCacheId()), str(((PatchValueResult) o).getEntryKey()), null));
+            case CLEAR_CACHE_MSG_ID -> cacheSubs.clearCache(correlationId, cacheIdView,
+                    (Consumer<ClearCacheResult>) o -> respondStatus(responsePublication, correlationId, ((ClearCacheResult) o).getStatus(), str(((ClearCacheResult) o).getCacheId())));
+            case DELETE_CACHE_MSG_ID -> cacheSubs.deleteCache(correlationId, cacheIdView,
+                    (Consumer<DeleteCacheResult>) o -> respondStatus(responsePublication, correlationId, ((DeleteCacheResult) o).getStatus(), str(((DeleteCacheResult) o).getCacheId())));
+            case REMOVE_CACHE_ENTRY_MSG_ID -> cacheSubs.removeCacheEntry(correlationId, cacheIdView, keyView,
+                    (Consumer<RemoveCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((RemoveCacheEntryResult) o).getStatus(), str(((RemoveCacheEntryResult) o).getCacheId()), str(((RemoveCacheEntryResult) o).getKey()), null));
+            case CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> cacheSubs.cancelItemRemoval(correlationId, cacheIdView, keyView,
+                    (Consumer<CancelItemRemovalResult>) o -> respondStatus(responsePublication, correlationId, ((CancelItemRemovalResult) o).getStatus(), str(((CancelItemRemovalResult) o).getCacheId()), str(((CancelItemRemovalResult) o).getKey()), null));
+        }
+        return true;
+    }
+
+    /** Render a reusable result field (cacheId/key) as a String for the echoed response, mirroring the read paths. */
+    private static String str(Reusable field) {
+        return field == null ? null : String.valueOf(field.value());
     }
 
     private static GatewayRequestType commandRequestType(int msgType) {

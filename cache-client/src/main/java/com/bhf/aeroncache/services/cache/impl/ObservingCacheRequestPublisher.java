@@ -10,6 +10,7 @@ import com.bhf.aeroncache.services.cache.CacheResponseHandler;
 import com.bhf.aeroncache.services.cache.ConsumingResponseHandler;
 import com.bhf.aeroncache.types.ReusableString;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -161,6 +162,47 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
     public void patchValue(String requestId, BI cacheId, BK key, BV value, Consumer<PatchValueResult<I, K, V>> c) {
         cacheResponseObservers.patchValue(requestId, cacheId, key, value, c);
         rbPublisher.patchValue(requestId, cacheId, key, value);
+    }
+
+    /*
+     * Zero-copy forward overloads. The observer is keyed only on requestId (the business cacheId/key/value are
+     * ignored by registration), so these register exactly as the String variants do and forward the cacheId/key/
+     * value DirectBuffer views straight to the underlying publisher - no String or UTF-8 re-encode on the request.
+     */
+
+    public void sendCreateCache(String requestId, DirectBuffer cacheId, Consumer<CreateCacheResult<I>> consumer) {
+        cacheResponseObservers.sendCreateCache(requestId, null, consumer);
+        rbPublisher.sendCreateCache(requestId, cacheId);
+    }
+
+    public void addCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.addCacheEntry(requestId, null, null, null, ttl, c);
+        rbPublisher.addCacheEntry(requestId, cacheId, key, value, ttl);
+    }
+
+    public void patchValue(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, Consumer<PatchValueResult<I, K, V>> c) {
+        cacheResponseObservers.patchValue(requestId, null, null, null, c);
+        rbPublisher.patchValue(requestId, cacheId, key, value);
+    }
+
+    public void removeCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, Consumer<RemoveCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.removeCacheEntry(requestId, null, null, c);
+        rbPublisher.removeCacheEntry(requestId, cacheId, key);
+    }
+
+    public void cancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key, Consumer<CancelItemRemovalResult<I, K>> c) {
+        cacheResponseObservers.cancelItemRemoval(requestId, null, null, c);
+        rbPublisher.cancelItemRemoval(requestId, cacheId, key);
+    }
+
+    public void clearCache(String requestId, DirectBuffer cacheId, Consumer<ClearCacheResult<I>> c) {
+        cacheResponseObservers.clearCache(requestId, null, c);
+        rbPublisher.clearCache(requestId, cacheId);
+    }
+
+    public void deleteCache(String requestId, DirectBuffer cacheId, Consumer<DeleteCacheResult<I>> consumer) {
+        cacheResponseObservers.deleteCache(requestId, null, consumer);
+        rbPublisher.deleteCache(requestId, cacheId);
     }
 
     @Override
