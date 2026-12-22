@@ -250,6 +250,40 @@ class ReusableStringCountersCacheResponseCodecTest {
     }
 
     @Test
+    @DisplayName("remove counter response echoes the request id written from the view, with no String on the result")
+    void removeRoundTripsWritingRequestIdFromView() {
+        var result = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeRemoveCacheEntryResult(ReusableString.build(CACHE_ID), ReusableString.build(KEY), result, requestIdView, buffer);
+        var decoded = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeCacheEntryRemoved(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("counter item removal cancelled response echoes the request id written from the view, with no String on the result")
+    void cancelRoundTripsWritingRequestIdFromView() {
+        var result = new CancelItemRemovalResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeItemRemovalCancelled(ReusableString.build(CACHE_ID), ReusableString.build(KEY), result, requestIdView, buffer);
+        var decoded = new CancelItemRemovalResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeItemRemovalCancelled(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
     @DisplayName("counter cache cleared response round-trips cache id, request id and status")
     void clearedRoundTrips() {
         var result = new ClearCacheResult<>(new ReusableString());

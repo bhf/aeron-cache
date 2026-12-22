@@ -154,6 +154,23 @@ class ReusableBytesCacheResponseEncoderTest {
     }
 
     @Test
+    @DisplayName("remove response echoes the request id written from the view, with no String on the result")
+    void removeEntryRoundTripsWritingRequestIdFromView() {
+        var result = new RemoveCacheEntryResult<>(new ReusableBytes(), new ReusableBytes());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeRemoveCacheEntryResult(ReusableBytes.build(CACHE_ID), ReusableBytes.build(KEY), result, requestIdView, buffer);
+        var decoded = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeCacheEntryRemoved(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
     @DisplayName("cache cleared round-trips to a String client")
     void cacheClearedRoundTrips() {
         var result = new ClearCacheResult<>(new ReusableBytes());

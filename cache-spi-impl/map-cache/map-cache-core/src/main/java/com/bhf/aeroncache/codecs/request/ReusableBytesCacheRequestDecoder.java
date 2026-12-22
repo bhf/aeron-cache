@@ -91,24 +91,52 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
     public void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<ReusableBytes, ReusableBytes> removeCacheEntryRequestDetails) {
         removeCacheEntryRequestDetails.clear();
         removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = removeCacheEntryDecoder.cacheId();
+        // Wrap the cacheId var-data zero-copy; avoids a String. Wrapped at the same point cacheId() was read.
+        removeCacheEntryDecoder.wrapCacheId(cacheIdView);
         var key = removeCacheEntryDecoder.key();
         var requestId = removeCacheEntryDecoder.requestId();
-        removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
         removeCacheEntryRequestDetails.getKey().copyFrom(key);
         removeCacheEntryRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<ReusableBytes, ReusableBytes> removeCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        removeCacheEntryRequestDetails.clear();
+        removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        // Wrap cacheId and requestId onto views (zero-copy); each wrap/read advances the decoder limit
+        // identically to its accessor, preserving read order (cacheId, key, requestId).
+        removeCacheEntryDecoder.wrapCacheId(cacheIdView);
+        var key = removeCacheEntryDecoder.key();
+        removeCacheEntryDecoder.wrapRequestId(requestIdView);
+        removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
+        removeCacheEntryRequestDetails.getKey().copyFrom(key);
     }
 
     @Override
     public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableBytes, ReusableBytes> cancelItemRemovalRequestDetails) {
         cancelItemRemovalRequestDetails.clear();
         cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = cancelItemRemovalDecoder.cacheId();
+        // Wrap the cacheId var-data zero-copy; avoids a String. Wrapped at the same point cacheId() was read.
+        cancelItemRemovalDecoder.wrapCacheId(cacheIdView);
         var key = cancelItemRemovalDecoder.key();
         var requestId = cancelItemRemovalDecoder.requestId();
-        cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheId);
+        cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheIdView);
         cancelItemRemovalRequestDetails.getKey().copyFrom(key);
         cancelItemRemovalRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableBytes, ReusableBytes> cancelItemRemovalRequestDetails, DirectBuffer requestIdView) {
+        cancelItemRemovalRequestDetails.clear();
+        cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        // Wrap cacheId and requestId onto views (zero-copy); each wrap/read advances the decoder limit
+        // identically to its accessor, preserving read order (cacheId, key, requestId).
+        cancelItemRemovalDecoder.wrapCacheId(cacheIdView);
+        var key = cancelItemRemovalDecoder.key();
+        cancelItemRemovalDecoder.wrapRequestId(requestIdView);
+        cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheIdView);
+        cancelItemRemovalRequestDetails.getKey().copyFrom(key);
     }
 
     @Override

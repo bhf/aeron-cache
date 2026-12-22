@@ -177,6 +177,36 @@ abstract class AbstractCountersCacheRequestCodecTest {
     }
 
     @Test
+    @DisplayName("remove counter request wraps the request id onto the view while still decoding every other field in order")
+    void removeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeRemove(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new RemoveCacheEntryRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeRemoveCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    @Test
+    @DisplayName("cancel counter removal request wraps the request id onto the view while still decoding every other field in order")
+    void cancelWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeCancel(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new CancelItemRemovalRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeCancelItemRemovalRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    @Test
     @DisplayName("get all cache entries request round-trips cache id and request id")
     void getEntriesRoundTrips() {
         encodeGetEntries(REQUEST_ID, CACHE_ID, buffer);

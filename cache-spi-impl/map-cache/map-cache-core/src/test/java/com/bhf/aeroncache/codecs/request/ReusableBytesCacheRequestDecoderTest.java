@@ -217,6 +217,24 @@ class ReusableBytesCacheRequestDecoderTest {
     }
 
     @Test
+    @DisplayName("remove wraps the request id onto the view while decoding cache id zero-copy in order")
+    void removeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encoder.encodeRemoveCacheEntry(REQUEST_ID, rs(CACHE_ID), rs(KEY), buffer);
+        var details = new RemoveCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeRemoveCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        assertEquals(CACHE_ID, details.getCacheId().asString());
+        assertEquals(KEY, details.getKey().asString());
+    }
+
+    @Test
     @DisplayName("reusing the decoder across requests does not leak stale key/value bytes")
     void reuseAcrossRequestsIsClean() {
         // Arrange - a long value first, then a short one through the same decoder

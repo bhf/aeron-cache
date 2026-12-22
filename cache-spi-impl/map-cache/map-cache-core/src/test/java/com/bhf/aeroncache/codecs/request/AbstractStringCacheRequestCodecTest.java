@@ -241,6 +241,44 @@ abstract class AbstractStringCacheRequestCodecTest {
     }
 
     @Test
+    @DisplayName("remove request wraps the request id onto the view while still decoding every other field in order")
+    void removeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeRemove(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new RemoveCacheEntryRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeRemoveCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    @Test
+    @DisplayName("cancel removal request wraps the request id onto the view while still decoding every other field in order")
+    void cancelWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeCancel(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new CancelItemRemovalRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeCancelItemRemovalRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    private static void assertRequestIdWrappedOntoView(UnsafeBuffer requestIdView) {
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+    }
+
+    @Test
     @DisplayName("patch value request round-trips cache id, key, value and request id")
     void patchRoundTrips() {
         // Arrange + Act

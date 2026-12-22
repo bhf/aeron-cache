@@ -68,7 +68,23 @@ public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V 
 
     int encodeRemoveCacheEntryResult(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodeRemoveCacheEntryResult} that writes the echoed requestId
+     * straight from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeRemoveCacheEntryResult(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight remove encode is not supported for this cache type");
+    }
+
     int encodeItemRemovalCancelled(I cacheId, K key, CancelItemRemovalResult<I, K> cancelItemRemovalResult, MutableDirectBuffer egressBuffer);
+
+    /**
+     * Allocation-free variant of {@link #encodeItemRemovalCancelled} that writes the echoed requestId
+     * straight from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeItemRemovalCancelled(I cacheId, K key, CancelItemRemovalResult<I, K> cancelItemRemovalResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight cancel-removal encode is not supported for this cache type");
+    }
 
     int encodeCacheCleared(I cacheId, ClearCacheResult<I> clearCacheResult, MutableDirectBuffer egressBuffer);
 

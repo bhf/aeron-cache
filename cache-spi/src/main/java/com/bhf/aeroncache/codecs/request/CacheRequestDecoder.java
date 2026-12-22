@@ -13,7 +13,25 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<I, K> removeCacheEntryRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodeRemoveCacheEntryRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) instead of materializing it as a String, so the
+     * requestId can be echoed straight back into the response. Used by the direct (non-bulk) remove path.
+     */
+    default void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<I, K> removeCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight remove decode is not supported for this cache type");
+    }
+
     void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<I, K> cancelItemRemovalRequestDetails);
+
+    /**
+     * Allocation-free variant of {@link #decodeCancelItemRemovalRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) instead of materializing it as a String, so the
+     * requestId can be echoed straight back into the response. Used by the direct cancel-removal path.
+     */
+    default void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<I, K> cancelItemRemovalRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight cancel-removal decode is not supported for this cache type");
+    }
 
     <VT extends Reusable> void decodeAddCacheEntryRequest(DirectBuffer buffer, int offset, AddCacheEntryRequestDetails<I, K, VT> addCacheEntryRequestDetails);
 

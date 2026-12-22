@@ -87,6 +87,18 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<ReusableString, ReusableString> removeCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        removeCacheEntryRequestDetails.clear();
+        removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = removeCacheEntryDecoder.cacheId();
+        var key = removeCacheEntryDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        removeCacheEntryDecoder.wrapRequestId(requestIdView);
+        removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        removeCacheEntryRequestDetails.getKey().copyFrom(key);
+    }
+
+    @Override
     public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableString, ReusableString> cancelItemRemovalRequestDetails) {
         cancelItemRemovalRequestDetails.clear();
         cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -96,6 +108,18 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheId);
         cancelItemRemovalRequestDetails.getKey().copyFrom(key);
         cancelItemRemovalRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableString, ReusableString> cancelItemRemovalRequestDetails, DirectBuffer requestIdView) {
+        cancelItemRemovalRequestDetails.clear();
+        cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = cancelItemRemovalDecoder.cacheId();
+        var key = cancelItemRemovalDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        cancelItemRemovalDecoder.wrapRequestId(requestIdView);
+        cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheId);
+        cancelItemRemovalRequestDetails.getKey().copyFrom(key);
     }
 
     @Override

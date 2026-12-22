@@ -614,31 +614,37 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param decoder
      */
     <VT extends Reusable> void handleRemoveCacheEntry(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        var requestDetails = getRemoveCacheEntryRequestDetails(session, buffer, offset, decoder, removeCacheEntryRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        var requestDetails = getRemoveCacheEntryRequestDetails(session, buffer, offset, decoder, removeCacheEntryRequestDetails, requestIdView);
         tracingService.startRemoveCacheEntry(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
-        var requestId = requestDetails.getRequestId();
-        var removeCacheEntryResult = processRemoveCacheEntry(cacheId, key, requestId, cacheManager);
-        handlePostRemoveCacheEntry(cacheId, key, removeCacheEntryResult, session, responseEncoder, subscriptionService);
+        var removeCacheEntryResult = processRemoveCacheEntry(cacheId, key, null, cacheManager);
+        handlePostRemoveCacheEntry(cacheId, key, removeCacheEntryResult, session, responseEncoder, subscriptionService, requestIdView);
         tracingService.endRemoveCacheEntry(requestDetails);
     }
 
     private <VT extends Reusable> RemoveCacheEntryResult<I, K> processRemoveCacheEntry(I cacheId, K key, String requestId, CacheManager<I, K, VT> cacheManager) {
         log.info("Got remove cache entry request for cache id {}, key {}, request Id: {}", cacheId, key, requestId);
         var removeCacheEntryResult = cacheManager.removeCacheEntry(cacheId, key);
-        removeCacheEntryResult.setRequestId(requestId);
+        // On the direct remove path requestId is null and travels via requestIdView instead; the bulk
+        // path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            removeCacheEntryResult.setRequestId(requestId);
+        }
         return removeCacheEntryResult;
     }
 
     <VT extends Reusable> void handleCancelItemRemoval(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> responseEncoder, CacheTimerService<I, K> timerService) {
-        decoder.decodeCancelItemRemovalRequest(buffer, offset, cancelItemRemovalRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        decoder.decodeCancelItemRemovalRequest(buffer, offset, cancelItemRemovalRequestDetails, requestIdView);
         tracingService.startCancelItemRemoval(cancelItemRemovalRequestDetails);
         I cacheId = cancelItemRemovalRequestDetails.getCacheId();
         K key = cancelItemRemovalRequestDetails.getKey();
-        var requestId = cancelItemRemovalRequestDetails.getRequestId();
-        var result = processCancelItemRemoval(cacheId, key, requestId, timerService);
-        var length = responseEncoder.encodeItemRemovalCancelled(cacheId, key, result, egressBuffer);
+        var result = processCancelItemRemoval(cacheId, key, null, timerService);
+        var length = responseEncoder.encodeItemRemovalCancelled(cacheId, key, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         tracingService.endCancelItemRemoval(cancelItemRemovalRequestDetails);
     }
@@ -648,7 +654,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         cancelItemRemovalResult.clear();
         cancelItemRemovalResult.getCacheId().copyFrom(cacheId);
         cancelItemRemovalResult.getKey().copyFrom(key);
-        cancelItemRemovalResult.setRequestId(requestId);
+        // On the direct cancel path requestId is null and travels via requestIdView instead; the bulk
+        // path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            cancelItemRemovalResult.setRequestId(requestId);
+        }
         boolean cancelled = timerService.cancelItemRemoval(cacheId, key);
         cancelItemRemovalResult.setCancelled(cancelled);
         cancelItemRemovalResult.setStatus(cancelled ? CacheOperationStatus.SUCCESS : CacheOperationStatus.UNKNOWN_KEY);
@@ -1329,6 +1339,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
+     * Decode a RemoveCacheEntry request, wrapping its requestId var-data onto {@code requestIdView}
+     * (zero-copy) instead of materializing it as a String. Used by the allocation-free direct remove path.
+     */
+    protected <VT extends Reusable> RemoveCacheEntryRequestDetails<I, K> getRemoveCacheEntryRequestDetails(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, RemoveCacheEntryRequestDetails<I, K> removeCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        decoder.decodeRemoveCacheEntryRequest(buffer, offset, removeCacheEntryRequestDetails, requestIdView);
+        return removeCacheEntryRequestDetails;
+    }
+
+    /**
      * Decode the PatchCacheEntry message into a request details flyweight.
      *
      * @param patchValueRequestDetails The request details flyweight to populate.
@@ -1723,6 +1742,18 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      */
     protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
         var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+        subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostRemoveCacheEntry} used by the direct (non-bulk) remove
+     * path. The echoed requestId is written straight from {@code requestIdView} into the response; the
+     * subscriber notification reuses that same encoded message. The result's own String requestId is not
+     * read on this path.
+     */
+    protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
+        var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }

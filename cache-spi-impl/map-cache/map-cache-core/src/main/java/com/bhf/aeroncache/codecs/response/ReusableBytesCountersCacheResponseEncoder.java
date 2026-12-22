@@ -286,6 +286,18 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeRemoveCacheEntryResult(ReusableBytes cacheId, ReusableBytes key, RemoveCacheEntryResult<ReusableBytes, ReusableBytes> removeCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        entryRemovedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        entryRemovedEncoder
+                .counterValue(0)
+                .status(getOperationStatus(removeCacheEntryResult.getStatus()))
+                .cacheId(cacheId.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity())
+                .counterId(key.asString());
+        return entryRemovedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeItemRemovalCancelled(ReusableBytes cacheId, ReusableBytes key, CancelItemRemovalResult<ReusableBytes, ReusableBytes> cancelItemRemovalResult, MutableDirectBuffer egressBuffer) {
         itemRemovalCancelledEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         itemRemovalCancelledEncoder
@@ -293,6 +305,18 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
                 .cacheId(cacheId.asString())
                 .key(key.asString())
                 .requestId(cancelItemRemovalResult.getRequestId());
+
+        return itemRemovalCancelledEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeItemRemovalCancelled(ReusableBytes cacheId, ReusableBytes key, CancelItemRemovalResult<ReusableBytes, ReusableBytes> cancelItemRemovalResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        itemRemovalCancelledEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        itemRemovalCancelledEncoder
+                .status(getOperationStatus(cancelItemRemovalResult.getStatus()))
+                .cacheId(cacheId.asString())
+                .key(key.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return itemRemovalCancelledEncoder.encodedLength() + headerEncoder.encodedLength();
     }
