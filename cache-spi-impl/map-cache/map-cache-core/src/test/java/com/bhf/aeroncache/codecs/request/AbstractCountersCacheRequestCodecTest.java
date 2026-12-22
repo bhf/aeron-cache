@@ -207,6 +207,89 @@ abstract class AbstractCountersCacheRequestCodecTest {
     }
 
     @Test
+    @DisplayName("create counter cache request wraps the request id onto the view while still decoding the cache id")
+    void createWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeCreate(REQUEST_ID, CACHE_ID, buffer);
+        var details = new CreateCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCreateCacheRequestDetails(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("clear counter cache request wraps the request id onto the view while still decoding the cache id")
+    void clearWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeClear(REQUEST_ID, CACHE_ID, buffer);
+        var details = new ClearCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeClearCacheRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("delete counter cache request wraps the request id onto the view while still decoding the cache id")
+    void deleteWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeDelete(REQUEST_ID, CACHE_ID, buffer);
+        var details = new DeleteCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetDeleteCacheRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("get counter cache hash request wraps the request id onto the view while still decoding the cache id")
+    void getCacheHashWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeGetCacheHash(REQUEST_ID, CACHE_ID, buffer);
+        var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheHashRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("unsubscribe counter cache request wraps the request id onto the view while still decoding the cache id")
+    void unsubscribeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeUnsubscribe(REQUEST_ID, CACHE_ID, buffer);
+        var details = new CacheUnsubscribeRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheUnsubscribeRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("get all counter stats request wraps the request id onto the view")
+    void getAllStatsWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeGetAllStats(REQUEST_ID, buffer);
+        var details = new GetCacheStatsRequestDetails();
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheStatsRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdView(requestIdView);
+        assertEquals("", details.getRequestId());
+    }
+
+    @Test
     @DisplayName("get all cache entries request round-trips cache id and request id")
     void getEntriesRoundTrips() {
         encodeGetEntries(REQUEST_ID, CACHE_ID, buffer);

@@ -11,6 +11,14 @@ import java.util.Comparator;
 public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V extends Reusable> {
     int encodeCacheCreationResult(I cacheId, CreateCacheResult<I> cacheCreationResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodeCacheCreationResult} that writes the echoed requestId
+     * straight from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeCacheCreationResult(I cacheId, CreateCacheResult<I> cacheCreationResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight create encode is not supported for this cache type");
+    }
+
     int encodeAddCacheEntryResult(I cacheId, K key, AddCacheEntryResult<I, K> addCacheEntryResult, MutableDirectBuffer egressBuffer);
 
     /**
@@ -88,11 +96,43 @@ public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V 
 
     int encodeCacheCleared(I cacheId, ClearCacheResult<I> clearCacheResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodeCacheCleared} that writes the echoed requestId straight
+     * from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeCacheCleared(I cacheId, ClearCacheResult<I> clearCacheResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight clear encode is not supported for this cache type");
+    }
+
     int encodeDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, MutableDirectBuffer egressBuffer);
+
+    /**
+     * Allocation-free variant of {@link #encodeDeleteCache} that writes the echoed requestId straight
+     * from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight delete encode is not supported for this cache type");
+    }
 
     int encodeCacheStatsResult(CacheStatsResult<I> cacheStatsResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodeCacheStatsResult} that writes the echoed requestId straight
+     * from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeCacheStatsResult(CacheStatsResult<I> cacheStatsResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight stats encode is not supported for this cache type");
+    }
+
     int encodeCacheHashResult(I cacheId, GetCacheHashResult<I> getCacheHashResult, MutableDirectBuffer egressBuffer);
+
+    /**
+     * Allocation-free variant of {@link #encodeCacheHashResult} that writes the echoed requestId straight
+     * from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeCacheHashResult(I cacheId, GetCacheHashResult<I> getCacheHashResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight get-hash encode is not supported for this cache type");
+    }
 
     void encodeAllTimersResult(AllTimersResult<I, K> allTimersResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer);
 
@@ -100,6 +140,14 @@ public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V 
                                        MutableDirectBuffer egressBuffer, Comparator<K> keyComparator, HydratingPublicationConsumer consumer);
 
     int encodeCacheUnsubscribeResponse(CacheUnsubscribeResult<I> unsubscribeResponse, MutableDirectBuffer egressBuffer);
+
+    /**
+     * Allocation-free variant of {@link #encodeCacheUnsubscribeResponse} that writes the echoed requestId
+     * straight from {@code requestIdView} via {@code putRequestId}, rather than reading a String off the result.
+     */
+    default int encodeCacheUnsubscribeResponse(CacheUnsubscribeResult<I> unsubscribeResponse, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight unsubscribe encode is not supported for this cache type");
+    }
 
     void encodeBulkOpsResponse(BulkCacheOpsResult<I,K,V> bulkCacheOpsResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer);
 }

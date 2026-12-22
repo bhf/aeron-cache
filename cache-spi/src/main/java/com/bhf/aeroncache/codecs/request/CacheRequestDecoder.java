@@ -9,7 +9,23 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     void decodeGetCreateCacheRequestDetails(DirectBuffer buffer, int offset, CreateCacheRequestDetails<I> createCacheRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodeGetCreateCacheRequestDetails} that wraps the request's
+     * requestId var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeGetCreateCacheRequestDetails(DirectBuffer buffer, int offset, CreateCacheRequestDetails<I> createCacheRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight create decode is not supported for this cache type");
+    }
+
     void decodeClearCacheRequest(DirectBuffer buffer, int offset, ClearCacheRequestDetails<I> clearCacheRequestDetails);
+
+    /**
+     * Allocation-free variant of {@link #decodeClearCacheRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeClearCacheRequest(DirectBuffer buffer, int offset, ClearCacheRequestDetails<I> clearCacheRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight clear decode is not supported for this cache type");
+    }
 
     void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<I, K> removeCacheEntryRequestDetails);
 
@@ -61,13 +77,45 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getCacheHashRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodeGetCacheHashRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getCacheHashRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight get-hash decode is not supported for this cache type");
+    }
+
     void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<I> deleteCacheRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodeGetDeleteCacheRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<I> deleteCacheRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight delete decode is not supported for this cache type");
+    }
+
     void decodeGetCacheStatsRequest(DirectBuffer buffer, int offset, GetCacheStatsRequestDetails getCacheStatsRequestDetails);
+
+    /**
+     * Allocation-free variant of {@link #decodeGetCacheStatsRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeGetCacheStatsRequest(DirectBuffer buffer, int offset, GetCacheStatsRequestDetails getCacheStatsRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight get-stats decode is not supported for this cache type");
+    }
 
     void decodeGetAllTimersRequest(DirectBuffer buffer, int offset, GetAllTimersRequestDetails getAllTimersRequestDetails);
 
     void decodeGetCacheUnsubscribeRequest(DirectBuffer buffer, int offset, CacheUnsubscribeRequestDetails<I> cacheUnsubscribeRequestDetails);
+
+    /**
+     * Allocation-free variant of {@link #decodeGetCacheUnsubscribeRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) for echo, instead of a String.
+     */
+    default void decodeGetCacheUnsubscribeRequest(DirectBuffer buffer, int offset, CacheUnsubscribeRequestDetails<I> cacheUnsubscribeRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight unsubscribe decode is not supported for this cache type");
+    }
 
     void decodeBulkCacheOperationsRequest(DirectBuffer buffer, int offset, BulkCacheOpsRequestDetails<I,K,V> bulkCacheOpsRequestDetails);
 }

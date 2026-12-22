@@ -129,6 +129,16 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeCacheCreationResult(ReusableBytes cacheId, CreateCacheResult<ReusableBytes> cacheCreationResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheCreatedEncoder
+                .status(getOperationStatus(cacheCreationResult.getStatus()))
+                .cacheId(cacheId.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
+        return cacheCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeAddCacheEntryResult(ReusableBytes cacheId, ReusableBytes key, AddCacheEntryResult<ReusableBytes, ReusableBytes> addCacheEntryResult, MutableDirectBuffer egressBuffer) {
         entryCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryCreatedEncoder
@@ -332,12 +342,32 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeCacheCleared(ReusableBytes cacheId, ClearCacheResult<ReusableBytes> clearCacheResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheClearedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheClearedEncoder
+                .status(getOperationStatus(clearCacheResult.getStatus()))
+                .cacheId(cacheId.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
+        return cacheClearedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeDeleteCache(ReusableBytes cacheId, DeleteCacheResult<ReusableBytes> deleteCacheResult, MutableDirectBuffer egressBuffer) {
         cacheDeletedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheDeletedEncoder
                 .status(getOperationStatus(deleteCacheResult.getStatus()))
                 .cacheId(cacheId.asString())
                 .requestId(deleteCacheResult.getRequestId());
+        return cacheDeletedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeDeleteCache(ReusableBytes cacheId, DeleteCacheResult<ReusableBytes> deleteCacheResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheDeletedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheDeletedEncoder
+                .status(getOperationStatus(deleteCacheResult.getStatus()))
+                .cacheId(cacheId.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheDeletedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -359,6 +389,28 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         });
 
         cacheStatsResultEncoder.requestId(cacheStatsResult.getRequestId());
+
+        return cacheStatsResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCacheStatsResult(CacheStatsResult<ReusableBytes> cacheStatsResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheStatsResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheStatsResultEncoder.status(com.bhf.aeroncache.messages.OperationStatus.SUCCESS);
+
+        var values = cacheStatsResult.getStats();
+        int size = values.size();
+        var itemsEncoder = cacheStatsResultEncoder.statsCount(size);
+        values.forEach(v -> {
+            itemsEncoder.next();
+            itemsEncoder.added(v.addedCount);
+            itemsEncoder.removed(v.removedCount);
+            itemsEncoder.cleared(v.clearedCount);
+            itemsEncoder.size(v.size);
+            itemsEncoder.cacheId(v.getCacheId().asString());
+        });
+
+        cacheStatsResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return cacheStatsResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -441,6 +493,16 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeCacheUnsubscribeResponse(CacheUnsubscribeResult<ReusableBytes> unsubscribeResponse, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheUnsubscribeResponseEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheUnsubscribeResponseEncoder
+                .status(getOperationStatus(unsubscribeResponse.getStatus()))
+                .cacheId(unsubscribeResponse.getCacheId().asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
+        return cacheUnsubscribeResponseEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public void encodeBulkOpsResponse(BulkCacheOpsResult<ReusableBytes, ReusableBytes, ReusableLong> bulkCacheOpsResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
         // Bulk responses are always encoded via the regular-cache encoder; counter bulk ops are folded into
         // that single response, so there is nothing to encode here.
@@ -474,6 +536,17 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
                 .hash(getCacheHashResult.getHash())
                 .cacheId(cacheId.asString())
                 .requestId(getCacheHashResult.getRequestId());
+        return cacheHashResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCacheHashResult(ReusableBytes cacheId, GetCacheHashResult<ReusableBytes> getCacheHashResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheHashResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheHashResultEncoder
+                .status(getOperationStatus(getCacheHashResult.getStatus()))
+                .hash(getCacheHashResult.getHash())
+                .cacheId(cacheId.asString())
+                .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheHashResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
