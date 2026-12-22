@@ -23,6 +23,13 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<I, K> getCacheEntryRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodeGetCacheEntryRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) instead of materializing it as a String, so the
+     * requestId can be echoed straight back into the response. Used by the direct (non-bulk) get path.
+     */
+    void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<I, K> getCacheEntryRequestDetails, DirectBuffer requestIdView);
+
     void decodeGetAllCacheEntriesRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getAllCacheEntriesRequestDetails);
 
     void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<I> getCacheHashRequestDetails);

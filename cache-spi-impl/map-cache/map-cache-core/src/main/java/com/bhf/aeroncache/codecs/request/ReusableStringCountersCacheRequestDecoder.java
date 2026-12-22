@@ -146,6 +146,19 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<ReusableString, ReusableString> getCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        getCacheEntryRequestDetails.clear();
+        getCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = getCacheEntryDecoder.cacheId();
+        var key = getCacheEntryDecoder.key();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String;
+        // it is the last var-data field, so this simply advances the decoder limit to the message end.
+        getCacheEntryDecoder.wrapRequestId(requestIdView);
+        getCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        getCacheEntryRequestDetails.getKey().copyFrom(key);
+    }
+
+    @Override
     public void decodeGetAllCacheEntriesRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableString> getAllCacheEntriesRequestDetails) {
         getAllCacheEntriesRequestDetails.clear();
         getAllCacheEntriesDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);

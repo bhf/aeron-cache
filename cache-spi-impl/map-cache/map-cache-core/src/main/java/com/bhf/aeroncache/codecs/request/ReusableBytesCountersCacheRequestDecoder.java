@@ -144,12 +144,27 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<ReusableBytes, ReusableBytes> getCacheEntryRequestDetails) {
         getCacheEntryRequestDetails.clear();
         getCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = getCacheEntryDecoder.cacheId();
+        // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
+        // avoiding a String. Wrapped at the same point cacheId() was read, preserving read order.
+        getCacheEntryDecoder.wrapCacheId(cacheIdView);
         var key = getCacheEntryDecoder.key();
         var requestId = getCacheEntryDecoder.requestId();
-        getCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        getCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
         getCacheEntryRequestDetails.getKey().copyFrom(key);
         getCacheEntryRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<ReusableBytes, ReusableBytes> getCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        getCacheEntryRequestDetails.clear();
+        getCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        // Wrap the cacheId and requestId var-data onto views (zero-copy) instead of decoding to Strings.
+        // Each wrap advances the decoder limit identically to its accessor, preserving read order.
+        getCacheEntryDecoder.wrapCacheId(cacheIdView);
+        var key = getCacheEntryDecoder.key();
+        getCacheEntryDecoder.wrapRequestId(requestIdView);
+        getCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
+        getCacheEntryRequestDetails.getKey().copyFrom(key);
     }
 
     @Override
