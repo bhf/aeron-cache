@@ -30,7 +30,11 @@ final class SnapshotTrigger {
     private final Path recordingLog;
 
     SnapshotTrigger(String dataDir) {
-        this.clusterDir = new File(dataDir, "cluster");
+        // CacheNodeApplication lays the single node's data out under <CACHE_DATA_DIR>/node<id>/cluster (baseDir =
+        // new File(baseDirectory, "node" + nodeId); clusterDir = new File(baseDir, "cluster")). The profiled
+        // clustered backend pins CLUSTER_NODE=0, so the cluster dir - holding cluster-mark.dat and recording.log,
+        // which ClusterTool needs - is node0/cluster, not cluster.
+        this.clusterDir = new File(new File(dataDir, "node0"), "cluster");
         this.recordingLog = clusterDir.toPath().resolve("recording.log");
     }
 
