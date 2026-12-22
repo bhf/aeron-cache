@@ -11,6 +11,7 @@ import com.bhf.aeroncache.gateway.services.near.NearCacheSubscriptions;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.TextValue;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
@@ -414,7 +415,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         }
         var cacheId = text(result.getCacheId());
         entries.forEach((key, value) -> {
-            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, text(key), text(value),
+            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, text(key), egressValue(value),
                     requestId);
             updates.accept(streamUpdate);
         });
@@ -518,13 +519,13 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             return;
         }
         var key = text(result.getKey());
-        var value = text(result.getValue());
+        var value = egressValue(result.getValue());
         var requestId = result.getRequestId();
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
         // Read before the near cache session, itself a subscriber, overwrites it with the new value.
         var previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
-        var newJson = (value instanceof String json) ? json : null;
+        var newJson = text(result.getValue());
         for (var subscriber : subscribers) {
             if (!subscriber.matches(key)) {
                 continue;
@@ -571,6 +572,15 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     /** Render a reusable id/key/value as text, regardless of whether it is String- or buffer-backed. */
     private static String text(Reusable field) {
         return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
+    }
+
+    /**
+     * The value carried on a stream update for egress: the raw buffer-backed field (so the response writer can copy
+     * its bytes straight out, zero-copy) when it is one, otherwise its text form (e.g. a counter long). The near
+     * cache tee materialises a stable String from it before storing, so handing out the reused flyweight is safe.
+     */
+    private static Object egressValue(Reusable field) {
+        return field instanceof ReusableBytes ? field : text(field);
     }
 
     /** Deliver {@code streamUpdate} to a cache's subscribers, only those wanting {@code key} unless it is null. */

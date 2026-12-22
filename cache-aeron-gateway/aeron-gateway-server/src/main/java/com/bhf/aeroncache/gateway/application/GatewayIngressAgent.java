@@ -133,7 +133,6 @@ public class GatewayIngressAgent implements Agent {
             new FlyweightList<>(StatEntry::new);
     private final FlyweightList<TimerEntry> timerEntries =
             new FlyweightList<>(TimerEntry::new);
-    private final Map<String, String> streamEntryItems = new HashMap<>();
 
     // Near-cache reads are served synchronously on the ingress agent thread (not the egress thread), so they
     // must not touch egressWriter / streamEntryItems, whose single buffer is owned by the egress thread. These
@@ -691,10 +690,8 @@ public class GatewayIngressAgent implements Agent {
     }
 
     private void respondEntry(Publication publication, String correlationId, GetCacheEntryResult result) {
-        final String cacheId = str(result.getCacheId());
-        final String key = str(result.getEntryKey());
-        final String value = str(result.getEntryValue());
-        egressWriter.writeCommandResponse(publication, correlationId, result.getStatus(), cacheId, key, value);
+        egressWriter.writeCommandResponse(publication, correlationId, result.getStatus(),
+                (Reusable) result.getCacheId(), (Reusable) result.getEntryKey(), (Reusable) result.getEntryValue());
     }
 
     /**
@@ -703,12 +700,8 @@ public class GatewayIngressAgent implements Agent {
      * batch's items together with the {@code endOfBatch} flag so the client can detect completion.
      */
     private void streamEntries(Publication publication, String correlationId, GetAllCacheEntriesResult result) {
-        final String cacheId = str(result.getCacheId());
-        streamEntryItems.clear();
-        result.getValues().forEach((k, v) -> streamEntryItems.put(
-                str((Reusable) k),
-                str((Reusable) v)));
-        egressWriter.writeEntries(publication, correlationId, result.getStatus(), cacheId, streamEntryItems, result.isEndOfBatch(), result.getHash());
+        egressWriter.writeEntries(publication, correlationId, result.getStatus(),
+                (Reusable) result.getCacheId(), result.getValues(), result.isEndOfBatch(), result.getHash());
     }
 
     /**
@@ -777,8 +770,7 @@ public class GatewayIngressAgent implements Agent {
      * {@code CacheHashResult}). Runs on the egress thread, so it uses the egress writer.
      */
     private void streamHash(Publication publication, String correlationId, GetCacheHashResult result) {
-        final String cacheId = str(result.getCacheId());
-        egressWriter.writeHash(publication, correlationId, result.getStatus(), cacheId, result.getHash());
+        egressWriter.writeHash(publication, correlationId, result.getStatus(), (Reusable) result.getCacheId(), result.getHash());
     }
 
     /**

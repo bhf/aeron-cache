@@ -10,6 +10,7 @@ import com.bhf.aeroncache.gateway.model.CachesByPrimeState;
 import com.bhf.aeroncache.gateway.model.DeferredHydration;
 import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import lombok.extern.log4j.Log4j2;
 
@@ -273,7 +274,13 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     private void writeToNearCache(GatewayStreamUpdate update) {
-        nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
+        // The near cache retains the value, but a stream update's value may be a reused buffer-backed flyweight
+        // (zero-copy egress), so copy it to a stable String before storing; non-buffer values pass through.
+        nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), nearValue(update.value()));
+    }
+
+    private static Object nearValue(Object value) {
+        return value instanceof ReusableBytes bytes ? bytes.asText() : value;
     }
 
     /** Mark a cache primed and hydrate the subscribers waiting on it. Runs on the egress thread. */

@@ -17,11 +17,16 @@ import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
+import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+
+import java.util.function.Consumer;
 
 import java.util.List;
 import java.util.Map;
@@ -65,6 +70,42 @@ public class GatewayResponseWriter {
     }
 
     /**
+     * Zero-copy command response: the cacheId/key/value result fields are written straight from their backing
+     * buffers (for buffer-backed {@link ReusableBytes}) instead of being materialised as Strings first. Fields that
+     * are not buffer-backed (e.g. a counter's long value) fall back to their text form.
+     */
+    public void writeCommandResponse(Publication publication, String correlationId, CacheOperationStatus status,
+                                     Reusable cacheId, Reusable key, Reusable value) {
+        commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .correlationId(nullSafe(correlationId));
+        putTextField(commandResponseEncoder::putCacheId, commandResponseEncoder::cacheId, cacheId);
+        putTextField(commandResponseEncoder::putKey, commandResponseEncoder::key, key);
+        putTextField(commandResponseEncoder::putValue, commandResponseEncoder::value, value);
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    /** A var-data buffer setter on an SBE encoder (the generated {@code putXxx(DirectBuffer, offset, length)}). */
+    @FunctionalInterface
+    private interface VarDataSetter {
+        void put(DirectBuffer buffer, int offset, int length);
+    }
+
+    /**
+     * Write a reusable id/key/value field in SBE call order: buffer-backed fields ({@link ReusableBytes}) go
+     * straight through the zero-copy {@code putXxx} setter; everything else (null, or a non-text value such as a
+     * counter long) is written via its String setter. The setters must be the matching pair for one field, since
+     * both advance the encoder limit.
+     */
+    private static void putTextField(VarDataSetter bufferSetter, Consumer<String> stringSetter, Reusable field) {
+        if (field instanceof ReusableBytes bytes) {
+            bufferSetter.put(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            stringSetter.accept(field == null ? "" : String.valueOf(field.value()));
+        }
+    }
+
+    /**
      * Encode and publish a batch of streamed cache/counter entries in response to a getEntries command.
      * <p>
      * Mirrors the cluster {@code AllCacheEntriesResult}: entries are delivered in one or more batches,
@@ -92,6 +133,29 @@ public class GatewayResponseWriter {
     }
 
     /**
+     * Zero-copy entries batch: each item's key/value and the cacheId are written straight from their backing
+     * buffers (buffer-backed {@link ReusableBytes}) instead of through an intermediate {@code Map<String,String>}.
+     * Non-buffer-backed values (e.g. counter longs) fall back to their text form.
+     */
+    public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
+                             Reusable cacheId, java.util.Map<? extends Reusable, ? extends Reusable> items,
+                             boolean endOfBatch, long hash) {
+        var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .endOfBatch(mapBoolean(endOfBatch))
+                .hash(hash);
+        var itemsEnc = entriesEnc.itemsCount(items.size());
+        for (var entry : items.entrySet()) {
+            itemsEnc.next();
+            putTextField(itemsEnc::putKey, itemsEnc::key, entry.getKey());
+            putTextField(itemsEnc::putValue, itemsEnc::value, entry.getValue());
+        }
+        entriesEnc.correlationId(nullSafe(correlationId));
+        putTextField(entriesEncoder::putCacheId, entriesEncoder::cacheId, cacheId);
+        offer(publication, entriesEncoder.limit());
+    }
+
+    /**
      * Encode and publish a cache content-hash frame in response to a getHash command.
      * <p>
      * Mirrors the cluster {@code CacheHashResult}: a single frame carrying the cache's content hash.
@@ -105,6 +169,17 @@ public class GatewayResponseWriter {
                 .hash(hash)
                 .correlationId(nullSafe(correlationId))
                 .cacheId(nullSafe(cacheId));
+        offer(publication, hashEncoder.limit());
+    }
+
+    /** Zero-copy hash response: the cacheId is written straight from its backing buffer. */
+    public void writeHash(Publication publication, String correlationId, CacheOperationStatus status,
+                          Reusable cacheId, long hash) {
+        hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .hash(hash)
+                .correlationId(nullSafe(correlationId));
+        putTextField(hashEncoder::putCacheId, hashEncoder::cacheId, cacheId);
         offer(publication, hashEncoder.limit());
     }
 
@@ -178,13 +253,18 @@ public class GatewayResponseWriter {
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
                                   String cacheId, String key, Object itemValue, String requestId) {
-        var value = itemValue == null ? null : String.valueOf(itemValue);
         streamUpdateEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .eventType(mapEventType(eventType))
                 .cacheId(nullSafe(cacheId))
-                .key(nullSafe(key))
-                .value(nullSafe(value))
-                .correlationId(nullSafe(requestId));
+                .key(nullSafe(key));
+        // A buffer-backed value (the common regular-cache case) is written straight from its bytes; a non-text
+        // value such as a counter long, or a null, falls back to its String form.
+        if (itemValue instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putValue(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.value(nullSafe(itemValue == null ? null : String.valueOf(itemValue)));
+        }
+        streamUpdateEncoder.correlationId(nullSafe(requestId));
         offer(publication, streamUpdateEncoder.limit());
     }
 
