@@ -44,6 +44,15 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeGetCreateCacheRequestDetails(DirectBuffer buffer, int offset, CreateCacheRequestDetails<ReusableString> createCacheRequestDetails, DirectBuffer requestIdView) {
+        createCacheRequestDetails.clear();
+        createCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = createCacheDecoder.cacheId();
+        createCacheDecoder.wrapRequestId(requestIdView);
+        createCacheRequestDetails.getCacheId().copyFrom(cacheId);
+    }
+
+    @Override
     public void decodeCacheSubscriptionRequest(DirectBuffer buffer, int offset, CacheSubscriptionRequestDetails<ReusableString, ReusableString> cacheSubscribeRequestDetails) {
         cacheSubscribeRequestDetails.clear();
         cacheSubscriptionRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -75,6 +84,15 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeClearCacheRequest(DirectBuffer buffer, int offset, ClearCacheRequestDetails<ReusableString> clearCacheRequestDetails, DirectBuffer requestIdView) {
+        clearCacheRequestDetails.clear();
+        clearCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = clearCacheDecoder.cacheId();
+        clearCacheDecoder.wrapRequestId(requestIdView);
+        clearCacheRequestDetails.getCacheId().copyFrom(cacheId);
+    }
+
+    @Override
     public void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<ReusableString, ReusableString> removeCacheEntryRequestDetails) {
         removeCacheEntryRequestDetails.clear();
         removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -87,6 +105,18 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeRemoveCacheEntryRequest(DirectBuffer buffer, int offset, RemoveCacheEntryRequestDetails<ReusableString, ReusableString> removeCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        removeCacheEntryRequestDetails.clear();
+        removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = removeCacheEntryDecoder.cacheId();
+        var key = removeCacheEntryDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        removeCacheEntryDecoder.wrapRequestId(requestIdView);
+        removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheId);
+        removeCacheEntryRequestDetails.getKey().copyFrom(key);
+    }
+
+    @Override
     public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableString, ReusableString> cancelItemRemovalRequestDetails) {
         cancelItemRemovalRequestDetails.clear();
         cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -96,6 +126,18 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheId);
         cancelItemRemovalRequestDetails.getKey().copyFrom(key);
         cancelItemRemovalRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeCancelItemRemovalRequest(DirectBuffer buffer, int offset, CancelItemRemovalRequestDetails<ReusableString, ReusableString> cancelItemRemovalRequestDetails, DirectBuffer requestIdView) {
+        cancelItemRemovalRequestDetails.clear();
+        cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = cancelItemRemovalDecoder.cacheId();
+        var key = cancelItemRemovalDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        cancelItemRemovalDecoder.wrapRequestId(requestIdView);
+        cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheId);
+        cancelItemRemovalRequestDetails.getKey().copyFrom(key);
     }
 
     @Override
@@ -179,6 +221,15 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableString> getCacheHashRequestDetails, DirectBuffer requestIdView) {
+        getCacheHashRequestDetails.clear();
+        getCacheHashDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = getCacheHashDecoder.cacheId();
+        getCacheHashDecoder.wrapRequestId(requestIdView);
+        getCacheHashRequestDetails.getCacheId().copyFrom(cacheId);
+    }
+
+    @Override
     public void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<ReusableString> deleteCacheRequestDetails) {
         deleteCacheRequestDetails.clear();
         deleteCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -186,6 +237,15 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         var requestId = deleteCacheDecoder.requestId();
         deleteCacheRequestDetails.getCacheId().copyFrom(cacheId);
         deleteCacheRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<ReusableString> deleteCacheRequestDetails, DirectBuffer requestIdView) {
+        deleteCacheRequestDetails.clear();
+        deleteCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = deleteCacheDecoder.cacheId();
+        deleteCacheDecoder.wrapRequestId(requestIdView);
+        deleteCacheRequestDetails.getCacheId().copyFrom(cacheId);
     }
 
     @Override
@@ -197,6 +257,13 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
     }
 
     @Override
+    public void decodeGetCacheStatsRequest(DirectBuffer buffer, int offset, GetCacheStatsRequestDetails getCacheStatsRequestDetails, DirectBuffer requestIdView) {
+        getCacheStatsRequestDetails.clear();
+        getCacheStatsDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        getCacheStatsDecoder.wrapRequestId(requestIdView);
+    }
+
+    @Override
     public void decodeGetCacheUnsubscribeRequest(DirectBuffer buffer, int offset, CacheUnsubscribeRequestDetails<ReusableString> cacheUnsubscribeRequestDetails) {
         cacheUnsubscribeRequestDetails.clear();
         cacheUnsubscribeRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
@@ -205,6 +272,16 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         cacheUnsubscribeRequestDetails.getCacheId().clear();
         cacheUnsubscribeRequestDetails.getCacheId().copyFrom(cacheId);
         cacheUnsubscribeRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeGetCacheUnsubscribeRequest(DirectBuffer buffer, int offset, CacheUnsubscribeRequestDetails<ReusableString> cacheUnsubscribeRequestDetails, DirectBuffer requestIdView) {
+        cacheUnsubscribeRequestDetails.clear();
+        cacheUnsubscribeRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = cacheUnsubscribeRequestDecoder.cacheId();
+        cacheUnsubscribeRequestDecoder.wrapRequestId(requestIdView);
+        cacheUnsubscribeRequestDetails.getCacheId().clear();
+        cacheUnsubscribeRequestDetails.getCacheId().copyFrom(cacheId);
     }
 
     @Override
@@ -258,6 +335,54 @@ public class ReusableStringCountersCacheRequestDecoder implements CountersCacheR
         setCounterRequest.getCounterId().copyFrom(counterId);
         setCounterRequest.setTtl(ttl);
         setCounterRequest.setRequestId(requestId);
+    }
+
+    @Override
+    public void decodeIncrementCounterRequest(DirectBuffer buffer, int offset, IncrementCounterRequestDetails<ReusableString, ReusableString> incrementCounterRequest, DirectBuffer requestIdView) {
+        incrementCounterRequest.clear();
+        incrementCounterRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var amount = incrementCounterRequestDecoder.amount();
+        var ttl = incrementCounterRequestDecoder.ttl();
+        var cacheId = incrementCounterRequestDecoder.cacheId();
+        var counterId = incrementCounterRequestDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        incrementCounterRequestDecoder.wrapRequestId(requestIdView);
+        incrementCounterRequest.setAmount(amount);
+        incrementCounterRequest.getCacheId().copyFrom(cacheId);
+        incrementCounterRequest.getCounterId().copyFrom(counterId);
+        incrementCounterRequest.setTtl(ttl);
+    }
+
+    @Override
+    public void decodeDecrementCounterRequest(DirectBuffer buffer, int offset, DecrementCounterRequestDetails<ReusableString, ReusableString> decrementCounterRequest, DirectBuffer requestIdView) {
+        decrementCounterRequest.clear();
+        decrementCounterRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var amount = decrementCounterRequestDecoder.amount();
+        var ttl = decrementCounterRequestDecoder.ttl();
+        var cacheId = decrementCounterRequestDecoder.cacheId();
+        var counterId = decrementCounterRequestDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        decrementCounterRequestDecoder.wrapRequestId(requestIdView);
+        decrementCounterRequest.setAmount(amount);
+        decrementCounterRequest.getCacheId().copyFrom(cacheId);
+        decrementCounterRequest.getCounterId().copyFrom(counterId);
+        decrementCounterRequest.setTtl(ttl);
+    }
+
+    @Override
+    public void decodeSetCounterRequest(DirectBuffer buffer, int offset, SetCounterRequestDetails<ReusableString, ReusableString> setCounterRequest, DirectBuffer requestIdView) {
+        setCounterRequest.clear();
+        setCounterRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var counterValue = setCounterRequestDecoder.counterValue();
+        var ttl = setCounterRequestDecoder.ttl();
+        var cacheId = setCounterRequestDecoder.cacheId();
+        var counterId = setCounterRequestDecoder.counterId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        setCounterRequestDecoder.wrapRequestId(requestIdView);
+        setCounterRequest.setCounterValue(counterValue);
+        setCounterRequest.getCacheId().copyFrom(cacheId);
+        setCounterRequest.getCounterId().copyFrom(counterId);
+        setCounterRequest.setTtl(ttl);
     }
 
     private final GetAllTimersDecoder getAllTimersDecoder = new GetAllTimersDecoder();

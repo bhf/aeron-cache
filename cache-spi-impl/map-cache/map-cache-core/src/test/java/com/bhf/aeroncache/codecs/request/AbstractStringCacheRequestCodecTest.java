@@ -241,6 +241,127 @@ abstract class AbstractStringCacheRequestCodecTest {
     }
 
     @Test
+    @DisplayName("remove request wraps the request id onto the view while still decoding every other field in order")
+    void removeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeRemove(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new RemoveCacheEntryRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeRemoveCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    @Test
+    @DisplayName("cancel removal request wraps the request id onto the view while still decoding every other field in order")
+    void cancelWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeCancel(REQUEST_ID, CACHE_ID, KEY, buffer);
+        var details = new CancelItemRemovalRequestDetails<>(new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeCancelItemRemovalRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+    }
+
+    @Test
+    @DisplayName("create cache request wraps the request id onto the view while still decoding the cache id")
+    void createWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeCreate(REQUEST_ID, CACHE_ID, buffer);
+        var details = new CreateCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCreateCacheRequestDetails(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("clear cache request wraps the request id onto the view while still decoding the cache id")
+    void clearWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeClear(REQUEST_ID, CACHE_ID, buffer);
+        var details = new ClearCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeClearCacheRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("delete cache request wraps the request id onto the view while still decoding the cache id")
+    void deleteWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeDelete(REQUEST_ID, CACHE_ID, buffer);
+        var details = new DeleteCacheRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetDeleteCacheRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("get cache hash request wraps the request id onto the view while still decoding the cache id")
+    void getCacheHashWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeGetCacheHash(REQUEST_ID, CACHE_ID, buffer);
+        var details = new GetAllCacheEntriesRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheHashRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("unsubscribe request wraps the request id onto the view while still decoding the cache id")
+    void unsubscribeWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeUnsubscribe(REQUEST_ID, CACHE_ID, buffer);
+        var details = new CacheUnsubscribeRequestDetails<>(new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheUnsubscribeRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+        assertEquals(CACHE_ID, details.getCacheId().value());
+    }
+
+    @Test
+    @DisplayName("get all stats request wraps the request id onto the view")
+    void getAllStatsWrapsRequestIdViewAndPreservesFieldOrder() {
+        encodeGetAllStats(REQUEST_ID, buffer);
+        var details = new GetCacheStatsRequestDetails();
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeGetCacheStatsRequest(buffer, 0, details, requestIdView);
+
+        assertRequestIdWrappedOntoView(requestIdView);
+        assertEquals("", details.getRequestId());
+    }
+
+    private static void assertRequestIdWrappedOntoView(UnsafeBuffer requestIdView) {
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+    }
+
+    @Test
     @DisplayName("patch value request round-trips cache id, key, value and request id")
     void patchRoundTrips() {
         // Arrange + Act
@@ -253,6 +374,31 @@ abstract class AbstractStringCacheRequestCodecTest {
         assertEquals(KEY, details.getKey().value());
         assertEquals(VALUE, details.getValue().value());
         assertEquals(REQUEST_ID, details.getRequestId());
+    }
+
+    @Test
+    @DisplayName("patch request wraps the request id onto the view while still decoding every other field in order")
+    void patchWrapsRequestIdViewAndPreservesFieldOrder() {
+        // Arrange
+        encodePatch(REQUEST_ID, CACHE_ID, KEY, VALUE, buffer);
+        var details = new PatchValueRequestDetails<>(new ReusableString(), new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        // Act
+        decoder.decodePatchValueRequest(buffer, 0, details, requestIdView);
+
+        // Assert - the request id is wrapped zero-copy onto the view rather than materialized as a String
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        // the details' String request id is intentionally left cleared on this allocation-free path
+        assertEquals("", details.getRequestId());
+        // every other var-data field still decodes correctly, proving the wrap preserves read order
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+        assertEquals(VALUE, details.getValue().value());
     }
 
     @Test

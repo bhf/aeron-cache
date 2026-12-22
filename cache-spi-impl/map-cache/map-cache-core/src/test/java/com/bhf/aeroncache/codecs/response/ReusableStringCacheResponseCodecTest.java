@@ -10,6 +10,7 @@ import com.bhf.aeroncache.models.results.CancelItemRemovalResult;
 import com.bhf.aeroncache.models.results.ClearCacheResult;
 import com.bhf.aeroncache.models.results.CreateCacheResult;
 import com.bhf.aeroncache.models.results.DeleteCacheResult;
+import com.bhf.aeroncache.models.results.GetCacheHashResult;
 import com.bhf.aeroncache.models.results.GetCacheEntryResult;
 import com.bhf.aeroncache.models.results.PatchValueResult;
 import com.bhf.aeroncache.models.results.RemoveCacheEntryResult;
@@ -159,6 +160,27 @@ class ReusableStringCacheResponseCodecTest {
     }
 
     @Test
+    @DisplayName("patch value response echoes the request id written from the view, with no String on the result")
+    void patchValueRoundTripsWritingRequestIdFromView() {
+        // Arrange - the direct patch path leaves the result's String request id unset; the request id
+        // is supplied by a buffer wrapped onto the original request's bytes.
+        var result = new PatchValueResult<>(new ReusableString(), ReusableString.build(KEY), ReusableString.build(VALUE));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        // Act
+        encoder.encodePatchValueResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new PatchValueResult<>(new ReusableString(), new ReusableString(), new ReusableString());
+        decoder.decodePatchValueResult(buffer, 0, decoded);
+
+        // Assert - request id survives and the other fields decode, proving var-data order is intact
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getEntryKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
     @DisplayName("remove cache entry response round-trips cache id, key, request id and status")
     void removeEntryRoundTrips() {
         var result = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
@@ -183,6 +205,40 @@ class ReusableStringCacheResponseCodecTest {
         result.setRequestId(REQUEST_ID);
 
         encoder.encodeItemRemovalCancelled(ReusableString.build(CACHE_ID), ReusableString.build(KEY), result, buffer);
+        var decoded = new CancelItemRemovalResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeItemRemovalCancelled(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("remove response echoes the request id written from the view, with no String on the result")
+    void removeEntryRoundTripsWritingRequestIdFromView() {
+        var result = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeRemoveCacheEntryResult(ReusableString.build(CACHE_ID), ReusableString.build(KEY), result, requestIdView, buffer);
+        var decoded = new RemoveCacheEntryResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeCacheEntryRemoved(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("item removal cancelled response echoes the request id written from the view, with no String on the result")
+    void itemRemovalCancelledRoundTripsWritingRequestIdFromView() {
+        var result = new CancelItemRemovalResult<>(new ReusableString(), new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeItemRemovalCancelled(ReusableString.build(CACHE_ID), ReusableString.build(KEY), result, requestIdView, buffer);
         var decoded = new CancelItemRemovalResult<>(new ReusableString(), new ReusableString());
         decoder.decodeItemRemovalCancelled(buffer, 0, decoded);
 
@@ -281,5 +337,108 @@ class ReusableStringCacheResponseCodecTest {
         assertEquals(2, decodedStats.removedCount);
         assertEquals(1, decodedStats.clearedCount);
         assertEquals(3, decodedStats.size);
+    }
+
+    @Test
+    @DisplayName("cache created response echoes the request id written from the view, with no String on the result")
+    void cacheCreatedRoundTripsWritingRequestIdFromView() {
+        var result = new CreateCacheResult<>(new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeCacheCreationResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new CreateCacheResult<>(new ReusableString());
+        decoder.decodeCacheCreated(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("cache cleared response echoes the request id written from the view, with no String on the result")
+    void cacheClearedRoundTripsWritingRequestIdFromView() {
+        var result = new ClearCacheResult<>(new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeCacheCleared(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new ClearCacheResult<>(new ReusableString());
+        decoder.decodeCacheCleared(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("cache deleted response echoes the request id written from the view, with no String on the result")
+    void cacheDeletedRoundTripsWritingRequestIdFromView() {
+        var result = new DeleteCacheResult<>(new ReusableString());
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeDeleteCache(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new DeleteCacheResult<>(new ReusableString());
+        decoder.decodeCacheDeleted(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("cache hash response echoes the request id written from the view, with no String on the result")
+    void cacheHashRoundTripsWritingRequestIdFromView() {
+        var result = new GetCacheHashResult<>(ReusableString.build(CACHE_ID));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setHash(123456789L);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeCacheHashResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new GetCacheHashResult<>(new ReusableString());
+        decoder.decodeCacheHashResult(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(123456789L, decoded.getHash());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("unsubscribe response echoes the request id written from the view, with no String on the result")
+    void unsubscribeRoundTripsWritingRequestIdFromView() {
+        var result = new CacheUnsubscribeResult<>(ReusableString.build(CACHE_ID));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeCacheUnsubscribeResponse(result, requestIdView, buffer);
+        var decoded = new CacheUnsubscribeResult<>(new ReusableString());
+        decoder.decodeCacheUnsubscribeResult(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("cache stats response echoes the request id written from the view, with no String on the result")
+    void cacheStatsRoundTripsWritingRequestIdFromView() {
+        var result = new CacheStatsResult<ReusableString>();
+        var stats = new CacheStats<>(ReusableString.build(CACHE_ID));
+        stats.addedCount = 5;
+        stats.removedCount = 2;
+        stats.clearedCount = 1;
+        stats.size = 3;
+        result.getStats().add(stats);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeCacheStatsResult(result, requestIdView, buffer);
+        var decoded = new CacheStatsResult<ReusableString>();
+        decoder.decodeAllCacheStatsResult(buffer, 0, decoded);
+
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(1, decoded.getStats().size());
+        assertEquals(CACHE_ID, decoded.getStats().get(0).getCacheId().value());
     }
 }
