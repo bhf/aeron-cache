@@ -50,5 +50,14 @@ public class MapCacheClientFactory implements CacheClientFactory{
         return new ReusableStringCountersCacheResponseDecoder();
     }
 
+    @Override
+    public CacheResponseDecoder getBytesCacheResponseDecoder() {
+        return new ReusableBytesCacheResponseDecoder();
+    }
+
+    @Override
+    public CountersCacheResponseDecoder getBytesCountersResponseDecoder() {
+        return new ReusableBytesCountersCacheResponseDecoder();
+    }
 
 }

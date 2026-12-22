@@ -37,6 +37,7 @@ import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
 import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
+import com.bhf.aeroncache.utils.SupplierUtils;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import com.bhf.aeroncache.transport.TransportMedia;
 import com.bhf.aeroncache.utils.ClusterUtils;
@@ -229,13 +230,18 @@ public class GatewayApplication extends Jooby {
         try {
             CacheClientFactory clientFactory = getCacheClientFactory();
             var cacheRequestEncoder = clientFactory.getCacheRequestEncoder();
-            var responseDecoder = clientFactory.getCacheResponseDecoder();
             var schemaDetailsProvider = clientFactory.getSchemaDetails();
-            var indexSupplier = clientFactory.getIndexSupplier();
-            var keySupplier = clientFactory.getKeySupplier();
-            var valueSupplier = clientFactory.getValueSupplier();
-            var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
+
+            // The Aeron gateway decodes cluster responses into buffer-backed ReusableBytes result fields (zero-copy
+            // wrap, no intermediate String). Only this gateway opts into bytes (via the factory's bytes decoders,
+            // which keeps the impl runtime-only on the classpath); the shared factory still serves ReusableString to
+            // the other transports through its default String decoders.
+            var responseDecoder = clientFactory.getBytesCacheResponseDecoder();
+            var countersResponseDecoder = clientFactory.getBytesCountersResponseDecoder();
+            var indexSupplier = SupplierUtils.bytesSupplier;
+            var keySupplier = SupplierUtils.bytesSupplier;
+            var valueSupplier = SupplierUtils.bytesSupplier;
 
             clusteredMode = useClusteredMode;
             log.info("Clustered mode: {}", clusteredMode);

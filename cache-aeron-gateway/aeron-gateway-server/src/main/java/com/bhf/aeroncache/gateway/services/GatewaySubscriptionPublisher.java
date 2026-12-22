@@ -10,6 +10,7 @@ import com.bhf.aeroncache.gateway.model.*;
 import com.bhf.aeroncache.gateway.services.near.NearCacheSubscriptions;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
@@ -411,9 +412,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         if (entries == null || entries.isEmpty()) {
             return;
         }
-        var cacheId = result.getCacheId().toString();
+        var cacheId = text(result.getCacheId());
         entries.forEach((key, value) -> {
-            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, String.valueOf(key.value()), value.value(),
+            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, text(key), text(value),
                     requestId);
             updates.accept(streamUpdate);
         });
@@ -483,38 +484,41 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     @Override
     public void handleCacheCleared(ClearCacheResult<I> result) {
         super.handleCacheCleared(result);
-        streamUpdate.set(String.valueOf(result.getCacheId()), CacheUpdateEvent.EventType.CLEAR_CACHE, null, null,
+        var cacheId = text(result.getCacheId());
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null,
                 result.getRequestId());
-        dispatchStreamUpdate(result.getCacheId().value(), null);
+        dispatchStreamUpdate(cacheId, null);
     }
 
     @Override
     public void handleCacheDeleted(DeleteCacheResult<I> result) {
         super.handleCacheDeleted(result);
-        nearCache.onCacheDeleted(String.valueOf(result.getCacheId().value()));
-        streamUpdate.set(String.valueOf(result.getCacheId()), CacheUpdateEvent.EventType.DELETE_CACHE, null, null,
+        var cacheId = text(result.getCacheId());
+        nearCache.onCacheDeleted(cacheId);
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.DELETE_CACHE, null, null,
                 result.getRequestId());
-        dispatchStreamUpdate(result.getCacheId().value(), null);
+        dispatchStreamUpdate(cacheId, null);
     }
 
     @Override
     public void handleCacheEntryRemoved(RemoveCacheEntryResult<I, K> result) {
         super.handleCacheEntryRemoved(result);
-        var key = result.getKey().value().toString();
-        streamUpdate.set(String.valueOf(result.getCacheId()), CacheUpdateEvent.EventType.REMOVE_ITEM, key, null,
+        var cacheId = text(result.getCacheId());
+        var key = text(result.getKey());
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM, key, null,
                 result.getRequestId());
-        dispatchStreamUpdate(result.getCacheId().value(), key);
+        dispatchStreamUpdate(cacheId, key);
     }
 
     @Override
     public void handleCacheEntryUpdated(CacheEntryUpdateResult<I, K, V> result) {
-        var subscribers = cacheSubscriptions.get(result.getCacheId().value());
+        var cacheId = text(result.getCacheId());
+        var subscribers = cacheSubscriptions.get(cacheId);
         if (subscribers == null) {
             return;
         }
-        var cacheId = String.valueOf(result.getCacheId());
-        var key = result.getKey().value().toString();
-        var value = result.getValue().value();
+        var key = text(result.getKey());
+        var value = text(result.getValue());
         var requestId = result.getRequestId();
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
@@ -558,13 +562,19 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     }
 
     private void dispatchCounterValue(I cacheId, K key, Object counterValue, String requestId) {
-        var keyText = key.value().toString();
-        streamUpdate.set(String.valueOf(cacheId), CacheUpdateEvent.EventType.ADD_ITEM, keyText, counterValue, requestId);
-        dispatchStreamUpdate(cacheId.value(), keyText);
+        var cacheIdText = text(cacheId);
+        var keyText = text(key);
+        streamUpdate.set(cacheIdText, CacheUpdateEvent.EventType.ADD_ITEM, keyText, counterValue, requestId);
+        dispatchStreamUpdate(cacheIdText, keyText);
+    }
+
+    /** Render a reusable id/key/value as text, regardless of whether it is String- or buffer-backed. */
+    private static String text(Reusable field) {
+        return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
     }
 
     /** Deliver {@code streamUpdate} to a cache's subscribers, only those wanting {@code key} unless it is null. */
-    private void dispatchStreamUpdate(Object cacheKey, String key) {
+    private void dispatchStreamUpdate(String cacheKey, String key) {
         var subscribers = cacheSubscriptions.get(cacheKey);
         if (subscribers == null) {
             return;

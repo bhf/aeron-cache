@@ -20,6 +20,7 @@ import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionRegistry;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.integrity.ContentHashes;
@@ -353,9 +354,9 @@ public class GatewayIngressAgent implements Agent {
         bulkResultEntries.reset();
         for (Object o : result.getOperations()) {
             final CacheOperationResultDetails details = (CacheOperationResultDetails) o;
-            final String cacheId = details.getCacheId() == null ? null : String.valueOf(details.getCacheId().value());
-            final String key = details.getKey() == null ? null : String.valueOf(details.getKey().value());
-            final String value = details.getValue() == null ? null : String.valueOf(details.getValue().value());
+            final String cacheId = str(details.getCacheId());
+            final String key = str(details.getKey());
+            final String value = str(details.getValue());
             bulkResultEntries.next().set(details.getOperationStatus(), details.getRequestId(), cacheId, key, value);
         }
         egressWriter.writeBulkResponse(publication, correlationId, bulkResultEntries.view(), result.isEndOfBatch());
@@ -565,9 +566,16 @@ public class GatewayIngressAgent implements Agent {
         return true;
     }
 
-    /** Render a reusable result field (cacheId/key) as a String for the echoed response, mirroring the read paths. */
+    /**
+     * Render a reusable result field (cacheId/key/value) as a String for the echoed response. Handles both
+     * buffer-backed (ReusableBytes) and String-backed fields via {@link TextValue}, and counter values
+     * (ReusableLong, not a TextValue) via their boxed value. Returns null for a null field.
+     */
     private static String str(Reusable field) {
-        return field == null ? null : String.valueOf(field.value());
+        if (field == null) {
+            return null;
+        }
+        return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
     }
 
     private static GatewayRequestType commandRequestType(int msgType) {
@@ -683,9 +691,9 @@ public class GatewayIngressAgent implements Agent {
     }
 
     private void respondEntry(Publication publication, String correlationId, GetCacheEntryResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
-        final String key = result.getEntryKey() == null ? null : String.valueOf(result.getEntryKey().value());
-        final String value = result.getEntryValue() == null ? null : String.valueOf(result.getEntryValue().value());
+        final String cacheId = str(result.getCacheId());
+        final String key = str(result.getEntryKey());
+        final String value = str(result.getEntryValue());
         egressWriter.writeCommandResponse(publication, correlationId, result.getStatus(), cacheId, key, value);
     }
 
@@ -695,11 +703,11 @@ public class GatewayIngressAgent implements Agent {
      * batch's items together with the {@code endOfBatch} flag so the client can detect completion.
      */
     private void streamEntries(Publication publication, String correlationId, GetAllCacheEntriesResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
+        final String cacheId = str(result.getCacheId());
         streamEntryItems.clear();
         result.getValues().forEach((k, v) -> streamEntryItems.put(
-                String.valueOf(((Reusable) k).value()),
-                v == null ? null : String.valueOf(((Reusable) v).value())));
+                str((Reusable) k),
+                str((Reusable) v)));
         egressWriter.writeEntries(publication, correlationId, result.getStatus(), cacheId, streamEntryItems, result.isEndOfBatch(), result.getHash());
     }
 
@@ -712,7 +720,7 @@ public class GatewayIngressAgent implements Agent {
         for (Object o : result.getStats()) {
             final CacheStats stat = (CacheStats) o;
             statEntries.next().set(
-                    String.valueOf(stat.getCacheId().value()),
+                    str(stat.getCacheId()),
                     stat.addedCount, stat.removedCount, stat.clearedCount, stat.size);
         }
         egressWriter.writeStats(publication, correlationId, result.getOperationStatus(), statEntries.view(), true);
@@ -724,8 +732,8 @@ public class GatewayIngressAgent implements Agent {
             final TimerDetails timer = (TimerDetails) o;
             timerEntries.next().set(
                     timer.timerType.name(),
-                    String.valueOf(timer.getCacheId().value()),
-                    String.valueOf(timer.getKey().value()),
+                    str(timer.getCacheId()),
+                    str(timer.getKey()),
                     timer.deadline);
         }
         egressWriter.writeTimers(publication, correlationId, result.getOperationStatus(), timerEntries.view(), result.isEndOfBatch());
@@ -769,7 +777,7 @@ public class GatewayIngressAgent implements Agent {
      * {@code CacheHashResult}). Runs on the egress thread, so it uses the egress writer.
      */
     private void streamHash(Publication publication, String correlationId, GetCacheHashResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
+        final String cacheId = str(result.getCacheId());
         egressWriter.writeHash(publication, correlationId, result.getStatus(), cacheId, result.getHash());
     }
 
