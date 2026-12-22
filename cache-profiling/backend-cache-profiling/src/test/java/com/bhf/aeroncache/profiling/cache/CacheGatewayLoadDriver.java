@@ -16,8 +16,10 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -145,6 +147,79 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
     }
 
     /**
+     * Open one whole-cache subscription per cache in the given mode and block until every subscription is
+     * acknowledged, so the subsequent write-driven load fans mutations out through the backend's subscription
+     * path. With the gateway's near cache off, each gateway-side subscription registers the gateway's single
+     * cluster session at the backend, so the cache child performs the real subscription dispatch (and, in patch
+     * mode, the per-mutation merge-patch compute). Subscriptions are re-sent while waiting so a transient drop
+     * during warm-up does not wedge setup; a repeat subscribe is acknowledged, so re-sending is safe.
+     * <p>
+     * Only one subscription per cache is opened: the Aeron gateway collapses to a single backend cluster session
+     * and de-dupes upstream subscriptions per (cacheId, key, mode), so additional gateway-side subscribers would
+     * not change what the backend does. Subscribing more here would profile gateway fan-out, not the backend's.
+     *
+     * @param cacheCount     the number of caches (matching {@link #setupCaches}) to subscribe to.
+     * @param patch          {@code true} for patch-mode subscriptions, {@code false} for full-mode.
+     * @param timeoutSeconds how long to wait for every subscription to be acknowledged.
+     */
+    void subscribeAll(int cacheCount, boolean patch, long timeoutSeconds) {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        for (int i = 0; i < cacheCount; i++) {
+            subscribe(cacheId(i), patch);
+        }
+        var lastSend = System.nanoTime();
+        while (listener.ackedCaches.size() < cacheCount) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("Only " + listener.ackedCaches.size() + " of " + cacheCount
+                        + " subscriptions acknowledged within " + timeoutSeconds + "s");
+            }
+            if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
+                for (int i = 0; i < cacheCount; i++) {
+                    if (!listener.ackedCaches.contains(cacheId(i))) {
+                        subscribe(cacheId(i), patch);
+                    }
+                }
+                lastSend = System.nanoTime();
+            }
+            LockSupport.parkNanos(5_000_000L);
+        }
+        log.info("Opened {} whole-cache {} subscriptions", cacheCount, patch ? "patch" : "full");
+    }
+
+    /**
+     * Send one whole-cache subscription. {@code keys=null} denotes a whole-cache subscription; snapshot is off
+     * since the caches are freshly created and empty, so no snapshot work dominates the write-driven profile.
+     */
+    private void subscribe(String cacheId, boolean patch) {
+        offer(() -> client.subscribe(next(), List.of(cacheId), null, patch, false, false));
+    }
+
+    /**
+     * The subscribed caches that observed no streaming update across the run - a fan-out health check: under
+     * write-driven load every subscribed cache must receive pushes, so a non-empty result means the backend's
+     * subscription dispatch is not reaching the client.
+     */
+    List<String> silentCaches(int cacheCount) {
+        var silent = new ArrayList<String>();
+        for (int i = 0; i < cacheCount; i++) {
+            var count = listener.updatesPerCache.get(cacheId(i));
+            if (count == null || count.get() == 0) {
+                silent.add(cacheId(i));
+            }
+        }
+        return silent;
+    }
+
+    /** Total streaming updates observed across all subscribed caches. */
+    long totalStreamUpdates() {
+        long total = 0;
+        for (var count : listener.updatesPerCache.values()) {
+            total += count.get();
+        }
+        return total;
+    }
+
+    /**
      * Drive a rate-paced read/write mix for {@code seconds}. {@code readRatio} is the fraction of requests that
      * are reads ({@code getEntry}); the rest are writes ({@code addEntry}) of a changing value so overwrites are
      * real changes. Returns the number of requests issued.
@@ -214,6 +289,8 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
     private final class CommandResponseListener implements GatewayClientListener {
 
         private final Map<String, OperationStatus> responses = new ConcurrentHashMap<>();
+        private final Set<String> ackedCaches = ConcurrentHashMap.newKeySet();
+        private final Map<String, AtomicLong> updatesPerCache = new ConcurrentHashMap<>();
         private volatile boolean capture = true;
 
         @Override
@@ -234,7 +311,16 @@ final class CacheGatewayLoadDriver implements AutoCloseable {
         }
 
         @Override
+        public void onSubscribeAck(String correlationId, OperationStatus status, List<String> cacheIds) {
+            if (cacheIds != null) {
+                ackedCaches.addAll(cacheIds);
+            }
+        }
+
+        @Override
         public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+            completed.incrementAndGet();
+            updatesPerCache.computeIfAbsent(cacheId, k -> new AtomicLong()).incrementAndGet();
         }
 
         @Override

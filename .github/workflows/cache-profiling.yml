@@ -32,9 +32,17 @@ on:
         type: string
         default: '2000'
       readRatio:
-        description: 'Fraction of requests that are reads (0.0-1.0)'
+        description: 'Fraction of requests that are reads (0.0-1.0); ignored when subscriptionMode is FULL/PATCH (write-only)'
         type: string
         default: '0.5'
+      subscriptionMode:
+        description: 'NONE = read/write command mix; FULL/PATCH = one whole-cache subscription per cache + write-only load to profile backend fan-out'
+        type: choice
+        options:
+          - NONE
+          - FULL
+          - PATCH
+        default: NONE
 
 env:
   # 4.x is required for JDK 25: async-profiler 3.0 SIGSEGVs the target JVM on attach under JDK 25.
@@ -85,6 +93,7 @@ jobs:
           -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
           -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
           -Pprofile.readRatio=${{ inputs.readRatio }}
+          -Pprofile.subscriptionMode=${{ inputs.subscriptionMode }}
           -Pprofile.asprof=$ASPROF
 
       - name: Upload profile

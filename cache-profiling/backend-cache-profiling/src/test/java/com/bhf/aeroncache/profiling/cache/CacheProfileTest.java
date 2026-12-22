@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Orchestrates an isolated CPU+allocation profile of the backend cache (a 1-node RAFT cluster node or an
@@ -30,6 +31,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * which forwards it to the cache child. The gateway's near cache is off so every read and write reaches the
  * cache. The real readiness barrier is the gateway reporting the backend connected and the load driver's caches
  * being created; the cache child exposes no HTTP port of its own.
+ * <p>
+ * {@code -Pprofile.subscriptionMode} selects what is profiled: {@code NONE} (default) drives the read/write
+ * command mix above; {@code FULL} or {@code PATCH} opens one whole-cache subscription per cache in that mode
+ * and drives write-only load, so the capture reflects the backend's subscription fan-out - and, for
+ * {@code PATCH}, the per-mutation merge-patch compute on the cluster thread. Because the Aeron gateway collapses
+ * to a single backend cluster session, one subscription per cache is all the backend sees; the run asserts
+ * every subscribed cache received updates so a broken fan-out fails the profile rather than silently measuring
+ * nothing.
  */
 @DisplayName("Backend cache profiling")
 class CacheProfileTest {
@@ -38,6 +47,7 @@ class CacheProfileTest {
 
     private static final long GATEWAY_READY_TIMEOUT_SECONDS = 120;
     private static final long CACHE_CREATE_TIMEOUT_SECONDS = 60;
+    private static final long SUBSCRIBE_TIMEOUT_SECONDS = 60;
 
     @Test
     void profileBackendCache() throws Exception {
@@ -52,6 +62,10 @@ class CacheProfileTest {
         var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
         var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
         var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
+        // NONE (default) drives the read/write command mix; FULL/PATCH opens one whole-cache subscription per
+        // cache and drives write-only load so the backend's subscription fan-out (and, for PATCH, the merge-patch
+        // compute) is what the profile captures.
+        var subscriptionMode = ProfileProps.str("profile.subscriptionMode", "NONE").toUpperCase();
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so the shared external media driver, the "
@@ -76,12 +90,28 @@ class CacheProfileTest {
             driver = new CacheGatewayLoadDriver().start(aeronDir, backend.clustered(), GATEWAY_READY_TIMEOUT_SECONDS);
             driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS);
 
+            var subscribing = !"NONE".equals(subscriptionMode);
+            if (subscribing) {
+                var patch = "PATCH".equals(subscriptionMode);
+                driver.subscribeAll(cacheCount, patch, SUBSCRIBE_TIMEOUT_SECONDS);
+                // Write-driven under subscription load: force all writes so every mutation fans out.
+                readRatio = 0.0;
+                log.info("Subscription profiling enabled (mode={}): driving write-only load for fan-out", subscriptionMode);
+            }
+
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
             driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
 
             profiler.start(cache.pid(), jfr);
             driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
             profiler.stop(cache.pid());
+
+            if (subscribing) {
+                var silent = driver.silentCaches(cacheCount);
+                assertTrue(silent.isEmpty(), () -> "Subscribed caches received no streaming updates (fan-out broken): " + silent);
+                log.info("Subscription fan-out healthy: {} streaming updates across {} caches",
+                        driver.totalStreamUpdates(), cacheCount);
+            }
 
             new ProfileReport("backend-cache", backend.label(), warmupSeconds, durationSeconds, cache.pid(), jfr.toString())
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
