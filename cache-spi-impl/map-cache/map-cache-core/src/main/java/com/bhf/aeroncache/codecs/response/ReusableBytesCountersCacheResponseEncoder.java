@@ -64,6 +64,17 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeIncrementResult(ReusableBytes cacheId, IncrementCounterResult<ReusableBytes, ReusableBytes> result, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        incrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
+                .counterValue(result.getCounterValue())
+                .status(getOperationStatus(result.getStatus()));
+        incrementEncoder.cacheId(cacheId.asString());
+        incrementEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+        incrementEncoder.counterId(result.getKey().asString());
+        return incrementEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeDecrementResult(ReusableBytes cacheId, DecrementCounterResult<ReusableBytes, ReusableBytes> result, MutableDirectBuffer egressBuffer) {
         decrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
@@ -75,12 +86,34 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public int encodeDecrementResult(ReusableBytes cacheId, DecrementCounterResult<ReusableBytes, ReusableBytes> result, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        decrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
+                .counterValue(result.getCounterValue())
+                .status(getOperationStatus(result.getStatus()));
+        decrementEncoder.cacheId(cacheId.asString());
+        decrementEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+        decrementEncoder.counterId(result.getKey().asString());
+        return decrementEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeSetCounterResult(ReusableBytes cacheId, SetCounterResult<ReusableBytes, ReusableBytes> result, MutableDirectBuffer egressBuffer) {
         setEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
         setEncoder.cacheId(cacheId.asString());
         setEncoder.requestId(result.getRequestId());
+        setEncoder.counterId(result.getKey().asString());
+        return setEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeSetCounterResult(ReusableBytes cacheId, SetCounterResult<ReusableBytes, ReusableBytes> result, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        setEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
+                .counterValue(result.getCounterValue())
+                .status(getOperationStatus(result.getStatus()));
+        setEncoder.cacheId(cacheId.asString());
+        setEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
         setEncoder.counterId(result.getKey().asString());
         return setEncoder.encodedLength() + headerEncoder.encodedLength();
     }

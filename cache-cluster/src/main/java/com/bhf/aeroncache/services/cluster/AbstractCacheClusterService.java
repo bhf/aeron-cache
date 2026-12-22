@@ -369,15 +369,16 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                          CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                          CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService,
                                          CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        countersRequestDecoder.decodeSetCounterRequest(buffer, offset, setCounterRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        countersRequestDecoder.decodeSetCounterRequest(buffer, offset, setCounterRequestDetails, requestIdView);
         tracingService.startSetCounterRequest(setCounterRequestDetails);
         I cacheId = setCounterRequestDetails.getCacheId();
         K counterId = setCounterRequestDetails.getCounterId();
         long counterValue = setCounterRequestDetails.getCounterValue();
-        var requestId = setCounterRequestDetails.getRequestId();
-        var result = processSetCounter(cacheId, counterId, counterValue, requestId, countersCacheManager);
+        var result = processSetCounter(cacheId, counterId, counterValue, null, countersCacheManager);
         log.info("Result for set counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
-        handlePostSetCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService);
+        handlePostSetCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endSetCounterRequest(setCounterRequestDetails);
     }
 
@@ -388,7 +389,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         setCounterResult.clear();
         setCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         setCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        setCounterResult.setRequestId(requestId);
+        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
+        // path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            setCounterResult.setRequestId(requestId);
+        }
         setCounterResult.setStatus(counterOpResult.getStatus());
         setCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return setCounterResult;
@@ -398,6 +403,19 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                         CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                         CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostSetCounter} used by the direct counter path. The echoed
+     * requestId is written straight from {@code requestIdView} into the response; the subscriber update
+     * reuses that same encoded message. The result's own String requestId is not read on this path.
+     */
+    protected void handlePostSetCounter(I cacheId, SetCounterResult<I, K> result, ClientSession session,
+                                        CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
+                                        CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
+        var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
     }
@@ -418,15 +436,16 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                                CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                                CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService,
                                                CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        countersRequestDecoder.decodeDecrementCounterRequest(buffer, offset, decrementCounterRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        countersRequestDecoder.decodeDecrementCounterRequest(buffer, offset, decrementCounterRequestDetails, requestIdView);
         tracingService.startDecrementCounterRequest(decrementCounterRequestDetails);
         I cacheId = decrementCounterRequestDetails.getCacheId();
         K counterId = decrementCounterRequestDetails.getCounterId();
         long amount = decrementCounterRequestDetails.getAmount();
-        var requestId = decrementCounterRequestDetails.getRequestId();
-        var result = processDecrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
+        var result = processDecrementCounter(cacheId, counterId, amount, null, countersCacheManager);
         log.info("Result for decrement counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
-        handlePostDecrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService);
+        handlePostDecrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endDecrementCounterRequest(decrementCounterRequestDetails);
     }
 
@@ -437,7 +456,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         decrementCounterResult.clear();
         decrementCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         decrementCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        decrementCounterResult.setRequestId(requestId);
+        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
+        // path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            decrementCounterResult.setRequestId(requestId);
+        }
         decrementCounterResult.setStatus(counterOpResult.getStatus());
         decrementCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return decrementCounterResult;
@@ -447,6 +470,19 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostDecrementCounter} used by the direct counter path. The
+     * echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
+     * update reuses that same encoded message. The result's own String requestId is not read on this path.
+     */
+    protected void handlePostDecrementCounter(I cacheId, DecrementCounterResult<I, K> result, ClientSession session,
+                                              CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
+                                              CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
+        var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
     }
@@ -467,15 +503,16 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                                CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                                CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService,
                                                CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        countersRequestDecoder.decodeIncrementCounterRequest(buffer, offset, incrementCounterRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        countersRequestDecoder.decodeIncrementCounterRequest(buffer, offset, incrementCounterRequestDetails, requestIdView);
         tracingService.startIncrementCounterRequest(incrementCounterRequestDetails);
         I cacheId = incrementCounterRequestDetails.getCacheId();
         K counterId = incrementCounterRequestDetails.getCounterId();
         long amount = incrementCounterRequestDetails.getAmount();
-        var requestId = incrementCounterRequestDetails.getRequestId();
-        var result = processIncrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
+        var result = processIncrementCounter(cacheId, counterId, amount, null, countersCacheManager);
         log.info("Result for increment counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
-        handlePostIncrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService);
+        handlePostIncrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endIncrementCounterRequest(incrementCounterRequestDetails);
     }
 
@@ -486,7 +523,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         incrementCounterResult.clear();
         incrementCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         incrementCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        incrementCounterResult.setRequestId(requestId);
+        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
+        // path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            incrementCounterResult.setRequestId(requestId);
+        }
         incrementCounterResult.setStatus(counterOpResult.getStatus());
         incrementCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return incrementCounterResult;
@@ -496,6 +537,19 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostIncrementCounter} used by the direct counter path. The
+     * echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
+     * update reuses that same encoded message. The result's own String requestId is not read on this path.
+     */
+    protected void handlePostIncrementCounter(I cacheId, IncrementCounterResult<I, K> result, ClientSession session,
+                                              CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
+                                              CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
+        var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
     }

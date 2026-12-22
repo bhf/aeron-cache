@@ -19,6 +19,9 @@ import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.SupplierUtils;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -145,6 +148,63 @@ class ReusableStringCountersCacheResponseCodecTest {
         result.setCounterValue(100L);
 
         encoder.encodeSetCounterResult(ReusableString.build(CACHE_ID), result, buffer);
+        var decoded = new SetCounterResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeSetCounterResponse(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(100L, decoded.getCounterValue());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("increment response echoes the request id written from the view, with no String on the result")
+    void incrementRoundTripsWritingRequestIdFromView() {
+        var result = new IncrementCounterResult<>(new ReusableString(), ReusableString.build(KEY));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setCounterValue(15L);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeIncrementResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new IncrementCounterResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeIncrementCounterResponse(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(15L, decoded.getCounterValue());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("decrement response echoes the request id written from the view, with no String on the result")
+    void decrementRoundTripsWritingRequestIdFromView() {
+        var result = new DecrementCounterResult<>(new ReusableString(), ReusableString.build(KEY));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setCounterValue(8L);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeDecrementResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new DecrementCounterResult<>(new ReusableString(), new ReusableString());
+        decoder.decodeDecrementCounterResponse(buffer, 0, decoded);
+
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getKey().value());
+        assertEquals(8L, decoded.getCounterValue());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("set counter response echoes the request id written from the view, with no String on the result")
+    void setRoundTripsWritingRequestIdFromView() {
+        var result = new SetCounterResult<>(new ReusableString(), ReusableString.build(KEY));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setCounterValue(100L);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        encoder.encodeSetCounterResult(ReusableString.build(CACHE_ID), result, requestIdView, buffer);
         var decoded = new SetCounterResult<>(new ReusableString(), new ReusableString());
         decoder.decodeSetCounterResponse(buffer, 0, decoded);
 
