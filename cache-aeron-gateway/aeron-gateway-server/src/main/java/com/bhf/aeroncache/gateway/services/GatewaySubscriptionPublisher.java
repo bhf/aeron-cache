@@ -523,9 +523,16 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var requestId = result.getRequestId();
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
-        // Read before the near cache session, itself a subscriber, overwrites it with the new value.
-        var previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
-        var newJson = text(result.getValue());
+        // A merge patch is only built for a patch-generating subscriber of a non-cluster-patch update. Reading the
+        // baseline and materialising newJson (a full-value String) eagerly would allocate on every update even when
+        // no subscriber wants a patch, so skip both unless one does. The baseline must still be read before the near
+        // cache session, itself a subscriber, overwrites it with the new value - hence before the dispatch loop.
+        String previousJson = null;
+        String newJson = null;
+        if (!fromClusterPatch && hasPatchSubscriber(subscribers)) {
+            previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
+            newJson = text(result.getValue());
+        }
         for (var subscriber : subscribers) {
             if (!subscriber.matches(key)) {
                 continue;
@@ -572,6 +579,16 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     /** Render a reusable id/key/value as text, regardless of whether it is String- or buffer-backed. */
     private static String text(Reusable field) {
         return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
+    }
+
+    /** Whether any subscriber generates merge patches, so the (allocating) baseline/newJson is only built when needed. */
+    private static boolean hasPatchSubscriber(List<KeyFilteredConsumer> subscribers) {
+        for (var subscriber : subscribers) {
+            if (subscriber.generatesPatch()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
