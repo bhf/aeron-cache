@@ -386,6 +386,9 @@ public class GatewayIngressAgent implements Agent {
         if (handleRegularCacheWrite(responsePublication, msgType, correlationId, ttl)) {
             return;
         }
+        if (handleCounterCacheWrite(responsePublication, msgType, correlationId, ttl, counterValue)) {
+            return;
+        }
 
         final String cacheId = commandDecoder.cacheId();
         final String key = commandDecoder.key();
@@ -430,10 +433,6 @@ public class GatewayIngressAgent implements Agent {
             case GET_TIMERS_MSG_ID -> cacheSubs.getAllTimers(correlationId,
                     (Consumer<AllTimersResult>) o -> streamTimers(responsePublication, correlationId, (AllTimersResult) o));
 
-            case CREATE_COUNTER_CACHE_MSG_ID -> countersSubs.sendCreateCache(correlationId, cacheId,
-                    (Consumer<CreateCacheResult>) o -> respondStatus(responsePublication, correlationId, ((CreateCacheResult) o).getStatus(), cacheId));
-            case ADD_COUNTER_ENTRY_MSG_ID -> countersSubs.addCacheEntry(correlationId, cacheId, key, counterValue, ttl,
-                    (Consumer<AddCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((AddCacheEntryResult) o).getStatus(), cacheId, key, null));
             case GET_COUNTER_ENTRY_MSG_ID -> {
                 if (countersNearCache != null) {
                     nearGetEntry(responsePublication, correlationId, countersNearCache, countersSubs, cacheId, key);
@@ -442,10 +441,6 @@ public class GatewayIngressAgent implements Agent {
                             (Consumer<GetCacheEntryResult>) o -> respondEntry(responsePublication, correlationId, (GetCacheEntryResult) o));
                 }
             }
-            case CLEAR_COUNTER_CACHE_MSG_ID -> countersSubs.clearCache(correlationId, cacheId,
-                    (Consumer<ClearCacheResult>) o -> respondStatus(responsePublication, correlationId, ((ClearCacheResult) o).getStatus(), cacheId));
-            case DELETE_COUNTER_CACHE_MSG_ID -> countersSubs.deleteCache(correlationId, cacheId,
-                    (Consumer<DeleteCacheResult>) o -> respondStatus(responsePublication, correlationId, ((DeleteCacheResult) o).getStatus(), cacheId));
             case GET_COUNTER_ENTRIES_MSG_ID -> {
                 if (countersNearCache != null) {
                     nearGetEntries(responsePublication, correlationId, countersNearCache, countersSubs, cacheId);
@@ -464,16 +459,6 @@ public class GatewayIngressAgent implements Agent {
             }
             case GET_COUNTER_STATS_MSG_ID -> countersSubs.getAllCacheStats(correlationId,
                     (Consumer<CacheStatsResult>) o -> streamStats(responsePublication, correlationId, (CacheStatsResult) o));
-            case REMOVE_COUNTER_ENTRY_MSG_ID -> countersSubs.removeCacheEntry(correlationId, cacheId, key,
-                    (Consumer<RemoveCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((RemoveCacheEntryResult) o).getStatus(), cacheId, key, null));
-            case CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID -> countersSubs.cancelItemRemoval(correlationId, cacheId, key,
-                    (Consumer<CancelItemRemovalResult>) o -> respondStatus(responsePublication, correlationId, ((CancelItemRemovalResult) o).getStatus(), cacheId, key, null));
-            case INCREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.incrementCounter(correlationId, cacheId, key, counterValue, ttl,
-                    (Consumer<IncrementCounterResult>) o -> respondCounter(responsePublication, correlationId, ((IncrementCounterResult) o).getStatus(), cacheId, key, ((IncrementCounterResult) o).getCounterValue()));
-            case DECREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.decrementCounter(correlationId, cacheId, key, counterValue, ttl,
-                    (Consumer<DecrementCounterResult>) o -> respondCounter(responsePublication, correlationId, ((DecrementCounterResult) o).getStatus(), cacheId, key, ((DecrementCounterResult) o).getCounterValue()));
-            case SET_COUNTER_ENTRY_MSG_ID -> countersSubs.setCounter(correlationId, cacheId, key, counterValue, ttl,
-                    (Consumer<SetCounterResult>) o -> respondCounter(responsePublication, correlationId, ((SetCounterResult) o).getStatus(), cacheId, key, ((SetCounterResult) o).getCounterValue()));
 
             default -> {
                 log.warn("Unknown gateway command msgType {}", msgType);
@@ -527,6 +512,55 @@ public class GatewayIngressAgent implements Agent {
                     (Consumer<RemoveCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((RemoveCacheEntryResult) o).getStatus(), str(((RemoveCacheEntryResult) o).getCacheId()), str(((RemoveCacheEntryResult) o).getKey()), null));
             case CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> cacheSubs.cancelItemRemoval(correlationId, cacheIdView, keyView,
                     (Consumer<CancelItemRemovalResult>) o -> respondStatus(responsePublication, correlationId, ((CancelItemRemovalResult) o).getStatus(), str(((CancelItemRemovalResult) o).getCacheId()), str(((CancelItemRemovalResult) o).getKey()), null));
+        }
+        return true;
+    }
+
+    /**
+     * Counter-cache counterpart of {@link #handleRegularCacheWrite}. The counter value ops carry the counter value
+     * as a fixed field, so only cacheId/key travel zero-copy; create/clear/delete reuse the inherited view forwards.
+     * Returns {@code false} (consuming no var-data) for any non-counter-write command.
+     */
+    private boolean handleCounterCacheWrite(Publication responsePublication, int msgType, String correlationId, long ttl, long counterValue) {
+        switch (msgType) {
+            case CREATE_COUNTER_CACHE_MSG_ID, ADD_COUNTER_ENTRY_MSG_ID, CLEAR_COUNTER_CACHE_MSG_ID,
+                    DELETE_COUNTER_CACHE_MSG_ID, REMOVE_COUNTER_ENTRY_MSG_ID, CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID,
+                    INCREMENT_COUNTER_ENTRY_MSG_ID, DECREMENT_COUNTER_ENTRY_MSG_ID, SET_COUNTER_ENTRY_MSG_ID -> { }
+            default -> {
+                return false;
+            }
+        }
+
+        commandDecoder.wrapCacheId(cacheIdView);
+        commandDecoder.wrapKey(keyView);
+
+        metrics.onRequest(commandRequestType(msgType));
+
+        if (!clusterConnected) {
+            log.warn("Rejecting gateway command msgType {}: backend cache not connected", msgType);
+            egressWriter.writeError(responsePublication, correlationId, CacheOperationStatus.ERROR, "Backend cache not connected");
+            return true;
+        }
+
+        switch (msgType) {
+            case CREATE_COUNTER_CACHE_MSG_ID -> countersSubs.sendCreateCache(correlationId, cacheIdView,
+                    (Consumer<CreateCacheResult>) o -> respondStatus(responsePublication, correlationId, ((CreateCacheResult) o).getStatus(), str(((CreateCacheResult) o).getCacheId())));
+            case ADD_COUNTER_ENTRY_MSG_ID -> countersSubs.addCounterEntry(correlationId, cacheIdView, keyView, counterValue, ttl,
+                    (Consumer<AddCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((AddCacheEntryResult) o).getStatus(), str(((AddCacheEntryResult) o).getCacheId()), str(((AddCacheEntryResult) o).getEntryKey()), null));
+            case CLEAR_COUNTER_CACHE_MSG_ID -> countersSubs.clearCache(correlationId, cacheIdView,
+                    (Consumer<ClearCacheResult>) o -> respondStatus(responsePublication, correlationId, ((ClearCacheResult) o).getStatus(), str(((ClearCacheResult) o).getCacheId())));
+            case DELETE_COUNTER_CACHE_MSG_ID -> countersSubs.deleteCache(correlationId, cacheIdView,
+                    (Consumer<DeleteCacheResult>) o -> respondStatus(responsePublication, correlationId, ((DeleteCacheResult) o).getStatus(), str(((DeleteCacheResult) o).getCacheId())));
+            case REMOVE_COUNTER_ENTRY_MSG_ID -> countersSubs.removeCacheEntry(correlationId, cacheIdView, keyView,
+                    (Consumer<RemoveCacheEntryResult>) o -> respondStatus(responsePublication, correlationId, ((RemoveCacheEntryResult) o).getStatus(), str(((RemoveCacheEntryResult) o).getCacheId()), str(((RemoveCacheEntryResult) o).getKey()), null));
+            case CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID -> countersSubs.cancelItemRemoval(correlationId, cacheIdView, keyView,
+                    (Consumer<CancelItemRemovalResult>) o -> respondStatus(responsePublication, correlationId, ((CancelItemRemovalResult) o).getStatus(), str(((CancelItemRemovalResult) o).getCacheId()), str(((CancelItemRemovalResult) o).getKey()), null));
+            case INCREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.incrementCounter(correlationId, cacheIdView, keyView, counterValue, ttl,
+                    (Consumer<IncrementCounterResult>) o -> respondCounter(responsePublication, correlationId, ((IncrementCounterResult) o).getStatus(), str(((IncrementCounterResult) o).getCacheId()), str(((IncrementCounterResult) o).getKey()), ((IncrementCounterResult) o).getCounterValue()));
+            case DECREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.decrementCounter(correlationId, cacheIdView, keyView, counterValue, ttl,
+                    (Consumer<DecrementCounterResult>) o -> respondCounter(responsePublication, correlationId, ((DecrementCounterResult) o).getStatus(), str(((DecrementCounterResult) o).getCacheId()), str(((DecrementCounterResult) o).getKey()), ((DecrementCounterResult) o).getCounterValue()));
+            case SET_COUNTER_ENTRY_MSG_ID -> countersSubs.setCounter(correlationId, cacheIdView, keyView, counterValue, ttl,
+                    (Consumer<SetCounterResult>) o -> respondCounter(responsePublication, correlationId, ((SetCounterResult) o).getStatus(), str(((SetCounterResult) o).getCacheId()), str(((SetCounterResult) o).getKey()), ((SetCounterResult) o).getCounterValue()));
         }
         return true;
     }

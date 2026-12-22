@@ -121,4 +121,20 @@ public interface CacheRequestPublisher<BI,BK,BV> {
     default void deleteCache(String requestId, DirectBuffer cacheId) {
         throw new UnsupportedOperationException("Zero-copy deleteCache not supported by this publisher");
     }
+
+    default void addCounterEntry(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy addCounterEntry is only supported for counter caches");
+    }
+
+    default void incrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy incrementCounter is only supported for counter caches");
+    }
+
+    default void decrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy decrementCounter is only supported for counter caches");
+    }
+
+    default void setCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy setCounter is only supported for counter caches");
+    }
 }

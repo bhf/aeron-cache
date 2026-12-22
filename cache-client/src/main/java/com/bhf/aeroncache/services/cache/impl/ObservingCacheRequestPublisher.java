@@ -205,6 +205,26 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
         rbPublisher.deleteCache(requestId, cacheId);
     }
 
+    public void addCounterEntry(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.addCacheEntry(requestId, null, null, null, ttl, c);
+        rbPublisher.addCounterEntry(requestId, cacheId, counterId, initialValue, ttl);
+    }
+
+    public void incrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, Consumer<IncrementCounterResult<I, K>> c) {
+        cacheResponseObservers.incrementCounter(requestId, null, null, amount, ttl, c);
+        rbPublisher.incrementCounter(requestId, cacheId, counterId, amount, ttl);
+    }
+
+    public void decrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, Consumer<DecrementCounterResult<I, K>> c) {
+        cacheResponseObservers.decrementCounter(requestId, null, null, amount, ttl, c);
+        rbPublisher.decrementCounter(requestId, cacheId, counterId, amount, ttl);
+    }
+
+    public void setCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl, Consumer<SetCounterResult<I, K>> c) {
+        cacheResponseObservers.setCounter(requestId, null, null, value, ttl, c);
+        rbPublisher.setCounter(requestId, cacheId, counterId, value, ttl);
+    }
+
     @Override
     public void getCacheEntries(String requestId, BI cacheId) {
         rbPublisher.getCacheEntries(requestId, cacheId);

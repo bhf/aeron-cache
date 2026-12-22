@@ -186,6 +186,30 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
     }
 
     @Override
+    public void addCounterEntry(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeAddCounterEntry(requestId, cacheId, counterId, initialValue, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void incrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeIncrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void decrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeDecrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void setCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeSetCounterRequest(requestId, cacheId, counterId, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
     public void decrementCounter(String requestId, BI cacheId, BK key, long amount, long ttl) {
         var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeDecrementCounterRequest(requestId, cacheId, key, amount, ttl, msgBuffer);
         publishToCache(msgBuffer, 0, length);

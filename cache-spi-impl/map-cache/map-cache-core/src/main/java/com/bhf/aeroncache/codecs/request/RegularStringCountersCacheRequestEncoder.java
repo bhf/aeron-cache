@@ -2,6 +2,7 @@ package com.bhf.aeroncache.codecs.request;
 
 import com.bhf.aeroncache.messages.*;
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
+import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
 import java.util.List;
@@ -68,6 +69,98 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
                 .cacheId(cacheId)
                 .requestId(requestId);
         return createCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    /*
+     * Zero-copy overloads. Each mirrors the var-data call order of its String counterpart, swapping the cacheId/
+     * counterId String setters for the SBE putXxx(DirectBuffer, offset, length) setters. The counter value stays a
+     * fixed int64 field. View arguments are length-bounded (capacity == field length), as produced by a decoder.
+     */
+
+    @Override
+    public int encodeCreateCacheRequest(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        createCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .requestId(requestId);
+        return createCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeClearCache(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        clearCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .requestId(requestId);
+        return clearCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeDeleteCache(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        deleteCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .requestId(requestId);
+        return deleteCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeRemoveCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        removeCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(key, 0, key.capacity())
+                .requestId(requestId);
+        return removeCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        cancelItemRemovalEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(key, 0, key.capacity())
+                .requestId(requestId);
+        return cancelItemRemovalEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeAddCounterEntry(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, MutableDirectBuffer msgBuffer) {
+        addCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .initialValue(initialValue)
+                .ttl(ttl)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(counterId, 0, counterId.capacity())
+                .requestId(requestId);
+        return addCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeIncrementCounterRequest(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, MutableDirectBuffer msgBuffer) {
+        incrementCounterRequestEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .amount(amount)
+                .ttl(ttl)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(counterId, 0, counterId.capacity())
+                .requestId(requestId);
+        return incrementCounterRequestEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeDecrementCounterRequest(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, MutableDirectBuffer msgBuffer) {
+        decrementCounterRequestEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .amount(amount)
+                .ttl(ttl)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(counterId, 0, counterId.capacity())
+                .requestId(requestId);
+        return decrementCounterRequestEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeSetCounterRequest(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long counterValue, long ttl, MutableDirectBuffer msgBuffer) {
+        setCounterRequestEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .counterValue(counterValue)
+                .ttl(ttl)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(counterId, 0, counterId.capacity())
+                .requestId(requestId);
+        return setCounterRequestEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
     @Override
