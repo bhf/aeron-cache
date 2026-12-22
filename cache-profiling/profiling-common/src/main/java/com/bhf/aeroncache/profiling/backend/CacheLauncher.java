@@ -6,6 +6,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -29,16 +30,31 @@ public final class CacheLauncher {
     }
 
     public static JavaProcess launch(String mainClass, Map<String, String> env, String maxHeap) throws IOException {
-        var jvmArgs = List.of(
-                "--enable-preview",
-                "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
-                "--add-opens", "java.base/java.util.zip=ALL-UNNAMED",
-                // async-profiler attaches to this child as a dynamically loaded JVM TI agent; permit it
-                // explicitly so the attach keeps working (and without warning) on current and future JDKs.
-                "-XX:+EnableDynamicAgentLoading",
-                "-Xmx" + maxHeap);
+        return launch(mainClass, env, maxHeap, List.of());
+    }
 
-        log.info("Launching cache {} as profiled child JVM (env {})", mainClass, env);
+    /**
+     * Launch the cache child with extra JVM args prepended to the standard set. This is how the snapshot
+     * <em>load</em> profile attaches async-profiler as a startup {@code -agentpath} agent: recovery
+     * ({@code onStart} -&gt; {@code loadSnapshot}) runs before an attach-based profiler could catch it, so the
+     * profiler must already be running when the JVM reaches {@code main}.
+     *
+     * @param extraJvmArgs args placed before the standard preview/add-opens/heap args, e.g. an {@code -agentpath}.
+     */
+    public static JavaProcess launch(String mainClass, Map<String, String> env, String maxHeap,
+                                     List<String> extraJvmArgs) throws IOException {
+        var jvmArgs = new ArrayList<>(extraJvmArgs);
+        jvmArgs.add("--enable-preview");
+        jvmArgs.add("--add-opens");
+        jvmArgs.add("java.base/jdk.internal.misc=ALL-UNNAMED");
+        jvmArgs.add("--add-opens");
+        jvmArgs.add("java.base/java.util.zip=ALL-UNNAMED");
+        // async-profiler attaches to this child as a dynamically loaded JVM TI agent; permit it
+        // explicitly so the attach keeps working (and without warning) on current and future JDKs.
+        jvmArgs.add("-XX:+EnableDynamicAgentLoading");
+        jvmArgs.add("-Xmx" + maxHeap);
+
+        log.info("Launching cache {} as profiled child JVM (env {}, extraJvmArgs {})", mainClass, env, extraJvmArgs);
         var process = JavaProcess.launch(mainClass, jvmArgs, env, List.of());
         log.info("Cache child started (pid {})", process.pid());
         return process;

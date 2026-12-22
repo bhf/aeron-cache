@@ -1,0 +1,113 @@
+name: Snapshot Profiling
+
+# Manually triggered CPU + allocation profiling of the clustered backend's snapshot machinery. The cache (a
+# 1-node RAFT cluster node) runs as a separate child JVM that async-profiler sees, while the aeron transport
+# gateway that drives it, the shared external media driver and the load driver all run in the unprofiled
+# orchestrator JVM - the same isolation the cache profile uses. snapshotMode picks what is captured:
+#   TAKE: seed state, then loop cluster snapshots across the window with the profiler attached, so the JFR is
+#         dominated by onTakeSnapshot (timers + cacheManager.takeSnapshot serializing every entry).
+#   LOAD: seed and snapshot state, stop the node, then relaunch it with async-profiler as a startup -agentpath
+#         agent so the cold onStart -> loadSnapshot recovery is captured (one recovery per run).
+# Snapshots are clustered-only, so there is no ephemeral matrix cell here.
+#
+# Deliberately NOT part of push/PR CI - it runs only on demand.
+on:
+  workflow_dispatch:
+    inputs:
+      snapshotMode:
+        description: 'TAKE = profile onTakeSnapshot (looped); LOAD = profile loadSnapshot recovery (startup agent)'
+        type: choice
+        options:
+          - TAKE
+          - LOAD
+        default: TAKE
+      durationSeconds:
+        description: 'TAKE: capture window over which snapshots are looped (seconds). Ignored for LOAD.'
+        type: string
+        default: '120'
+      cacheCount:
+        description: 'Number of caches seeded before snapshotting'
+        type: string
+        default: '8'
+      keySpace:
+        description: 'Entries seeded per cache (cacheCount x keySpace entries snapshotted)'
+        type: string
+        default: '4096'
+      valueSizeBytes:
+        description: 'Value payload size in bytes (bigger values = larger snapshot)'
+        type: string
+        default: '256'
+      snapshotRounds:
+        description: 'TAKE: cap on snapshots taken in the window (0 = as many as fit). Ignored for LOAD.'
+        type: string
+        default: '0'
+      allocInterval:
+        description: 'Allocation sampling interval (e.g. 512k)'
+        type: string
+        default: '512k'
+      seedRecordingLogFromSnapshot:
+        description: 'LOAD: rebuild the recording log from the snapshot so recovery is snapshot-only. Ignored for TAKE.'
+        type: boolean
+        default: true
+
+env:
+  # 4.x is required for JDK 25: async-profiler 3.0 SIGSEGVs the target JVM on attach under JDK 25.
+  ASYNC_PROFILER_VERSION: '4.6'
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Install async-profiler
+        run: |
+          set -euo pipefail
+          dir="async-profiler-${ASYNC_PROFILER_VERSION}-linux-x64"
+          curl -fsSL -o async-profiler.tar.gz \
+            "https://github.com/async-profiler/async-profiler/releases/download/v${ASYNC_PROFILER_VERSION}/${dir}.tar.gz"
+          tar xzf async-profiler.tar.gz
+          echo "ASPROF=$PWD/${dir}/bin/asprof" >> "$GITHUB_ENV"
+          # The startup -agentpath LOAD mode attaches the shared library directly, not the asprof binary.
+          echo "ASPROF_LIB=$PWD/${dir}/lib/libasyncProfiler.so" >> "$GITHUB_ENV"
+
+      - name: Enable profiling kernel access
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=1
+          sudo sysctl -w kernel.kptr_restrict=0
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+
+      - name: Profile ${{ inputs.snapshotMode }} snapshot
+        run: >-
+          ./gradlew :cache-profiling:snapshot-profiling:test
+          -PskipIntegrationTests=false
+          -Pprofile.backend=clustered
+          -Pprofile.snapshotMode=${{ inputs.snapshotMode }}
+          -Pprofile.durationSeconds=${{ inputs.durationSeconds }}
+          -Pprofile.cacheCount=${{ inputs.cacheCount }}
+          -Pprofile.keySpace=${{ inputs.keySpace }}
+          -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
+          -Pprofile.snapshotRounds=${{ inputs.snapshotRounds }}
+          -Pprofile.allocInterval=${{ inputs.allocInterval }}
+          -Pprofile.seedRecordingLogFromSnapshot=${{ inputs.seedRecordingLogFromSnapshot }}
+          -Pprofile.asprof=$ASPROF
+          -Pprofile.asprofLib=$ASPROF_LIB
+
+      - name: Upload profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: profile-snapshot-${{ inputs.snapshotMode }}
+          path: |
+            cache-profiling/snapshot-profiling/build/reports/profiling/
+            cache-profiling/snapshot-profiling/build/reports/tests/
+          if-no-files-found: warn

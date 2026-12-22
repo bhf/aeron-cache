@@ -2,6 +2,7 @@ package com.bhf.aeroncache.profiling.cache;
 
 import com.bhf.aeroncache.profiling.util.AsyncProfilerControl;
 import com.bhf.aeroncache.profiling.backend.CacheLauncher;
+import com.bhf.aeroncache.profiling.load.CacheGatewayLoadDriver;
 import com.bhf.aeroncache.profiling.util.ExternalMediaDriver;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
