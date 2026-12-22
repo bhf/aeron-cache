@@ -21,6 +21,15 @@ public interface CacheRequestDecoder<I extends Reusable, K extends Reusable, V e
 
     <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<I, K, VT> patchValueRequestDetails);
 
+    /**
+     * Allocation-free variant of {@link #decodePatchValueRequest} that wraps the request's requestId
+     * var-data onto {@code requestIdView} (zero-copy) instead of materializing it as a String, so the
+     * requestId can be echoed straight back into the response. Used by the direct (non-bulk) patch path.
+     */
+    default <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<I, K, VT> patchValueRequestDetails, DirectBuffer requestIdView) {
+        throw new UnsupportedOperationException("Flyweight patch decode is not supported for this cache type");
+    }
+
     void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<I, K> getCacheEntryRequestDetails);
 
     /**

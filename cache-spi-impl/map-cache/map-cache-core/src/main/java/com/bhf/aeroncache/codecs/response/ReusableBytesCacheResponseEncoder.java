@@ -192,6 +192,20 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
     }
 
     @Override
+    public <VT extends Reusable> int encodePatchValueResult(ReusableBytes cacheId, PatchValueResult<ReusableBytes, ReusableBytes, VT> patchValueResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        var key = patchValueResult.getEntryKey();
+        cacheEntryPatchedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheEntryPatchedEncoder
+                .status(getOperationStatus(patchValueResult.getStatus()))
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                .putKey(key.buffer(), key.byteOffset(), key.length());
+
+        cacheEntryPatchedEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+
+        return cacheEntryPatchedEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> void encodeAllCacheEntriesResult(ReusableBytes cacheId, GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
         var entries = new ArrayList<>(getAllCacheEntriesResult.getValues().entrySet());
         // Canonical (sorted-key) order so the streamed running hash is deterministic and matches the

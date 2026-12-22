@@ -611,21 +611,26 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param decoder  The request decoder to use.
      */
     <VT extends Reusable> void handlePatchValue(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> responseEncoder, PatchValueRequestDetails<I, K, VT> patchValueRequestDetails, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService) {
-        var requestDetails = getPatchValueRequestDetails(session, buffer, offset, decoder, patchValueRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        var requestDetails = getPatchValueRequestDetails(session, buffer, offset, decoder, patchValueRequestDetails, requestIdView);
         tracingService.startPatchValue(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
         VT patch = requestDetails.getValue();
-        var requestId = requestDetails.getRequestId();
-        var patchValueResult = processPatchValue(cacheId, key, patch, requestId, cacheManager);
-        handlePostPatchValue(cacheId, key, patch, patchValueResult, session, responseEncoder, subscriptionService, patchSubscriptionService);
+        var patchValueResult = processPatchValue(cacheId, key, patch, null, cacheManager);
+        handlePostPatchValue(cacheId, key, patch, patchValueResult, session, responseEncoder, subscriptionService, patchSubscriptionService, requestIdView);
         tracingService.endPatchValue(requestDetails);
     }
 
     private <VT extends Reusable> PatchValueResult<I, K, VT> processPatchValue(I cacheId, K key, VT patch, String requestId, CacheManager<I, K, VT> cacheManager) {
         log.info("Got patch value request for cache id {}, key {}, request Id: {}", cacheId, key, requestId);
         var patchValueResult = cacheManager.patchValue(cacheId, key, patch);
-        patchValueResult.setRequestId(requestId);
+        // On the direct patch path requestId is null and travels via requestIdView instead (written straight
+        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            patchValueResult.setRequestId(requestId);
+        }
         return patchValueResult;
     }
 
@@ -1284,6 +1289,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
+     * Decode a PatchValue request, wrapping its requestId var-data onto {@code requestIdView} (zero-copy)
+     * instead of materializing it as a String. Used by the allocation-free direct patch path.
+     */
+    protected <VT extends Reusable> PatchValueRequestDetails<I, K, VT> getPatchValueRequestDetails(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, PatchValueRequestDetails<I, K, VT> patchValueRequestDetails, DirectBuffer requestIdView) {
+        decoder.decodePatchValueRequest(buffer, offset, patchValueRequestDetails, requestIdView);
+        return patchValueRequestDetails;
+    }
+
+    /**
      * Decode the AddCacheEntry message into a request details flyweight.
      *
      * @param session The client session.
@@ -1597,6 +1611,36 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
 
             if (patchSubscriptionService != null) {
                 var entryPatchedLength = encoder.encodeEntryPatched(key, patch, patchEntryUpdateResult, egressBuffer);
+                patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, entryPatchedLength);
+            }
+        }
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostPatchValue} used by the direct (non-bulk) patch path.
+     * The echoed requestId is written straight from {@code requestIdView} into every response message -
+     * the patch result and any subscriber notifications - so no requestId String is materialized. The
+     * result's own String requestId is not read on this path.
+     *
+     * @param requestIdView Buffer wrapped onto the original request's requestId bytes.
+     */
+    protected <VT extends Reusable> void handlePostPatchValue(I cacheId, K key, VT patch, PatchValueResult<I, K, VT> patchValueResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, DirectBuffer requestIdView) {
+        var length = encoder.encodePatchValueResult(cacheId, patchValueResult, requestIdView, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+
+        if (patchValueResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            VT value = patchValueResult.getEntryValue();
+            patchEntryUpdateResult.clear();
+            // requestId is echoed from requestIdView by the encode, not stamped onto the result.
+            patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
+            patchEntryUpdateResult.getEntryKey().copyFrom(key);
+            patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
+
+            var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, patchEntryUpdateResult, requestIdView, egressBuffer);
+            subscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, entryUpdatedLength);
+
+            if (patchSubscriptionService != null) {
+                var entryPatchedLength = encoder.encodeEntryPatched(key, patch, patchEntryUpdateResult, requestIdView, egressBuffer);
                 patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, entryPatchedLength);
             }
         }

@@ -55,6 +55,15 @@ public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V 
 
     <VT extends Reusable> int encodePatchValueResult(I cacheId, PatchValueResult<I, K, VT> patchValueResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodePatchValueResult} that writes the echoed requestId straight
+     * from {@code requestIdView} (the wrapped ingress bytes) via {@code putRequestId}, rather than reading
+     * a {@link String} off the result. The requestId length is {@code requestIdView.capacity()}.
+     */
+    default <VT extends Reusable> int encodePatchValueResult(I cacheId, PatchValueResult<I, K, VT> patchValueResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        throw new UnsupportedOperationException("Flyweight patch encode is not supported for this cache type");
+    }
+
     <VT extends Reusable> void encodeAllCacheEntriesResult(I cacheId, GetAllCacheEntriesResult<I, K, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer);
 
     int encodeRemoveCacheEntryResult(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, MutableDirectBuffer egressBuffer);

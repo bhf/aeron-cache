@@ -180,6 +180,29 @@ class ReusableBytesCacheRequestDecoderTest {
     }
 
     @Test
+    @DisplayName("patch wraps the request id onto the view while decoding cache id, key and value zero-copy in order")
+    void patchWrapsRequestIdViewAndPreservesFieldOrder() {
+        // Arrange
+        encoder.encodePatchValue(REQUEST_ID, rs(CACHE_ID), rs(KEY), rs(VALUE), buffer);
+        var details = new PatchValueRequestDetails<>(new ReusableBytes(), new ReusableBytes(), new ReusableBytes());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        // Act
+        decoder.decodePatchValueRequest(buffer, 0, details, requestIdView);
+
+        // Assert - the request id is wrapped zero-copy onto the view rather than materialized as a String
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        // every other var-data field still decodes correctly, proving the wraps preserve read order
+        assertEquals(CACHE_ID, details.getCacheId().asString());
+        assertEquals(KEY, details.getKey().asString());
+        assertEquals(VALUE, ((ReusableBytes) details.getValue()).asString());
+    }
+
+    @Test
     @DisplayName("remove round-trips cache id, key and request id")
     void removeRoundTrips() {
         // Arrange + Act

@@ -150,14 +150,31 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
     public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableBytes, ReusableBytes, VT> patchValueRequestDetails) {
         patchValueRequestDetails.clear();
         patchCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = patchCacheEntryDecoder.cacheId();
+        // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
+        // avoiding a String (and its UTF-8 re-encode). Wrapped at the same point cacheId() was read.
+        patchCacheEntryDecoder.wrapCacheId(cacheIdView);
         var requestId = patchCacheEntryDecoder.requestId();
         patchCacheEntryDecoder.wrapKey(keyView);
         patchCacheEntryDecoder.wrapEntryValue(valueView);
-        patchValueRequestDetails.getCacheId().copyFrom(cacheId);
+        patchValueRequestDetails.getCacheId().copyFrom(cacheIdView);
         patchValueRequestDetails.getKey().copyFrom(keyView);
         patchValueRequestDetails.getValue().copyFrom(valueView);
         patchValueRequestDetails.setRequestId(requestId);
+    }
+
+    @Override
+    public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableBytes, ReusableBytes, VT> patchValueRequestDetails, DirectBuffer requestIdView) {
+        patchValueRequestDetails.clear();
+        patchCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        // Wrap every var-data field onto a view (zero-copy) instead of decoding it to a String.
+        // Each wrap advances the decoder limit identically to its accessor, preserving read order.
+        patchCacheEntryDecoder.wrapCacheId(cacheIdView);
+        patchCacheEntryDecoder.wrapRequestId(requestIdView);
+        patchCacheEntryDecoder.wrapKey(keyView);
+        patchCacheEntryDecoder.wrapEntryValue(valueView);
+        patchValueRequestDetails.getCacheId().copyFrom(cacheIdView);
+        patchValueRequestDetails.getKey().copyFrom(keyView);
+        patchValueRequestDetails.getValue().copyFrom(valueView);
     }
 
     @Override

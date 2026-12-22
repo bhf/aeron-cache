@@ -144,6 +144,22 @@ public class ReusableStringCacheRequestDecoder implements CacheRequestDecoder<Re
     }
 
     @Override
+    public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableString, ReusableString, VT> patchValueRequestDetails, DirectBuffer requestIdView) {
+        patchValueRequestDetails.clear();
+        patchCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
+        var cacheId = patchCacheEntryDecoder.cacheId();
+        // Wrap the requestId var-data onto the view (zero-copy) instead of decoding it to a String.
+        // This advances the decoder limit identically to requestId(), preserving read order of the
+        // following key/value var-data fields.
+        patchCacheEntryDecoder.wrapRequestId(requestIdView);
+        var key = patchCacheEntryDecoder.key();
+        var value = patchCacheEntryDecoder.entryValue();
+        patchValueRequestDetails.getCacheId().copyFrom(cacheId);
+        patchValueRequestDetails.getKey().copyFrom(key);
+        patchValueRequestDetails.getValue().copyFrom(value);
+    }
+
+    @Override
     public void decodeGetCacheEntryRequest(DirectBuffer buffer, int offset, GetCacheEntryRequestDetails<ReusableString, ReusableString> getCacheEntryRequestDetails) {
         getCacheEntryRequestDetails.clear();
         getCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);

@@ -14,6 +14,9 @@ import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.types.ReusableString;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -106,6 +109,27 @@ class ReusableBytesCacheResponseEncoderTest {
         var decoded = new PatchValueResult<>(new ReusableString(), new ReusableString(), new ReusableString());
         decoder.decodePatchValueResult(buffer, 0, decoded);
 
+        assertEquals(CACHE_ID, decoded.getCacheId().value());
+        assertEquals(KEY, decoded.getEntryKey().value());
+        assertEquals(REQUEST_ID, decoded.getRequestId());
+        assertEquals(CacheOperationStatus.SUCCESS, decoded.getStatus());
+    }
+
+    @Test
+    @DisplayName("patch value response echoes the request id written from the view, with no String on the result")
+    void patchValueRoundTripsWritingRequestIdFromView() {
+        // Arrange - the direct patch path leaves the result's String request id unset; the request id
+        // is supplied by a buffer wrapped onto the original request's bytes.
+        var result = new PatchValueResult<>(new ReusableBytes(), ReusableBytes.build(KEY), ReusableBytes.build(VALUE));
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        var requestIdView = new UnsafeBuffer(REQUEST_ID.getBytes(StandardCharsets.UTF_8));
+
+        // Act
+        encoder.encodePatchValueResult(ReusableBytes.build(CACHE_ID), result, requestIdView, buffer);
+        var decoded = new PatchValueResult<>(new ReusableString(), new ReusableString(), new ReusableString());
+        decoder.decodePatchValueResult(buffer, 0, decoded);
+
+        // Assert - request id survives and the other fields decode, proving var-data order is intact
         assertEquals(CACHE_ID, decoded.getCacheId().value());
         assertEquals(KEY, decoded.getEntryKey().value());
         assertEquals(REQUEST_ID, decoded.getRequestId());

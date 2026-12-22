@@ -256,6 +256,31 @@ abstract class AbstractStringCacheRequestCodecTest {
     }
 
     @Test
+    @DisplayName("patch request wraps the request id onto the view while still decoding every other field in order")
+    void patchWrapsRequestIdViewAndPreservesFieldOrder() {
+        // Arrange
+        encodePatch(REQUEST_ID, CACHE_ID, KEY, VALUE, buffer);
+        var details = new PatchValueRequestDetails<>(new ReusableString(), new ReusableString(), new ReusableString());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        // Act
+        decoder.decodePatchValueRequest(buffer, 0, details, requestIdView);
+
+        // Assert - the request id is wrapped zero-copy onto the view rather than materialized as a String
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        // the details' String request id is intentionally left cleared on this allocation-free path
+        assertEquals("", details.getRequestId());
+        // every other var-data field still decodes correctly, proving the wrap preserves read order
+        assertEquals(CACHE_ID, details.getCacheId().value());
+        assertEquals(KEY, details.getKey().value());
+        assertEquals(VALUE, details.getValue().value());
+    }
+
+    @Test
     @DisplayName("get all cache entries request round-trips cache id and request id")
     void getEntriesRoundTrips() {
         // Arrange + Act
