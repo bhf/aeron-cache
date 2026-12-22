@@ -737,21 +737,26 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param decoder  The request decoder to use.
      */
     <VT extends Reusable> void handleGetCacheEntry(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager) {
-        var requestDetails = getCacheEntryRequestDetails(session, buffer, offset, decoder, getCacheEntryRequestDetails);
+        // Decode wrapping the requestId var-data onto requestIdView (zero-copy) rather than as a String;
+        // the echoed requestId then travels buffer->response without allocation.
+        var requestDetails = getCacheEntryRequestDetails(session, buffer, offset, decoder, getCacheEntryRequestDetails, requestIdView);
         tracingService.startGetCacheEntry(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
-        var requestId = requestDetails.getRequestId();
-        var getCacheEntryResult = processGetCacheEntry(cacheId, key, requestId, cacheManager);
-        log.info("Sending GET result: cacheId {}, key {}, value {}, reqId {}, status {}", cacheId, key, getCacheEntryResult.getEntryValue(), getCacheEntryResult.getRequestId(), getCacheEntryResult.getStatus());
-        handlePostGetCacheEntry(cacheId, key, getCacheEntryResult, session, responseEncoder);
+        var getCacheEntryResult = processGetCacheEntry(cacheId, key, null, cacheManager);
+        log.info("Sending GET result: cacheId {}, key {}, value {}, status {}", cacheId, key, getCacheEntryResult.getEntryValue(), getCacheEntryResult.getStatus());
+        handlePostGetCacheEntry(cacheId, key, getCacheEntryResult, session, responseEncoder, requestIdView);
         tracingService.endGetCacheEntry(requestDetails);
     }
 
     private <VT extends Reusable> GetCacheEntryResult<I, K, VT> processGetCacheEntry(I cacheId, K key, String requestId, CacheManager<I, K, VT> cacheManager) {
         log.info("Got get cache entry for cache id {} on key {}, requestId {}", cacheId, key, requestId);
         var getCacheEntryResult = cacheManager.getCacheEntry(cacheId, key);
-        getCacheEntryResult.setRequestId(requestId);
+        // On the direct get path requestId is null and travels via requestIdView instead (written straight
+        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
+        if (requestId != null) {
+            getCacheEntryResult.setRequestId(requestId);
+        }
         return getCacheEntryResult;
     }
 
@@ -1315,6 +1320,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
+     * Decode a GetCacheEntry request, wrapping its requestId var-data onto {@code requestIdView} (zero-copy)
+     * instead of materializing it as a String. Used by the allocation-free direct get path.
+     */
+    protected <VT extends Reusable> GetCacheEntryRequestDetails<I, K> getCacheEntryRequestDetails(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I,K,VT> decoder, GetCacheEntryRequestDetails<I, K> getCacheEntryRequestDetails, DirectBuffer requestIdView) {
+        decoder.decodeGetCacheEntryRequest(buffer, offset, getCacheEntryRequestDetails, requestIdView);
+        return getCacheEntryRequestDetails;
+    }
+
+    /**
      * Decode the GetAllCacheEntries message into a request details flyweight.
      *
      * @param getAllCacheEntriesRequestDetails The request details flyweight to populate.
@@ -1541,6 +1555,18 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      */
     protected <VT extends Reusable> void handlePostGetCacheEntry(I cacheId, K key, GetCacheEntryResult<I, K, VT> getCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder) {
         var length = encoder.encodeCacheEntryResult(cacheId, getCacheEntryResult, egressBuffer);
+        sendMessage(session, egressBuffer, length);
+    }
+
+    /**
+     * Allocation-free variant of {@link #handlePostGetCacheEntry} used by the direct (non-bulk) get path.
+     * The echoed requestId is written straight from {@code requestIdView} into the response, so no
+     * requestId String is materialized. The result's own String requestId is not read on this path.
+     *
+     * @param requestIdView Buffer wrapped onto the original request's requestId bytes.
+     */
+    protected <VT extends Reusable> void handlePostGetCacheEntry(I cacheId, K key, GetCacheEntryResult<I, K, VT> getCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, DirectBuffer requestIdView) {
+        var length = encoder.encodeCacheEntryResult(cacheId, getCacheEntryResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
     }
 

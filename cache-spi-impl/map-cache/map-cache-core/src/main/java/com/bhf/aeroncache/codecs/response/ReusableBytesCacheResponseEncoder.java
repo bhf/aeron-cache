@@ -157,6 +157,27 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
     }
 
     @Override
+    public <VT extends Reusable> int encodeCacheEntryResult(ReusableBytes cacheId, GetCacheEntryResult<ReusableBytes, ReusableBytes, VT> getCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        var key = getCacheEntryResult.getEntryKey();
+        cacheEntryResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheEntryResultEncoder
+                .status(getOperationStatus(getCacheEntryResult.getStatus()))
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                .putKey(key.buffer(), key.byteOffset(), key.length());
+
+        if (getCacheEntryResult.getEntryValue() != null) {
+            var valueBytes = asBytes(getCacheEntryResult.getEntryValue());
+            cacheEntryResultEncoder.putValue(valueBytes.buffer(), valueBytes.byteOffset(), valueBytes.length());
+        } else {
+            cacheEntryResultEncoder.value("");
+        }
+
+        cacheEntryResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+
+        return cacheEntryResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> int encodePatchValueResult(ReusableBytes cacheId, PatchValueResult<ReusableBytes, ReusableBytes, VT> patchValueResult, MutableDirectBuffer egressBuffer) {
         var key = patchValueResult.getEntryKey();
         cacheEntryPatchedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);

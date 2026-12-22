@@ -162,6 +162,24 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     @Override
+    public <VT extends Reusable> int encodeCacheEntryResult(ReusableBytes cacheId, GetCacheEntryResult<ReusableBytes, ReusableBytes, VT> getCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheEntryResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheEntryResultEncoder.status(getOperationStatus(getCacheEntryResult.getStatus()));
+
+        if (getCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS && getCacheEntryResult.getEntryValue() != null) {
+            ReusableLong v = (ReusableLong) getCacheEntryResult.getEntryValue();
+            cacheEntryResultEncoder.counterValue(v.value());
+        } else {
+            cacheEntryResultEncoder.counterValue(0L);
+        }
+
+        cacheEntryResultEncoder.cacheId(cacheId.asString());
+        cacheEntryResultEncoder.key(getCacheEntryResult.getEntryKey().asString());
+        cacheEntryResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+        return cacheEntryResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> void encodeAllCacheEntriesResult(ReusableBytes cacheId, GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
         var values = getAllCacheEntriesResult.getValues();
         var entries = values == null ? new ArrayList<Map.Entry<ReusableBytes, VT>>() : new ArrayList<>(values.entrySet());

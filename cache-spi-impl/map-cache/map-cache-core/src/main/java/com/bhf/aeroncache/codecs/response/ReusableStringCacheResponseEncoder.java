@@ -141,6 +141,25 @@ public class ReusableStringCacheResponseEncoder implements CacheResponseEncoder<
     }
 
     @Override
+    public <VT extends Reusable> int encodeCacheEntryResult(ReusableString cacheId, GetCacheEntryResult<ReusableString, ReusableString, VT> getCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer) {
+        cacheEntryResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
+        cacheEntryResultEncoder
+                .status(getOperationStatus(getCacheEntryResult.getStatus()))
+                .cacheId(cacheId.value())
+                .key(getCacheEntryResult.getEntryKey().value());
+
+        if (getCacheEntryResult.getEntryValue() != null) {
+            cacheEntryResultEncoder.value(getCacheEntryResult.getEntryValue().toString());
+        } else {
+            cacheEntryResultEncoder.value(Strings.EMPTY);
+        }
+
+        cacheEntryResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
+
+        return cacheEntryResultEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public <VT extends Reusable> int encodePatchValueResult(ReusableString cacheId, PatchValueResult<ReusableString, ReusableString, VT> patchValueResult, MutableDirectBuffer egressBuffer) {
         cacheEntryPatchedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheEntryPatchedEncoder

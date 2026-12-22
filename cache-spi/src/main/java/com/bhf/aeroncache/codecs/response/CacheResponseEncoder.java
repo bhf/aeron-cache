@@ -46,6 +46,13 @@ public interface CacheResponseEncoder<I extends Reusable, K extends Reusable, V 
 
     <VT extends Reusable> int encodeCacheEntryResult(I cacheId, GetCacheEntryResult<I, K, VT> getCacheEntryResult, MutableDirectBuffer egressBuffer);
 
+    /**
+     * Allocation-free variant of {@link #encodeCacheEntryResult} that writes the echoed requestId straight
+     * from {@code requestIdView} (the wrapped ingress bytes) via {@code putRequestId}, rather than reading
+     * a {@link String} off the result. The requestId length is {@code requestIdView.capacity()}.
+     */
+    <VT extends Reusable> int encodeCacheEntryResult(I cacheId, GetCacheEntryResult<I, K, VT> getCacheEntryResult, DirectBuffer requestIdView, MutableDirectBuffer egressBuffer);
+
     <VT extends Reusable> int encodePatchValueResult(I cacheId, PatchValueResult<I, K, VT> patchValueResult, MutableDirectBuffer egressBuffer);
 
     <VT extends Reusable> void encodeAllCacheEntriesResult(I cacheId, GetAllCacheEntriesResult<I, K, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer);

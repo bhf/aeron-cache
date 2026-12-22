@@ -122,6 +122,49 @@ class ReusableBytesCacheRequestDecoderTest {
     }
 
     @Test
+    @DisplayName("get wraps the request id onto the view while decoding cache id and key zero-copy in order")
+    void getWrapsRequestIdViewAndPreservesFieldOrder() {
+        // Arrange
+        encoder.encodeGetCacheEntry(REQUEST_ID, rs(CACHE_ID), rs(KEY), buffer);
+        var details = new GetCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        // Act
+        decoder.decodeGetCacheEntryRequest(buffer, 0, details, requestIdView);
+
+        // Assert - the request id is wrapped zero-copy onto the view rather than materialized as a String
+        byte[] expectedRequestId = REQUEST_ID.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedRequestId.length, requestIdView.capacity());
+        byte[] viewBytes = new byte[requestIdView.capacity()];
+        requestIdView.getBytes(0, viewBytes);
+        assertArrayEquals(expectedRequestId, viewBytes);
+        // every other var-data field still decodes correctly, proving the wraps preserve read order
+        assertEquals(CACHE_ID, details.getCacheId().asString());
+        assertEquals(KEY, details.getKey().asString());
+    }
+
+    @Test
+    @DisplayName("reusing the decoder across get requests does not leak stale cache id bytes")
+    void getReuseDoesNotLeakStaleCacheId() {
+        // Arrange - a long cache id first, then a shorter one through the same decoder
+        encoder.encodeGetCacheEntry(REQUEST_ID, rs("a-much-longer-cache-id"), rs(KEY), buffer);
+        var first = new GetCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes());
+        decoder.decodeGetCacheEntryRequest(buffer, 0, first);
+
+        var buffer2 = new ExpandableArrayBuffer();
+        encoder.encodeGetCacheEntry(REQUEST_ID, rs("c2"), rs(KEY), buffer2);
+        var second = new GetCacheEntryRequestDetails<>(new ReusableBytes(), new ReusableBytes());
+
+        // Act
+        decoder.decodeGetCacheEntryRequest(buffer2, 0, second);
+
+        // Assert - the second decode's cache id is exactly "c2", with no trailing bytes from the first
+        assertEquals("c2", second.getCacheId().asString());
+        assertEquals(2, ((ReusableBytes) second.getCacheId()).length());
+        assertEquals("a-much-longer-cache-id", first.getCacheId().asString());
+    }
+
+    @Test
     @DisplayName("patch round-trips cache id, key and value")
     void patchRoundTrips() {
         // Arrange + Act
