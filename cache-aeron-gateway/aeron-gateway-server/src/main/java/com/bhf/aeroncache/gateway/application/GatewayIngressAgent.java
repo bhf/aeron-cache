@@ -301,7 +301,7 @@ public class GatewayIngressAgent implements Agent {
         final long correlationId = image.correlationId();
         SessionResponder responder = responders.get(correlationId);
         if (responder == null) {
-            responder = new SessionResponder(registry.getOrCreate(image));
+            responder = new SessionResponder(registry.getOrCreate(image), correlationId);
             responders.put(correlationId, responder);
         }
         return responder;
@@ -311,7 +311,6 @@ public class GatewayIngressAgent implements Agent {
         final Image image = (Image) header.context();
         final SessionResponder responder = responderFor(image);
         final Publication responsePublication = responder.publication;
-        final String sessionId = Long.toString(image.correlationId());
 
         headerDecoder.wrap(buffer, offset);
         final int templateId = headerDecoder.templateId();
@@ -325,18 +324,18 @@ public class GatewayIngressAgent implements Agent {
         } else if (templateId == GatewaySubscribeDecoder.TEMPLATE_ID) {
             subscribeDecoder.wrap(buffer, bodyOffset, blockLength, version);
             metrics.onRequest(GatewayRequestType.SUBSCRIBE);
-            handleSubscribe(responsePublication, sessionId);
+            handleSubscribe(responsePublication, responder.sessionId);
         } else if (templateId == GatewayUnsubscribeDecoder.TEMPLATE_ID) {
             unsubscribeDecoder.wrap(buffer, bodyOffset, blockLength, version);
             metrics.onRequest(GatewayRequestType.UNSUBSCRIBE);
-            handleUnsubscribe(sessionId);
+            handleUnsubscribe(responder.sessionId);
         } else if (templateId == GatewayBulkRequestDecoder.TEMPLATE_ID) {
             bulkRequestDecoder.wrap(buffer, bodyOffset, blockLength, version);
             metrics.onRequest(GatewayRequestType.BULK_OPS);
             handleBulkRequest(responsePublication);
         } else {
             metrics.onRequest(GatewayRequestType.UNKNOWN);
-            log.warn("Unknown gateway template id {} on session {}", templateId, sessionId);
+            log.warn("Unknown gateway template id {} on session {}", templateId, responder.sessionId);
         }
     }
 
@@ -876,6 +875,8 @@ public class GatewayIngressAgent implements Agent {
      */
     private final class SessionResponder {
         private final Publication publication;
+        /** The session id as a String, derived once from the session correlation id (used by subscribe/unsubscribe). */
+        final String sessionId;
 
         final Consumer<CreateCacheResult> create;
         final Consumer<AddCacheEntryResult> add;
@@ -891,8 +892,9 @@ public class GatewayIngressAgent implements Agent {
         final Consumer<GetAllCacheEntriesResult> getEntries;
         final Consumer<GetCacheHashResult> getHash;
 
-        private SessionResponder(Publication publication) {
+        private SessionResponder(Publication publication, long correlationId) {
             this.publication = publication;
+            this.sessionId = Long.toString(correlationId);
             this.create = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
             this.clear = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
             this.delete = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
