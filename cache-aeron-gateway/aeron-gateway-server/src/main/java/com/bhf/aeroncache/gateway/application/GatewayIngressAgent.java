@@ -60,6 +60,7 @@ import lombok.extern.log4j.Log4j2;
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
+import org.agrona.collections.Long2ObjectHashMap;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.ManyToOneConcurrentArrayQueue;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -127,6 +128,12 @@ public class GatewayIngressAgent implements Agent {
     // id is encoded once into the scratch buffer and the view re-wrapped over it, so the hot path always has bytes.
     private final UnsafeBuffer correlationIdView = new UnsafeBuffer();
     private final ExpandableArrayBuffer correlationIdScratch = new ExpandableArrayBuffer();
+
+    // One reusable set of response consumers per client session, keyed by session correlation id. A session's response
+    // Publication is stable, and the hot response consumers echo the id/key/value off the cluster result (not a captured
+    // request field), so they can be built once per session and reused for every request instead of allocating a fresh
+    // capturing lambda per request. Owned by the single agent thread (register on ingress, resolve on egress drain).
+    private final Long2ObjectHashMap<SessionResponder> responders = new Long2ObjectHashMap<>();
 
     // Reused intermediate structures. The ingress agent thread decodes requests (bulkRequestOps); the
     // cluster egress listener thread builds responses (the remaining flyweight lists and the entries map).
@@ -250,6 +257,7 @@ public class GatewayIngressAgent implements Agent {
             metrics.onSessionDisconnected();
         });
         registry.close();
+        responders.clear();
         return 1;
     }
 
@@ -257,6 +265,7 @@ public class GatewayIngressAgent implements Agent {
     public void onClose() {
         CloseHelper.quietClose(subscription);
         registry.close();
+        responders.clear();
     }
 
     @Override
@@ -284,11 +293,24 @@ public class GatewayIngressAgent implements Agent {
         cacheSubs.handleClosed(cluster, requestId, sessionId);
         countersSubs.handleClosed(cluster, requestId, sessionId);
         registry.remove(correlationId);
+        responders.remove(correlationId);
+    }
+
+    /** The reusable response-consumer set for a session, created with its response publication on first use. */
+    private SessionResponder responderFor(Image image) {
+        final long correlationId = image.correlationId();
+        SessionResponder responder = responders.get(correlationId);
+        if (responder == null) {
+            responder = new SessionResponder(registry.getOrCreate(image));
+            responders.put(correlationId, responder);
+        }
+        return responder;
     }
 
     private void onFragment(DirectBuffer buffer, int offset, int length, Header header) {
         final Image image = (Image) header.context();
-        final Publication responsePublication = registry.getOrCreate(image);
+        final SessionResponder responder = responderFor(image);
+        final Publication responsePublication = responder.publication;
         final String sessionId = Long.toString(image.correlationId());
 
         headerDecoder.wrap(buffer, offset);
@@ -299,7 +321,7 @@ public class GatewayIngressAgent implements Agent {
 
         if (templateId == GatewayCommandDecoder.TEMPLATE_ID) {
             commandDecoder.wrap(buffer, bodyOffset, blockLength, version);
-            handleCommand(responsePublication);
+            handleCommand(responder);
         } else if (templateId == GatewaySubscribeDecoder.TEMPLATE_ID) {
             subscribeDecoder.wrap(buffer, bodyOffset, blockLength, version);
             metrics.onRequest(GatewayRequestType.SUBSCRIBE);
@@ -381,7 +403,8 @@ public class GatewayIngressAgent implements Agent {
         }
     }
 
-    private void handleCommand(Publication responsePublication) {
+    private void handleCommand(SessionResponder responder) {
+        final Publication responsePublication = responder.publication;
         final int msgType = commandDecoder.msgType();
         final long ttl = commandDecoder.ttl();
         final long counterValue = commandDecoder.counterValue();
@@ -391,10 +414,10 @@ public class GatewayIngressAgent implements Agent {
         // DirectBuffer views over the inbound frame (never materialized to Strings), and the response echoes
         // cacheId/key/correlationId off the byte-backed cluster result. Cold control writes (create/clear/delete/
         // cancel) still take a String correlationId, since their observer registration and response stay String-keyed.
-        if (handleRegularCacheWrite(responsePublication, msgType, ttl)) {
+        if (handleRegularCacheWrite(responder, msgType, ttl)) {
             return;
         }
-        if (handleCounterCacheWrite(responsePublication, msgType, ttl, counterValue)) {
+        if (handleCounterCacheWrite(responder, msgType, ttl, counterValue)) {
             return;
         }
 
@@ -430,24 +453,21 @@ public class GatewayIngressAgent implements Agent {
                 if (nearOn) {
                     nearGetEntry(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId, key);
                 } else {
-                    cacheSubs.getCacheEntry(correlationIdView, cacheIdView, keyView,
-                            (Consumer<GetCacheEntryResult>) o -> respondEntry(responsePublication, (GetCacheEntryResult) o));
+                    cacheSubs.getCacheEntry(correlationIdView, cacheIdView, keyView, responder.getEntry);
                 }
             }
             case GET_CACHE_ENTRIES_MSG_ID -> {
                 if (nearOn) {
                     nearGetEntries(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId);
                 } else {
-                    cacheSubs.getCacheEntries(correlationIdView, cacheIdView,
-                            (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(responsePublication, (GetAllCacheEntriesResult) o));
+                    cacheSubs.getCacheEntries(correlationIdView, cacheIdView, responder.getEntries);
                 }
             }
             case GET_CACHE_HASH_MSG_ID -> {
                 if (nearOn) {
                     nearGetHash(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId);
                 } else {
-                    cacheSubs.getCacheHash(correlationIdView, cacheIdView,
-                            (Consumer<GetCacheHashResult>) o -> streamHash(responsePublication, (GetCacheHashResult) o));
+                    cacheSubs.getCacheHash(correlationIdView, cacheIdView, responder.getHash);
                 }
             }
             case GET_CACHE_STATS_MSG_ID -> {
@@ -465,24 +485,21 @@ public class GatewayIngressAgent implements Agent {
                 if (nearOn) {
                     nearGetEntry(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId, key);
                 } else {
-                    countersSubs.getCacheEntry(correlationIdView, cacheIdView, keyView,
-                            (Consumer<GetCacheEntryResult>) o -> respondEntry(responsePublication, (GetCacheEntryResult) o));
+                    countersSubs.getCacheEntry(correlationIdView, cacheIdView, keyView, responder.getEntry);
                 }
             }
             case GET_COUNTER_ENTRIES_MSG_ID -> {
                 if (nearOn) {
                     nearGetEntries(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId);
                 } else {
-                    countersSubs.getCacheEntries(correlationIdView, cacheIdView,
-                            (Consumer<GetAllCacheEntriesResult>) o -> streamEntries(responsePublication, (GetAllCacheEntriesResult) o));
+                    countersSubs.getCacheEntries(correlationIdView, cacheIdView, responder.getEntries);
                 }
             }
             case GET_COUNTER_HASH_MSG_ID -> {
                 if (nearOn) {
                     nearGetHash(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId);
                 } else {
-                    countersSubs.getCacheHash(correlationIdView, cacheIdView,
-                            (Consumer<GetCacheHashResult>) o -> streamHash(responsePublication, (GetCacheHashResult) o));
+                    countersSubs.getCacheHash(correlationIdView, cacheIdView, responder.getHash);
                 }
             }
             case GET_COUNTER_STATS_MSG_ID -> {
@@ -525,7 +542,7 @@ public class GatewayIngressAgent implements Agent {
      * request. Returns {@code false} for any other command, having consumed no var-data, so the caller can decode
      * the remaining read/near-cache/counter commands as Strings.
      */
-    private boolean handleRegularCacheWrite(Publication responsePublication, int msgType, long ttl) {
+    private boolean handleRegularCacheWrite(SessionResponder responder, int msgType, long ttl) {
         switch (msgType) {
             case CREATE_CACHE_MSG_ID, ADD_CACHE_ENTRY_MSG_ID, PATCH_CACHE_ENTRY_MSG_ID, CLEAR_CACHE_MSG_ID,
                     DELETE_CACHE_MSG_ID, REMOVE_CACHE_ENTRY_MSG_ID, CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> { }
@@ -544,27 +561,20 @@ public class GatewayIngressAgent implements Agent {
 
         if (!clusterConnected) {
             log.warn("Rejecting gateway command msgType {}: backend cache not connected", msgType);
-            egressWriter.writeError(responsePublication, correlationIdString(), CacheOperationStatus.ERROR, "Backend cache not connected");
+            egressWriter.writeError(responder.publication, correlationIdString(), CacheOperationStatus.ERROR, "Backend cache not connected");
             return true;
         }
 
         switch (msgType) {
             // Cold control writes: String correlationId (their registration and response stay String-keyed).
-            case CREATE_CACHE_MSG_ID -> cacheSubs.sendCreateCache(correlationIdString(), cacheIdView,
-                    (Consumer<CreateCacheResult>) o -> { var r = (CreateCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case CLEAR_CACHE_MSG_ID -> cacheSubs.clearCache(correlationIdString(), cacheIdView,
-                    (Consumer<ClearCacheResult>) o -> { var r = (ClearCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case DELETE_CACHE_MSG_ID -> cacheSubs.deleteCache(correlationIdString(), cacheIdView,
-                    (Consumer<DeleteCacheResult>) o -> { var r = (DeleteCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> cacheSubs.cancelItemRemoval(correlationIdString(), cacheIdView, keyView,
-                    (Consumer<CancelItemRemovalResult>) o -> { var r = (CancelItemRemovalResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), (Reusable) null); });
+            case CREATE_CACHE_MSG_ID -> cacheSubs.sendCreateCache(correlationIdString(), cacheIdView, responder.create);
+            case CLEAR_CACHE_MSG_ID -> cacheSubs.clearCache(correlationIdString(), cacheIdView, responder.clear);
+            case DELETE_CACHE_MSG_ID -> cacheSubs.deleteCache(correlationIdString(), cacheIdView, responder.delete);
+            case CANCEL_CACHE_ITEM_REMOVAL_MSG_ID -> cacheSubs.cancelItemRemoval(correlationIdString(), cacheIdView, keyView, responder.cancel);
             // Hot writes: fully zero-copy correlationId view forward.
-            case ADD_CACHE_ENTRY_MSG_ID -> cacheSubs.addCacheEntry(correlationIdView, cacheIdView, keyView, valueView, ttl,
-                    (Consumer<AddCacheEntryResult>) o -> { var r = (AddCacheEntryResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getEntryKey(), (Reusable) null); });
-            case PATCH_CACHE_ENTRY_MSG_ID -> cacheSubs.patchValue(correlationIdView, cacheIdView, keyView, valueView,
-                    (Consumer<PatchValueResult>) o -> { var r = (PatchValueResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getEntryKey(), (Reusable) null); });
-            case REMOVE_CACHE_ENTRY_MSG_ID -> cacheSubs.removeCacheEntry(correlationIdView, cacheIdView, keyView,
-                    (Consumer<RemoveCacheEntryResult>) o -> { var r = (RemoveCacheEntryResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), (Reusable) null); });
+            case ADD_CACHE_ENTRY_MSG_ID -> cacheSubs.addCacheEntry(correlationIdView, cacheIdView, keyView, valueView, ttl, responder.add);
+            case PATCH_CACHE_ENTRY_MSG_ID -> cacheSubs.patchValue(correlationIdView, cacheIdView, keyView, valueView, responder.patch);
+            case REMOVE_CACHE_ENTRY_MSG_ID -> cacheSubs.removeCacheEntry(correlationIdView, cacheIdView, keyView, responder.remove);
         }
         return true;
     }
@@ -574,7 +584,7 @@ public class GatewayIngressAgent implements Agent {
      * as a fixed field, so only cacheId/key travel zero-copy; create/clear/delete reuse the inherited view forwards.
      * Returns {@code false} (consuming no var-data) for any non-counter-write command.
      */
-    private boolean handleCounterCacheWrite(Publication responsePublication, int msgType, long ttl, long counterValue) {
+    private boolean handleCounterCacheWrite(SessionResponder responder, int msgType, long ttl, long counterValue) {
         switch (msgType) {
             case CREATE_COUNTER_CACHE_MSG_ID, ADD_COUNTER_ENTRY_MSG_ID, CLEAR_COUNTER_CACHE_MSG_ID,
                     DELETE_COUNTER_CACHE_MSG_ID, REMOVE_COUNTER_ENTRY_MSG_ID, CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID,
@@ -591,31 +601,22 @@ public class GatewayIngressAgent implements Agent {
 
         if (!clusterConnected) {
             log.warn("Rejecting gateway command msgType {}: backend cache not connected", msgType);
-            egressWriter.writeError(responsePublication, correlationIdString(), CacheOperationStatus.ERROR, "Backend cache not connected");
+            egressWriter.writeError(responder.publication, correlationIdString(), CacheOperationStatus.ERROR, "Backend cache not connected");
             return true;
         }
 
         switch (msgType) {
             // Cold control writes: String correlationId (their registration and response stay String-keyed).
-            case CREATE_COUNTER_CACHE_MSG_ID -> countersSubs.sendCreateCache(correlationIdString(), cacheIdView,
-                    (Consumer<CreateCacheResult>) o -> { var r = (CreateCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case CLEAR_COUNTER_CACHE_MSG_ID -> countersSubs.clearCache(correlationIdString(), cacheIdView,
-                    (Consumer<ClearCacheResult>) o -> { var r = (ClearCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case DELETE_COUNTER_CACHE_MSG_ID -> countersSubs.deleteCache(correlationIdString(), cacheIdView,
-                    (Consumer<DeleteCacheResult>) o -> { var r = (DeleteCacheResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId()); });
-            case CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID -> countersSubs.cancelItemRemoval(correlationIdString(), cacheIdView, keyView,
-                    (Consumer<CancelItemRemovalResult>) o -> { var r = (CancelItemRemovalResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), (Reusable) null); });
+            case CREATE_COUNTER_CACHE_MSG_ID -> countersSubs.sendCreateCache(correlationIdString(), cacheIdView, responder.create);
+            case CLEAR_COUNTER_CACHE_MSG_ID -> countersSubs.clearCache(correlationIdString(), cacheIdView, responder.clear);
+            case DELETE_COUNTER_CACHE_MSG_ID -> countersSubs.deleteCache(correlationIdString(), cacheIdView, responder.delete);
+            case CANCEL_COUNTER_ITEM_REMOVAL_MSG_ID -> countersSubs.cancelItemRemoval(correlationIdString(), cacheIdView, keyView, responder.cancel);
             // Hot writes: fully zero-copy correlationId view forward (the counter value is a fixed field).
-            case ADD_COUNTER_ENTRY_MSG_ID -> countersSubs.addCounterEntry(correlationIdView, cacheIdView, keyView, counterValue, ttl,
-                    (Consumer<AddCacheEntryResult>) o -> { var r = (AddCacheEntryResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getEntryKey(), (Reusable) null); });
-            case REMOVE_COUNTER_ENTRY_MSG_ID -> countersSubs.removeCacheEntry(correlationIdView, cacheIdView, keyView,
-                    (Consumer<RemoveCacheEntryResult>) o -> { var r = (RemoveCacheEntryResult) o; respondStatus(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), (Reusable) null); });
-            case INCREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.incrementCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl,
-                    (Consumer<IncrementCounterResult>) o -> { var r = (IncrementCounterResult) o; respondCounter(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), r.getCounterValue()); });
-            case DECREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.decrementCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl,
-                    (Consumer<DecrementCounterResult>) o -> { var r = (DecrementCounterResult) o; respondCounter(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), r.getCounterValue()); });
-            case SET_COUNTER_ENTRY_MSG_ID -> countersSubs.setCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl,
-                    (Consumer<SetCounterResult>) o -> { var r = (SetCounterResult) o; respondCounter(responsePublication, r.requestId(), r.getStatus(), (Reusable) r.getCacheId(), (Reusable) r.getKey(), r.getCounterValue()); });
+            case ADD_COUNTER_ENTRY_MSG_ID -> countersSubs.addCounterEntry(correlationIdView, cacheIdView, keyView, counterValue, ttl, responder.add);
+            case REMOVE_COUNTER_ENTRY_MSG_ID -> countersSubs.removeCacheEntry(correlationIdView, cacheIdView, keyView, responder.remove);
+            case INCREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.incrementCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl, responder.increment);
+            case DECREMENT_COUNTER_ENTRY_MSG_ID -> countersSubs.decrementCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl, responder.decrement);
+            case SET_COUNTER_ENTRY_MSG_ID -> countersSubs.setCounter(correlationIdView, cacheIdView, keyView, counterValue, ttl, responder.set);
         }
         return true;
     }
@@ -865,5 +866,46 @@ public class GatewayIngressAgent implements Agent {
 
     private static String requestId(String correlationId) {
         return (correlationId == null || correlationId.isEmpty()) ? UUID.randomUUID().toString() : correlationId;
+    }
+
+    /**
+     * One client session's reusable response consumers, built once with the session's stable response
+     * {@link Publication}. The hot consumers (reads, adds, patches, removes, counter ops) echo id/key/value off the
+     * cluster result rather than any captured request field, so a single instance serves every request on the session
+     * and no capturing lambda is allocated per request. Created and invoked only on the single agent thread.
+     */
+    private final class SessionResponder {
+        private final Publication publication;
+
+        final Consumer<CreateCacheResult> create;
+        final Consumer<AddCacheEntryResult> add;
+        final Consumer<PatchValueResult> patch;
+        final Consumer<ClearCacheResult> clear;
+        final Consumer<DeleteCacheResult> delete;
+        final Consumer<RemoveCacheEntryResult> remove;
+        final Consumer<CancelItemRemovalResult> cancel;
+        final Consumer<IncrementCounterResult> increment;
+        final Consumer<DecrementCounterResult> decrement;
+        final Consumer<SetCounterResult> set;
+        final Consumer<GetCacheEntryResult> getEntry;
+        final Consumer<GetAllCacheEntriesResult> getEntries;
+        final Consumer<GetCacheHashResult> getHash;
+
+        private SessionResponder(Publication publication) {
+            this.publication = publication;
+            this.create = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
+            this.clear = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
+            this.delete = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId());
+            this.add = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getEntryKey(), (Reusable) null);
+            this.patch = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getEntryKey(), (Reusable) null);
+            this.remove = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getKey(), (Reusable) null);
+            this.cancel = o -> respondStatus(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getKey(), (Reusable) null);
+            this.increment = o -> respondCounter(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getKey(), o.getCounterValue());
+            this.decrement = o -> respondCounter(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getKey(), o.getCounterValue());
+            this.set = o -> respondCounter(publication, o.requestId(), o.getStatus(), (Reusable) o.getCacheId(), (Reusable) o.getKey(), o.getCounterValue());
+            this.getEntry = o -> respondEntry(publication, o);
+            this.getEntries = o -> streamEntries(publication, o);
+            this.getHash = o -> streamHash(publication, o);
+        }
     }
 }
