@@ -23,11 +23,8 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
 import lombok.extern.log4j.Log4j2;
-import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
-
-import java.util.function.Consumer;
 
 import java.util.List;
 import java.util.Map;
@@ -77,12 +74,28 @@ public class GatewayResponseWriter {
      */
     public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                      Reusable cacheId, Reusable key, Reusable value) {
-        commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status));
-        writeCorrelationId(commandResponseEncoder::putCorrelationId, commandResponseEncoder::correlationId, correlationId);
-        putTextField(commandResponseEncoder::putCacheId, commandResponseEncoder::cacheId, cacheId);
-        putTextField(commandResponseEncoder::putKey, commandResponseEncoder::key, key);
-        putTextField(commandResponseEncoder::putValue, commandResponseEncoder::value, value);
+        if (correlationId != null && correlationId.isByteBacked()) {
+            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.cacheId(textOf(cacheId));
+        }
+        if (key instanceof ReusableBytes b) {
+            enc.putKey(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.key(textOf(key));
+        }
+        if (value instanceof ReusableBytes b) {
+            enc.putValue(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.value(textOf(value));
+        }
         offer(publication, commandResponseEncoder.limit());
     }
 
@@ -92,47 +105,30 @@ public class GatewayResponseWriter {
      */
     public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                      Reusable cacheId, Reusable key, String value) {
-        commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status));
-        writeCorrelationId(commandResponseEncoder::putCorrelationId, commandResponseEncoder::correlationId, correlationId);
-        putTextField(commandResponseEncoder::putCacheId, commandResponseEncoder::cacheId, cacheId);
-        putTextField(commandResponseEncoder::putKey, commandResponseEncoder::key, key);
-        commandResponseEncoder.value(nullSafe(value));
+        if (correlationId != null && correlationId.isByteBacked()) {
+            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.cacheId(textOf(cacheId));
+        }
+        if (key instanceof ReusableBytes b) {
+            enc.putKey(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.key(textOf(key));
+        }
+        enc.value(nullSafe(value));
         offer(publication, commandResponseEncoder.limit());
     }
 
-    /** A var-data buffer setter on an SBE encoder (the generated {@code putXxx(DirectBuffer, offset, length)}). */
-    @FunctionalInterface
-    private interface VarDataSetter {
-        void put(DirectBuffer buffer, int offset, int length);
-    }
-
-    /**
-     * Write a reusable id/key/value field in SBE call order: buffer-backed fields ({@link ReusableBytes}) go
-     * straight through the zero-copy {@code putXxx} setter; everything else (null, or a non-text value such as a
-     * counter long) is written via its String setter. The setters must be the matching pair for one field, since
-     * both advance the encoder limit.
-     */
-    private static void putTextField(VarDataSetter bufferSetter, Consumer<String> stringSetter, Reusable field) {
-        if (field instanceof ReusableBytes bytes) {
-            bufferSetter.put(bytes.buffer(), bytes.byteOffset(), bytes.length());
-        } else {
-            stringSetter.accept(field == null ? "" : String.valueOf(field.value()));
-        }
-    }
-
-    /**
-     * Write the response correlationId. The gateway echoes the cluster result's {@link RequestId}, which the
-     * zero-copy decoders leave byte-backed on the hot path - then it goes straight through {@code putCorrelationId}
-     * with no String; otherwise (a String-backed or null id) its String form is encoded. Must be called at the
-     * correlationId's position in SBE var-data order, since both setters advance the encoder limit.
-     */
-    private static void writeCorrelationId(VarDataSetter bufferSetter, Consumer<String> stringSetter, RequestId correlationId) {
-        if (correlationId != null && correlationId.isByteBacked()) {
-            bufferSetter.put(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
-        } else {
-            stringSetter.accept(correlationId == null ? "" : correlationId.getRequestId());
-        }
+    /** The text form of a reusable field for a String setter fallback: "" for null, else its {@code value()} as text. */
+    private static String textOf(Reusable field) {
+        return field == null ? "" : String.valueOf(field.value());
     }
 
     /**
@@ -177,11 +173,29 @@ public class GatewayResponseWriter {
         var itemsEnc = entriesEnc.itemsCount(items.size());
         for (var entry : items.entrySet()) {
             itemsEnc.next();
-            putTextField(itemsEnc::putKey, itemsEnc::key, entry.getKey());
-            putTextField(itemsEnc::putValue, itemsEnc::value, entry.getValue());
+            Reusable itemKey = entry.getKey();
+            Reusable itemValue = entry.getValue();
+            if (itemKey instanceof ReusableBytes b) {
+                itemsEnc.putKey(b.buffer(), b.byteOffset(), b.length());
+            } else {
+                itemsEnc.key(textOf(itemKey));
+            }
+            if (itemValue instanceof ReusableBytes b) {
+                itemsEnc.putValue(b.buffer(), b.byteOffset(), b.length());
+            } else {
+                itemsEnc.value(textOf(itemValue));
+            }
         }
-        writeCorrelationId(entriesEncoder::putCorrelationId, entriesEncoder::correlationId, correlationId);
-        putTextField(entriesEncoder::putCacheId, entriesEncoder::cacheId, cacheId);
+        if (correlationId != null && correlationId.isByteBacked()) {
+            entriesEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            entriesEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            entriesEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            entriesEncoder.cacheId(textOf(cacheId));
+        }
         offer(publication, entriesEncoder.limit());
     }
 
@@ -208,8 +222,16 @@ public class GatewayResponseWriter {
         hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .hash(hash);
-        writeCorrelationId(hashEncoder::putCorrelationId, hashEncoder::correlationId, correlationId);
-        putTextField(hashEncoder::putCacheId, hashEncoder::cacheId, cacheId);
+        if (correlationId != null && correlationId.isByteBacked()) {
+            hashEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            hashEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            hashEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            hashEncoder.cacheId(textOf(cacheId));
+        }
         offer(publication, hashEncoder.limit());
     }
 

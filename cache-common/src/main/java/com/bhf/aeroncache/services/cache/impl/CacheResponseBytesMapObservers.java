@@ -6,10 +6,10 @@ import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.types.ReusableBytes;
 import org.agrona.DirectBuffer;
+import org.agrona.collections.Object2ObjectHashMap;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -71,7 +71,7 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     }
 
     private static Map<ReusableBytes, Registration> newMap(boolean concurrent) {
-        return concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+        return concurrent ? new ConcurrentHashMap<>() : new Object2ObjectHashMap<>();
     }
 
     private void register(Map<ReusableBytes, Registration> map, String requestId, Consumer<?> c) {
