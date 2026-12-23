@@ -11,8 +11,11 @@ import org.agrona.concurrent.UnsafeBuffer;
  *
  * Mirrors {@link ReusableStringCacheResponseDecoder} method-for-method, but wraps each var-data
  * field as a zero-copy view over the inbound message and copies the raw bytes into the result,
- * instead of materialising an intermediate String. requestId stays a String because it is the
- * async observer correlation key.
+ * instead of materialising an intermediate String. For the hot data-plane ops (get, add, patch,
+ * remove, all-entries, hash, bulk) requestId is decoded zero-copy too, into the result's
+ * {@link com.bhf.aeroncache.models.RequestId} flyweight, so the single-agent gateway can correlate
+ * the response by a byte probe (see {@code CacheResponseBytesMapObservers}) without materialising
+ * the id as a String. Cold/admin ops leave requestId a String, matched by the inherited String store.
  */
 public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<ReusableBytes, ReusableBytes, ReusableBytes> {
 
@@ -37,6 +40,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
+    private final UnsafeBuffer requestIdView = new UnsafeBuffer();
 
     @Override
     public void decodeCacheCreated(DirectBuffer buffer, int offset, CreateCacheResult<ReusableBytes> createCacheResult) {
@@ -110,8 +114,8 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             getCacheEntriesResult.getValues().put(key, value);
         }
 
-        var requestId = allCacheEntriesResultDecoder.requestId();
-        getCacheEntriesResult.setRequestId(requestId);
+        allCacheEntriesResultDecoder.wrapRequestId(requestIdView);
+        getCacheEntriesResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
 
         allCacheEntriesResultDecoder.wrapCacheId(cacheIdView);
         getCacheEntriesResult.getCacheId().copyFrom(cacheIdView);
@@ -124,12 +128,12 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var status = getOperationStatus(cacheHashResultDecoder.status());
         var hash = cacheHashResultDecoder.hash();
         cacheHashResultDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheHashResultDecoder.requestId();
+        cacheHashResultDecoder.wrapRequestId(requestIdView);
 
         getCacheHashResult.clear();
         getCacheHashResult.getCacheId().copyFrom(cacheIdView);
         getCacheHashResult.setHash(hash);
-        getCacheHashResult.setRequestId(requestId);
+        getCacheHashResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         getCacheHashResult.setStatus(status);
     }
 
@@ -140,13 +144,13 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         getCacheEntryDecoder.wrapCacheId(cacheIdView);
         getCacheEntryDecoder.wrapKey(keyView);
         getCacheEntryDecoder.wrapValue(valueView);
-        var requestId = getCacheEntryDecoder.requestId();
+        getCacheEntryDecoder.wrapRequestId(requestIdView);
 
         getCacheEntryResult.clear();
         getCacheEntryResult.getCacheId().copyFrom(cacheIdView);
         getCacheEntryResult.getEntryKey().copyFrom(keyView);
         getCacheEntryResult.getEntryValue().copyFrom(valueView);
-        getCacheEntryResult.setRequestId(requestId);
+        getCacheEntryResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         getCacheEntryResult.setStatus(status);
     }
 
@@ -157,13 +161,13 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var status = getOperationStatus(addCacheEntryDecoder.status());
         addCacheEntryDecoder.wrapCacheId(cacheIdView);
         addCacheEntryDecoder.wrapKey(keyView);
-        var requestId = addCacheEntryDecoder.requestId();
+        addCacheEntryDecoder.wrapRequestId(requestIdView);
 
         addCacheEntryResult.clear();
         addCacheEntryResult.setEntryAdded(true);
         addCacheEntryResult.getEntryKey().copyFrom(keyView);
         addCacheEntryResult.getCacheId().copyFrom(cacheIdView);
-        addCacheEntryResult.setRequestId(requestId);
+        addCacheEntryResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         addCacheEntryResult.setStatus(status);
     }
 
@@ -173,12 +177,12 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var status = getOperationStatus(cacheEntryPatchedDecoder.status());
         cacheEntryPatchedDecoder.wrapCacheId(cacheIdView);
         cacheEntryPatchedDecoder.wrapKey(keyView);
-        var requestId = cacheEntryPatchedDecoder.requestId();
+        cacheEntryPatchedDecoder.wrapRequestId(requestIdView);
 
         patchValueResult.clear();
         patchValueResult.getCacheId().copyFrom(cacheIdView);
         patchValueResult.getEntryKey().copyFrom(keyView);
-        patchValueResult.setRequestId(requestId);
+        patchValueResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         patchValueResult.setStatus(status);
     }
 
@@ -189,12 +193,12 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var status = getOperationStatus(cacheEntryRemovedDecoder.status());
         cacheEntryRemovedDecoder.wrapCacheId(cacheIdView);
         cacheEntryRemovedDecoder.wrapKey(keyView);
-        var requestId = cacheEntryRemovedDecoder.requestId();
+        cacheEntryRemovedDecoder.wrapRequestId(requestIdView);
 
         removeCacheEntryResult.clear();
         removeCacheEntryResult.getKey().copyFrom(keyView);
         removeCacheEntryResult.getCacheId().copyFrom(cacheIdView);
-        removeCacheEntryResult.setRequestId(requestId);
+        removeCacheEntryResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         removeCacheEntryResult.setStatus(status);
     }
 
@@ -399,7 +403,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
                     requestId, cacheId, key, value);
         }
 
-        var requestId = bulkOperationResponseDecoder.requestId();
-        bulkCacheOpsResult.setRequestId(requestId);
+        bulkOperationResponseDecoder.wrapRequestId(requestIdView);
+        bulkCacheOpsResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
     }
 }

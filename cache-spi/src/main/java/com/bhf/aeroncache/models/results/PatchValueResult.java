@@ -26,6 +26,12 @@ public class PatchValueResult<I extends Reusable, K extends Reusable, V extends 
     final RequestId requestId = new RequestId();
     CacheOperationStatus status = CacheOperationStatus.NONE;
 
+    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
+     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

@@ -17,6 +17,12 @@ public class CacheUnsubscribeResult<I extends Reusable> implements Reusable<Cach
     final I cacheId;
     CacheOperationStatus status = CacheOperationStatus.NONE;
 
+    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
+     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

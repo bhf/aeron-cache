@@ -16,7 +16,7 @@ import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
-import com.bhf.aeroncache.services.cache.impl.CacheResponseMapObservers;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseBytesMapObservers;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import lombok.extern.log4j.Log4j2;
 
@@ -77,7 +77,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
      */
     public GatewaySubscriptionPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
                                         String nearCacheSessionId, boolean concurrent) {
-        super(rbPublisher, new CacheResponseMapObservers<>(concurrent));
+        super(rbPublisher, new CacheResponseBytesMapObservers<>(concurrent));
         this.concurrent = concurrent;
         this.cacheSubscriptions = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
         this.clusterSubscriptionKeys = concurrent ? ConcurrentHashMap.newKeySet() : new HashSet<>();

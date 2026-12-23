@@ -19,6 +19,12 @@ public class SetCounterResult<I extends Reusable, K extends Reusable> implements
     CacheOperationStatus status = CacheOperationStatus.NONE;
     long counterValue;
 
+    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
+     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

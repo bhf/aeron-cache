@@ -27,6 +27,12 @@ public class AllTimersResult<I extends Reusable, K extends Reusable> implements 
     private RequestId requestId = new RequestId();
     private final List<TimerDetails<I, K>> timers = new ArrayList<>();
 
+    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
+     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

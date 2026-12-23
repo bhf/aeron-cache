@@ -97,6 +97,17 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
         length = utf8.length;
     }
 
+    /**
+     * UTF-8 encode {@code source} directly into the owned buffer with no temporary {@code byte[]} (unlike
+     * {@link #copyFrom(String)}, which allocates one via {@link String#getBytes}). Agrona encodes char-by-char
+     * straight into the buffer. Use this on hot paths that must not allocate, such as building a pooled lookup key.
+     */
+    public void copyFromUtf8(String source) {
+        length = ownedBuffer.putStringWithoutLengthUtf8(0, source);
+        activeBuffer = ownedBuffer;
+        activeOffset = 0;
+    }
+
     public void copyFrom(CharSequence source) {
         copyFrom(source.toString());
     }
