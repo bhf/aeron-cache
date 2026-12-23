@@ -18,6 +18,7 @@ import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
@@ -74,14 +75,29 @@ public class GatewayResponseWriter {
      * buffers (for buffer-backed {@link ReusableBytes}) instead of being materialised as Strings first. Fields that
      * are not buffer-backed (e.g. a counter's long value) fall back to their text form.
      */
-    public void writeCommandResponse(Publication publication, String correlationId, CacheOperationStatus status,
+    public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                      Reusable cacheId, Reusable key, Reusable value) {
         commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
-                .status(mapStatus(status))
-                .correlationId(nullSafe(correlationId));
+                .status(mapStatus(status));
+        writeCorrelationId(commandResponseEncoder::putCorrelationId, commandResponseEncoder::correlationId, correlationId);
         putTextField(commandResponseEncoder::putCacheId, commandResponseEncoder::cacheId, cacheId);
         putTextField(commandResponseEncoder::putKey, commandResponseEncoder::key, key);
         putTextField(commandResponseEncoder::putValue, commandResponseEncoder::value, value);
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    /**
+     * Command response for a counter op: cacheId/key go zero-copy from their buffers, the correlationId from the
+     * result's byte-backed requestId, and only the counter's numeric value is rendered as text (unavoidable).
+     */
+    public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
+                                     Reusable cacheId, Reusable key, String value) {
+        commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status));
+        writeCorrelationId(commandResponseEncoder::putCorrelationId, commandResponseEncoder::correlationId, correlationId);
+        putTextField(commandResponseEncoder::putCacheId, commandResponseEncoder::cacheId, cacheId);
+        putTextField(commandResponseEncoder::putKey, commandResponseEncoder::key, key);
+        commandResponseEncoder.value(nullSafe(value));
         offer(publication, commandResponseEncoder.limit());
     }
 
@@ -102,6 +118,20 @@ public class GatewayResponseWriter {
             bufferSetter.put(bytes.buffer(), bytes.byteOffset(), bytes.length());
         } else {
             stringSetter.accept(field == null ? "" : String.valueOf(field.value()));
+        }
+    }
+
+    /**
+     * Write the response correlationId. The gateway echoes the cluster result's {@link RequestId}, which the
+     * zero-copy decoders leave byte-backed on the hot path - then it goes straight through {@code putCorrelationId}
+     * with no String; otherwise (a String-backed or null id) its String form is encoded. Must be called at the
+     * correlationId's position in SBE var-data order, since both setters advance the encoder limit.
+     */
+    private static void writeCorrelationId(VarDataSetter bufferSetter, Consumer<String> stringSetter, RequestId correlationId) {
+        if (correlationId != null && correlationId.isByteBacked()) {
+            bufferSetter.put(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            stringSetter.accept(correlationId == null ? "" : correlationId.getRequestId());
         }
     }
 
@@ -137,7 +167,7 @@ public class GatewayResponseWriter {
      * buffers (buffer-backed {@link ReusableBytes}) instead of through an intermediate {@code Map<String,String>}.
      * Non-buffer-backed values (e.g. counter longs) fall back to their text form.
      */
-    public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
+    public void writeEntries(Publication publication, RequestId correlationId, CacheOperationStatus status,
                              Reusable cacheId, java.util.Map<? extends Reusable, ? extends Reusable> items,
                              boolean endOfBatch, long hash) {
         var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
@@ -150,7 +180,7 @@ public class GatewayResponseWriter {
             putTextField(itemsEnc::putKey, itemsEnc::key, entry.getKey());
             putTextField(itemsEnc::putValue, itemsEnc::value, entry.getValue());
         }
-        entriesEnc.correlationId(nullSafe(correlationId));
+        writeCorrelationId(entriesEncoder::putCorrelationId, entriesEncoder::correlationId, correlationId);
         putTextField(entriesEncoder::putCacheId, entriesEncoder::cacheId, cacheId);
         offer(publication, entriesEncoder.limit());
     }
@@ -173,12 +203,12 @@ public class GatewayResponseWriter {
     }
 
     /** Zero-copy hash response: the cacheId is written straight from its backing buffer. */
-    public void writeHash(Publication publication, String correlationId, CacheOperationStatus status,
+    public void writeHash(Publication publication, RequestId correlationId, CacheOperationStatus status,
                           Reusable cacheId, long hash) {
         hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
-                .hash(hash)
-                .correlationId(nullSafe(correlationId));
+                .hash(hash);
+        writeCorrelationId(hashEncoder::putCorrelationId, hashEncoder::correlationId, correlationId);
         putTextField(hashEncoder::putCacheId, hashEncoder::cacheId, cacheId);
         offer(publication, hashEncoder.limit());
     }
