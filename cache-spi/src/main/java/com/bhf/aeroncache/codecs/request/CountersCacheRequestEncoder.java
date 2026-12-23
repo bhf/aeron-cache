@@ -29,4 +29,25 @@ public interface CountersCacheRequestEncoder<I, K, V> extends CacheRequestEncode
     default int encodeSetCounterRequest(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long counterValue, long ttl, MutableDirectBuffer msgBuffer) {
         throw new UnsupportedOperationException("Zero-copy setCounter not supported by this encoder");
     }
+
+    /*
+     * Full zero-copy overloads: the requestId (correlationId) also travels as a length-bounded DirectBuffer view,
+     * written with putRequestId in var-data call order; see the notes on {@link CacheRequestEncoder}.
+     */
+
+    default int encodeAddCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId addCounterEntry not supported by this encoder");
+    }
+
+    default int encodeIncrementCounterRequest(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId incrementCounter not supported by this encoder");
+    }
+
+    default int encodeDecrementCounterRequest(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId decrementCounter not supported by this encoder");
+    }
+
+    default int encodeSetCounterRequest(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long counterValue, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId setCounter not supported by this encoder");
+    }
 }

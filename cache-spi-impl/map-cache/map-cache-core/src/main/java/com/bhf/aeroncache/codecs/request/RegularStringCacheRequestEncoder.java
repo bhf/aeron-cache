@@ -176,6 +176,66 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
         return deleteCacheEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
+    /*
+     * Full zero-copy overloads: the requestId travels as a DirectBuffer view too, written with putRequestId in the
+     * same var-data call order as the String/typed methods above (the order that round-trips with the decoder).
+     */
+
+    @Override
+    public int encodeAddCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {
+        addCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .ttl(ttl)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity())
+                .putKey(key, 0, key.capacity())
+                .putEntryValue(value, 0, value.capacity());
+        return addCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodePatchValue(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, MutableDirectBuffer msgBuffer) {
+        patchCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity())
+                .putKey(key, 0, key.capacity())
+                .putEntryValue(value, 0, value.capacity());
+        return patchCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeRemoveCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        removeCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putKey(key, 0, key.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return removeCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        getCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putKey(key, 0, key.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getCacheEntryEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheEntries(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        getAllCacheEntriesEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getAllCacheEntriesEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetCacheHash(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        getCacheHashEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getCacheHashEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
     @Override
     public int encodeCacheSubscribe(String requestId, List<String> cacheId, List<String> keys, List<com.bhf.aeroncache.models.requests.SubscriptionMode> modes, boolean sendSnapshot, MutableDirectBuffer msgBuffer) {
         cacheSubscriptionRequestEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)

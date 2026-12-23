@@ -225,6 +225,63 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
         rbPublisher.setCounter(requestId, cacheId, counterId, value, ttl);
     }
 
+    /*
+     * Full zero-copy overloads: the requestId (correlationId) is also a DirectBuffer view, registered by view (the
+     * byte-keyed store copies it into a pooled owning key) and forwarded by view (putRequestId), so no String is
+     * materialized for the correlationId on the forward path. Only valid against a byte-keyed observer store; the
+     * gateway's single-agent store is one.
+     */
+
+    public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.addCacheEntry(requestId, c);
+        rbPublisher.addCacheEntry(requestId, cacheId, key, value, ttl);
+    }
+
+    public void patchValue(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, Consumer<PatchValueResult<I, K, V>> c) {
+        cacheResponseObservers.patchValue(requestId, c);
+        rbPublisher.patchValue(requestId, cacheId, key, value);
+    }
+
+    public void removeCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, Consumer<RemoveCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.removeCacheEntry(requestId, c);
+        rbPublisher.removeCacheEntry(requestId, cacheId, key);
+    }
+
+    public void getCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, Consumer<GetCacheEntryResult<I, K, V>> c) {
+        cacheResponseObservers.getCacheEntry(requestId, c);
+        rbPublisher.getCacheEntry(requestId, cacheId, key);
+    }
+
+    public void getCacheEntries(DirectBuffer requestId, DirectBuffer cacheId, Consumer<GetAllCacheEntriesResult<I, K, V>> c) {
+        cacheResponseObservers.getCacheEntries(requestId, c);
+        rbPublisher.getCacheEntries(requestId, cacheId);
+    }
+
+    public void getCacheHash(DirectBuffer requestId, DirectBuffer cacheId, Consumer<GetCacheHashResult<I>> c) {
+        cacheResponseObservers.getCacheHash(requestId, c);
+        rbPublisher.getCacheHash(requestId, cacheId);
+    }
+
+    public void addCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
+        cacheResponseObservers.addCacheEntry(requestId, c);
+        rbPublisher.addCounterEntry(requestId, cacheId, counterId, initialValue, ttl);
+    }
+
+    public void incrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, Consumer<IncrementCounterResult<I, K>> c) {
+        cacheResponseObservers.incrementCounter(requestId, c);
+        rbPublisher.incrementCounter(requestId, cacheId, counterId, amount, ttl);
+    }
+
+    public void decrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl, Consumer<DecrementCounterResult<I, K>> c) {
+        cacheResponseObservers.decrementCounter(requestId, c);
+        rbPublisher.decrementCounter(requestId, cacheId, counterId, amount, ttl);
+    }
+
+    public void setCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl, Consumer<SetCounterResult<I, K>> c) {
+        cacheResponseObservers.setCounter(requestId, c);
+        rbPublisher.setCounter(requestId, cacheId, counterId, value, ttl);
+    }
+
     @Override
     public void getCacheEntries(String requestId, BI cacheId) {
         rbPublisher.getCacheEntries(requestId, cacheId);

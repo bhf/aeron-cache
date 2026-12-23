@@ -137,4 +137,51 @@ public interface CacheRequestPublisher<BI,BK,BV> {
     default void setCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
         throw new UnsupportedOperationException("Zero-copy setCounter is only supported for counter caches");
     }
+
+    /*
+     * Full zero-copy forward overloads for the hot, byte-keyed ops: the requestId (correlationId) is also a
+     * length-bounded DirectBuffer view, forwarded straight to the encoder's putRequestId with no String. Reads
+     * (getCacheEntry/getCacheEntries/getCacheHash) only reach here on the non-near read path. Default to
+     * UnsupportedOperationException; a publisher on an allocation-sensitive forward path overrides what it supports.
+     */
+
+    default void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy requestId addCacheEntry not supported by this publisher");
+    }
+
+    default void patchValue(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value) {
+        throw new UnsupportedOperationException("Zero-copy requestId patchValue not supported by this publisher");
+    }
+
+    default void removeCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        throw new UnsupportedOperationException("Zero-copy requestId removeCacheEntry not supported by this publisher");
+    }
+
+    default void getCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheEntry not supported by this publisher");
+    }
+
+    default void getCacheEntries(DirectBuffer requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheEntries not supported by this publisher");
+    }
+
+    default void getCacheHash(DirectBuffer requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheHash not supported by this publisher");
+    }
+
+    default void addCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy requestId addCounterEntry is only supported for counter caches");
+    }
+
+    default void incrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy requestId incrementCounter is only supported for counter caches");
+    }
+
+    default void decrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy requestId decrementCounter is only supported for counter caches");
+    }
+
+    default void setCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
+        throw new UnsupportedOperationException("Zero-copy requestId setCounter is only supported for counter caches");
+    }
 }

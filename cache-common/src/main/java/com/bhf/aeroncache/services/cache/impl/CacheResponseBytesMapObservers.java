@@ -5,6 +5,7 @@ import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.types.ReusableBytes;
+import org.agrona.DirectBuffer;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -76,6 +77,20 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     private void register(Map<ReusableBytes, Registration> map, String requestId, Consumer<?> c) {
         ReusableBytes key = acquireKey();
         key.copyFromUtf8(requestId);
+        Registration reg = acquireRegistration();
+        reg.key = key;
+        reg.consumer = c;
+        map.put(key, reg);
+    }
+
+    /**
+     * Register keyed on a zero-copy requestId view, copying its bytes into an owning (pooled) key so the registration
+     * outlives the inbound frame. No String is materialized: this is the counterpart to {@link #register} on the
+     * fully zero-copy gateway forward path.
+     */
+    private void registerView(Map<ReusableBytes, Registration> map, DirectBuffer requestId, Consumer<?> c) {
+        ReusableBytes key = acquireKey();
+        key.copyFrom(requestId, 0, requestId.capacity());
         Registration reg = acquireRegistration();
         reg.key = key;
         reg.consumer = c;
@@ -189,6 +204,51 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     @Override
     public void setCounter(String requestId, BI cacheId, BK key, long value, long ttl, Consumer<SetCounterResult<I, K>> c) {
         register(setCounterByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getCacheEntry(DirectBuffer requestId, Consumer<GetCacheEntryResult<I, K, V>> c) {
+        registerView(getCacheEntryByteObservers, requestId, c);
+    }
+
+    @Override
+    public void addCacheEntry(DirectBuffer requestId, Consumer<AddCacheEntryResult<I, K>> c) {
+        registerView(addCacheEntryByteObservers, requestId, c);
+    }
+
+    @Override
+    public void removeCacheEntry(DirectBuffer requestId, Consumer<RemoveCacheEntryResult<I, K>> c) {
+        registerView(removeCacheEntryByteObservers, requestId, c);
+    }
+
+    @Override
+    public void patchValue(DirectBuffer requestId, Consumer<PatchValueResult<I, K, V>> c) {
+        registerView(patchValueByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getCacheEntries(DirectBuffer requestId, Consumer<GetAllCacheEntriesResult<I, K, V>> c) {
+        registerView(getCacheEntriesByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getCacheHash(DirectBuffer requestId, Consumer<GetCacheHashResult<I>> c) {
+        registerView(getCacheHashByteObservers, requestId, c);
+    }
+
+    @Override
+    public void incrementCounter(DirectBuffer requestId, Consumer<IncrementCounterResult<I, K>> c) {
+        registerView(incrementCounterByteObservers, requestId, c);
+    }
+
+    @Override
+    public void decrementCounter(DirectBuffer requestId, Consumer<DecrementCounterResult<I, K>> c) {
+        registerView(decrementCounterByteObservers, requestId, c);
+    }
+
+    @Override
+    public void setCounter(DirectBuffer requestId, Consumer<SetCounterResult<I, K>> c) {
+        registerView(setCounterByteObservers, requestId, c);
     }
 
     @Override

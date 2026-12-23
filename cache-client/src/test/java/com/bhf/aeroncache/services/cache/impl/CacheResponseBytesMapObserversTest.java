@@ -144,4 +144,54 @@ class CacheResponseBytesMapObserversTest {
         // Assert
         verify(consumer, times(1)).accept(any(IncrementCounterResult.class));
     }
+
+    /** A length-bounded view (capacity == length) over the UTF-8 bytes of {@code s}, as the gateway forwards. */
+    private static UnsafeBuffer view(String s) {
+        return new UnsafeBuffer(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("Register-by-view: a view-keyed get observer correlates a byte-backed response, no String decode")
+    @HappyPath
+    @SuppressWarnings("unchecked")
+    void registerByViewCorrelatesGetObserver() {
+        // Arrange - register with a requestId view (as the fully zero-copy gateway forward path does)
+        var requestId = UUID.randomUUID().toString();
+        Consumer<GetCacheEntryResult> consumer = Mockito.mock(Consumer.class);
+        sut.getCacheEntry(view(requestId), consumer);
+
+        var result = Mockito.mock(GetCacheEntryResult.class);
+        when(result.requestId()).thenReturn(byteBacked(requestId));
+
+        // Act
+        sut.handleCacheEntryResult(result);
+        sut.handleCacheEntryResult(result);
+
+        // Assert - one-shot, and never materialised the id as a String to match
+        verify(consumer, times(1)).accept(any(GetCacheEntryResult.class));
+        verify(result, never()).getRequestId();
+    }
+
+    @Test
+    @DisplayName("Register-by-view: the owning key outlives the transient view it was copied from")
+    @HappyPath
+    @SuppressWarnings("unchecked")
+    void registerByViewCopiesOwningKey() {
+        // Arrange - register from a reused view buffer, then mutate that buffer before the response lands
+        var requestId = UUID.randomUUID().toString();
+        var reused = view(requestId);
+        Consumer<SetCounterResult> consumer = Mockito.mock(Consumer.class);
+        sut.setCounter(reused, consumer);
+        // Scribble over the source buffer: a view-keyed registration must have copied the bytes into an owning key.
+        reused.setMemory(0, reused.capacity(), (byte) '?');
+
+        var result = Mockito.mock(SetCounterResult.class);
+        when(result.requestId()).thenReturn(byteBacked(requestId));
+
+        // Act
+        sut.handleCounterSet(result);
+
+        // Assert
+        verify(consumer, times(1)).accept(any(SetCounterResult.class));
+    }
 }

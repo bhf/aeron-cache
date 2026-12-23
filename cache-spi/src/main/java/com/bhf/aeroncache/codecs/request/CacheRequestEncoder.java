@@ -68,6 +68,37 @@ public interface CacheRequestEncoder<I, K, V> {
         throw new UnsupportedOperationException("Zero-copy deleteCache not supported by this encoder");
     }
 
+    /*
+     * Full zero-copy overloads for the hot, byte-keyed ops: the requestId (correlationId) also travels as a
+     * length-bounded DirectBuffer view (offset 0, length == capacity) and is written with the generated SBE
+     * putRequestId setter, in the same var-data call order as the String counterpart, so no requestId String is
+     * materialized on the forward path either. Only encoders on an allocation-sensitive gateway path override these.
+     */
+
+    default int encodeAddCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId addCacheEntry not supported by this encoder");
+    }
+
+    default int encodePatchValue(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId patchValue not supported by this encoder");
+    }
+
+    default int encodeRemoveCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId removeCacheEntry not supported by this encoder");
+    }
+
+    default int encodeGetCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheEntry not supported by this encoder");
+    }
+
+    default int encodeGetCacheEntries(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheEntries not supported by this encoder");
+    }
+
+    default int encodeGetCacheHash(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId getCacheHash not supported by this encoder");
+    }
+
     /**
      * Encode a whole-cache subscription request in {@link SubscriptionMode#FULL} mode. Delegates to the
      * key/mode aware overload with {@code null} keys (whole-cache) and {@link SubscriptionMode#FULL} modes.
