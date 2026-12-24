@@ -12,6 +12,7 @@ import com.bhf.aeroncache.services.cluster.BlockingClusterRequestPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 import org.agrona.ExpandableDirectByteBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.IdleStrategy;
@@ -135,6 +136,136 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
         var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeIncrementCounterRequest(requestId, cacheId, key, amount, ttl, msgBuffer);
         publishToCache(msgBuffer, 0, length);
         log.info("Sent increment counter request on cache {}, key {}, amount {}, with request Id {}", cacheId, key, amount, requestId);
+    }
+
+    // Zero-copy forward overloads: encode cacheId/key/value DirectBuffer views straight through the encoder; requestId stays a String.
+
+    @Override
+    public void sendCreateCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeCreateCacheRequest(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void addCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
+        var length = cacheRequestEncoder.encodeAddCacheEntry(requestId, cacheId, key, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void patchValue(String requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value) {
+        var length = cacheRequestEncoder.encodePatchValue(requestId, cacheId, key, value, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void removeCacheEntry(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeRemoveCacheEntry(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void cancelItemRemoval(String requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeCancelItemRemoval(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void clearCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeClearCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void deleteCache(String requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeDeleteCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void addCounterEntry(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeAddCounterEntry(requestId, cacheId, counterId, initialValue, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void incrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeIncrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void decrementCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeDecrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void setCounter(String requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeSetCounterRequest(requestId, cacheId, counterId, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    // Full zero-copy overloads: requestId is a DirectBuffer view too, written straight to the encoder.
+
+    @Override
+    public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
+        var length = cacheRequestEncoder.encodeAddCacheEntry(requestId, cacheId, key, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void patchValue(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value) {
+        var length = cacheRequestEncoder.encodePatchValue(requestId, cacheId, key, value, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void removeCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeRemoveCacheEntry(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void getCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeGetCacheEntry(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void getCacheEntries(DirectBuffer requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeGetCacheEntries(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void getCacheHash(DirectBuffer requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeGetCacheHash(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void addCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeAddCounterEntry(requestId, cacheId, counterId, initialValue, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void incrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeIncrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void decrementCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long amount, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeDecrementCounterRequest(requestId, cacheId, counterId, amount, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void setCounter(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long value, long ttl) {
+        var length = ((CountersCacheRequestEncoder<BI, BK, BV>) cacheRequestEncoder).encodeSetCounterRequest(requestId, cacheId, counterId, value, ttl, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
     }
 
     @Override

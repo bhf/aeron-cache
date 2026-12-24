@@ -18,6 +18,10 @@ public class CacheStatsResult<I extends Reusable> implements Reusable<CacheStats
     private RequestId requestId = new RequestId();
     private final List<CacheStats<I>> stats = new ArrayList<>();
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

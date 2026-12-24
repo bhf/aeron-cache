@@ -2,43 +2,46 @@ package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
-import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
 
 /**
- * A reusable, gateway-local carrier for a single streaming cache update, replacing the immutable
- * {@link CacheUpdateEvent} record on the gateway's dispatch path.
- * <p>
- * A streaming update fans out to every subscriber of a cache, so allocating a {@code CacheUpdateEvent}
- * per subscriber (as the shared record path does) is the highest-frequency allocation in the gateway. The
- * shared record cannot itself be reused because ws/sse/near consumers retain it, but within the gateway an
- * update never escapes the single cluster egress thread: {@link GatewaySubscriptionPublisher} populates one
- * of these, hands it to each session's consumer, and each consumer encodes it to its response publication
- * synchronously before the next dispatch. A single instance per publisher, reused across subscribers and
- * across updates, is therefore safe and allocation-free.
- * <p>
- * Not thread safe: only ever touched by the cluster egress thread that owns its publisher.
+ * A reusable, gateway-local carrier for a single streaming cache update, reused across subscribers and updates
+ * instead of allocating a {@link CacheUpdateEvent} per subscriber on the fan-out path. One instance per publisher;
+ * not thread safe - only ever touched by the cluster egress thread that owns it, which encodes each subscriber's
+ * frame synchronously before the next dispatch.
  */
 @Flyweight
 public class GatewayStreamUpdate {
 
-    private String cacheId;
+    private Reusable<?> cacheId;
     private CacheUpdateEvent.EventType eventType;
-    private String key;
+    private Reusable<?> key;
     private Object value;
-    private String requestId;
+    private final RequestId requestId = new RequestId();
 
-    /**
-     * Populate this update in place before dispatching it to subscribers.
-     */
-    public void set(String cacheId, CacheUpdateEvent.EventType eventType, String key, Object value, String requestId) {
+    /** Populate from a result flyweight: the requestId's bytes are copied in so the source may be reused; cacheId/key held by reference. */
+    public void set(Reusable<?> cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, RequestId requestId) {
         this.cacheId = cacheId;
         this.eventType = eventType;
         this.key = key;
         this.value = value;
-        this.requestId = requestId;
+        if (requestId == null) {
+            this.requestId.setRequestId("");
+        } else {
+            this.requestId.copyFrom(requestId);
+        }
     }
 
-    public String cacheId() {
+    public void set(Reusable<?> cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, String requestId) {
+        this.cacheId = cacheId;
+        this.eventType = eventType;
+        this.key = key;
+        this.value = value;
+        this.requestId.setRequestId(requestId);
+    }
+
+    public Reusable<?> cacheId() {
         return cacheId;
     }
 
@@ -46,7 +49,7 @@ public class GatewayStreamUpdate {
         return eventType;
     }
 
-    public String key() {
+    public Reusable<?> key() {
         return key;
     }
 
@@ -54,7 +57,7 @@ public class GatewayStreamUpdate {
         return value;
     }
 
-    public String requestId() {
+    public RequestId requestId() {
         return requestId;
     }
 }

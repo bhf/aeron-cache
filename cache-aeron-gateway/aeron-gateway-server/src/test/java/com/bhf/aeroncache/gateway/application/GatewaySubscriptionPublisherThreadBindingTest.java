@@ -3,6 +3,8 @@ package com.bhf.aeroncache.gateway.application;
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
@@ -54,12 +56,20 @@ class GatewaySubscriptionPublisherThreadBindingTest {
         int failures;
 
         GatewaySessionSink sink() {
-            return new GatewaySessionSink(update -> updateKeys.add(update.key()), () -> acks++, v -> failures++);
+            return new GatewaySessionSink(update -> updateKeys.add(keyText(update.key())), () -> acks++, v -> failures++);
         }
 
         boolean isUntouched() {
             return updateKeys.isEmpty() && acks == 0 && failures == 0;
         }
+    }
+
+    /** The carrier's key is a reused byte-backed flyweight, so materialise a stable String to record. */
+    private static String keyText(Reusable<?> key) {
+        if (key == null) {
+            return null;
+        }
+        return key instanceof TextValue text ? text.asText() : String.valueOf(key.value());
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

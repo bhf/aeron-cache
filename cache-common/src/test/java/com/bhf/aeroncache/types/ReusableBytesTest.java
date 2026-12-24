@@ -4,9 +4,12 @@ import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Object2ObjectHashMap;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -268,5 +271,30 @@ class ReusableBytesTest {
         // Act / Assert
         assertEquals(a, b);
         assertEquals(a.hashCode(), b.hashCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            "plain-ascii-key",
+            "{\"a\":1,\"b\":\"text\"}",
+            "accents: \u00e9\u00e8\u00ea \u00fc",   // 2-byte sequences
+            "euro \u20ac and cjk \u4e2d\u6587",      // 3-byte sequences
+            "emoji \uD83D\uDE00\uD83D\uDCA9 tail",   // 4-byte surrogate pairs
+            "lone-high \uD83D end",                   // unpaired high surrogate -> '?'
+            "lone-low \uDE00 end"                     // unpaired low surrogate -> '?'
+    })
+    void copyFromUtf8MatchesStringGetBytes(String source) {
+        // Arrange
+        var bytes = new ReusableBytes();
+
+        // Act
+        bytes.copyFromUtf8(source);
+
+        // Assert
+        var expected = source.getBytes(StandardCharsets.UTF_8);
+        var actual = new byte[bytes.length()];
+        bytes.value().getBytes(0, actual);
+        assertArrayEquals(expected, actual);
     }
 }

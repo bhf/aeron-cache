@@ -29,4 +29,19 @@ public interface CacheClientFactory<I extends Reusable, K extends Reusable, V ex
     CountersCacheRequestEncoder<I,K,V> getCountersRequestEncoder();
 
     CountersCacheResponseDecoder<I,K,V> getCountersResponseDecoder();
+
+    /**
+     * Optional decoder into buffer-backed (ReusableBytes) result fields for zero-copy decode of the cluster var-data.
+     * Returned raw because its result types differ from this factory's declared {@code I,K,V}.
+     */
+    @SuppressWarnings("rawtypes")
+    default CacheResponseDecoder getBytesCacheResponseDecoder() {
+        throw new UnsupportedOperationException("Bytes-backed cache response decoder not provided by this factory");
+    }
+
+    /** Counters counterpart of {@link #getBytesCacheResponseDecoder()}; counter values stay fixed-length longs. */
+    @SuppressWarnings("rawtypes")
+    default CountersCacheResponseDecoder getBytesCountersResponseDecoder() {
+        throw new UnsupportedOperationException("Bytes-backed counters response decoder not provided by this factory");
+    }
 }

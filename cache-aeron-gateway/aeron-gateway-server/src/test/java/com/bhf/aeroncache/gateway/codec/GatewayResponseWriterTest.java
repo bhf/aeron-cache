@@ -11,9 +11,12 @@ import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
+
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -260,6 +263,57 @@ class GatewayResponseWriterTest {
         assertEquals("cacheX", decoder.cacheId());
         assertEquals("key1", decoder.key());
         assertEquals("value1", decoder.value());
+    }
+
+    @Test
+    @DisplayName("Should encode a zero-copy command response from byte-views that round-trips")
+    void shouldEncodeZeroCopyCommandResponseFromViews() {
+        // Arrange
+        DirectBuffer correlationId = new UnsafeBuffer("corr-zc".getBytes(StandardCharsets.UTF_8));
+        DirectBuffer cacheId = new UnsafeBuffer("cacheZ".getBytes(StandardCharsets.UTF_8));
+        DirectBuffer key = new UnsafeBuffer("keyZ".getBytes(StandardCharsets.UTF_8));
+        ReusableBytes value = ReusableBytes.build("{\"v\":9}");
+
+        // Act
+        writer.writeCommandResponse(publication, correlationId, CacheOperationStatus.SUCCESS, cacheId, key, value);
+
+        // Assert
+        UnsafeBuffer buf = lastFrame();
+        int offset = wrapHeader(buf);
+        assertEquals(GatewayCommandResponseDecoder.TEMPLATE_ID, headerDecoder.templateId());
+
+        GatewayCommandResponseDecoder decoder = new GatewayCommandResponseDecoder();
+        decoder.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+
+        assertEquals(OperationStatus.SUCCESS, decoder.status());
+        assertEquals("corr-zc", decoder.correlationId());
+        assertEquals("cacheZ", decoder.cacheId());
+        assertEquals("keyZ", decoder.key());
+        assertEquals("{\"v\":9}", decoder.value());
+    }
+
+    @Test
+    @DisplayName("Should encode a zero-copy command response with a null value as an empty string")
+    void shouldEncodeZeroCopyCommandResponseWithNullValue() {
+        // Arrange
+        DirectBuffer correlationId = new UnsafeBuffer("corr-zc2".getBytes(StandardCharsets.UTF_8));
+        DirectBuffer cacheId = new UnsafeBuffer("cacheZ".getBytes(StandardCharsets.UTF_8));
+        DirectBuffer key = new UnsafeBuffer("keyZ".getBytes(StandardCharsets.UTF_8));
+
+        // Act
+        writer.writeCommandResponse(publication, correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, null);
+
+        // Assert
+        UnsafeBuffer buf = lastFrame();
+        int offset = wrapHeader(buf);
+        GatewayCommandResponseDecoder decoder = new GatewayCommandResponseDecoder();
+        decoder.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+
+        assertEquals(OperationStatus.UNKNOWN_KEY, decoder.status());
+        assertEquals("corr-zc2", decoder.correlationId());
+        assertEquals("cacheZ", decoder.cacheId());
+        assertEquals("keyZ", decoder.key());
+        assertEquals("", decoder.value());
     }
 
     @Test

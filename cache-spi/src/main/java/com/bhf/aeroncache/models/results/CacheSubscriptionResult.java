@@ -22,6 +22,10 @@ public class CacheSubscriptionResult<I extends Reusable, K extends Reusable, V e
     CacheOperationStatus status = CacheOperationStatus.NONE;
     boolean isEob;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

@@ -45,6 +45,10 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
                 OPERATION_RESULT_POOL_INITIAL_SIZE, true);
     }
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

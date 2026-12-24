@@ -23,4 +23,12 @@ public interface NearCacheManagerFactory {
      * @return a fresh {@link NearCacheManager}.
      */
     <V> NearCacheManager<V> createNearCacheManager(boolean concurrent);
+
+    /**
+     * A byte-keyed, buffer-backed near cache manager for zero-copy point reads off the inbound frame. Defaults to the
+     * String-keyed {@link #createNearCacheManager(boolean)} for factories without a byte-keyed variant.
+     */
+    default <V> NearCacheManager<V> createBytesKeyedNearCacheManager(boolean concurrent) {
+        return createNearCacheManager(concurrent);
+    }
 }

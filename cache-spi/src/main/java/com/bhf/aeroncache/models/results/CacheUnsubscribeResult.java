@@ -17,6 +17,10 @@ public class CacheUnsubscribeResult<I extends Reusable> implements Reusable<Cach
     final I cacheId;
     CacheOperationStatus status = CacheOperationStatus.NONE;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

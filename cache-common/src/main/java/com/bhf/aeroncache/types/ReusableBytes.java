@@ -97,6 +97,44 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
         length = utf8.length;
     }
 
+    /** Non-allocating UTF-8 encode into the owned buffer (Agrona's putStringWithoutLengthUtf8 allocates a byte[] despite its name). */
+    public void copyFromUtf8(String source) {
+        length = encodeUtf8(ownedBuffer, 0, source);
+        activeBuffer = ownedBuffer;
+        activeOffset = 0;
+    }
+
+    /** Non-allocating UTF-8 encode mirroring String.getBytes(UTF_8), including '?' for an unpaired surrogate. Returns bytes written. */
+    private static int encodeUtf8(MutableDirectBuffer buffer, int index, String source) {
+        int pos = index;
+        final int len = source.length();
+        for (int i = 0; i < len; i++) {
+            final char c = source.charAt(i);
+            if (c < 0x80) {
+                buffer.putByte(pos++, (byte) c);
+            } else if (c < 0x800) {
+                buffer.putByte(pos++, (byte) (0xC0 | (c >> 6)));
+                buffer.putByte(pos++, (byte) (0x80 | (c & 0x3F)));
+            } else if (c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE) {
+                // Valid pair -> 4-byte code point; any unpaired surrogate -> '?'.
+                if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(source.charAt(i + 1))) {
+                    final int cp = Character.toCodePoint(c, source.charAt(++i));
+                    buffer.putByte(pos++, (byte) (0xF0 | (cp >> 18)));
+                    buffer.putByte(pos++, (byte) (0x80 | ((cp >> 12) & 0x3F)));
+                    buffer.putByte(pos++, (byte) (0x80 | ((cp >> 6) & 0x3F)));
+                    buffer.putByte(pos++, (byte) (0x80 | (cp & 0x3F)));
+                } else {
+                    buffer.putByte(pos++, (byte) '?');
+                }
+            } else {
+                buffer.putByte(pos++, (byte) (0xE0 | (c >> 12)));
+                buffer.putByte(pos++, (byte) (0x80 | ((c >> 6) & 0x3F)));
+                buffer.putByte(pos++, (byte) (0x80 | (c & 0x3F)));
+            }
+        }
+        return pos - index;
+    }
+
     public void copyFrom(CharSequence source) {
         copyFrom(source.toString());
     }

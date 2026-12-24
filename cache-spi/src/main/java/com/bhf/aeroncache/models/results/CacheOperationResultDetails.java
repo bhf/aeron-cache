@@ -27,6 +27,10 @@ public class CacheOperationResultDetails<I extends Reusable, K extends Reusable,
         value = valueSupplier.get();
     }
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

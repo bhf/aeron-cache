@@ -19,6 +19,10 @@ public class GetCacheEntryResult<I extends Reusable, K extends Reusable, V exten
     final RequestId requestId = new RequestId();
     CacheOperationStatus status = CacheOperationStatus.NONE;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

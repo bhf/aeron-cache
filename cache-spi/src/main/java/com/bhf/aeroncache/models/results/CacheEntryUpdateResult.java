@@ -19,6 +19,10 @@ public class CacheEntryUpdateResult<I extends Reusable, K extends Reusable, V ex
     final RequestId requestId = new RequestId();
     boolean patch = false;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

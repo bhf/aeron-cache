@@ -22,6 +22,10 @@ public class ClearCacheResult<I extends Reusable> implements Reusable<ClearCache
     final RequestId requestId = new RequestId();
     CacheOperationStatus status = CacheOperationStatus.NONE;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

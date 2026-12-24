@@ -28,6 +28,10 @@ public class AddCacheEntryResult<I extends Reusable, K extends Reusable> impleme
         this.entryKey = entryKey;
     }
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

@@ -5,6 +5,9 @@ import com.bhf.aeroncache.gateway.metrics.NearPatchOutcome;
 import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
 
 import com.bhf.aeroncache.gateway.model.KeyFilteredConsumer;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.patch.MergePatchComputer;
 
@@ -33,12 +36,20 @@ public final class NearCachePatchEmitter {
      * The warm copy's current JSON for a key, to diff an update against. Must be read before the near cache session
      * overwrites it with the new value. {@code null} for a cluster patch, no near cache, or no JSON held for the key.
      */
-    public String baseline(boolean fromClusterPatch, String cacheId, String key) {
+    public String baseline(boolean fromClusterPatch, Reusable<?> cacheId, Reusable<?> key) {
         if (fromClusterPatch || nearCacheManager == null) {
             return null;
         }
-        var nearCache = nearCacheManager.get(cacheId);
-        return (nearCache != null && nearCache.get(key) instanceof String json) ? json : null;
+        var nearCache = nearCacheManager.get(text(cacheId));
+        if (nearCache == null) {
+            return null;
+        }
+        // The held value is byte-backed or a String; render either to its JSON, null otherwise.
+        final Object held = nearCache.get(text(key));
+        if (held instanceof com.bhf.aeroncache.types.ReusableBytes bytes) {
+            return bytes.asString();
+        }
+        return held instanceof String json ? json : null;
     }
 
     /**
@@ -46,8 +57,8 @@ public final class NearCachePatchEmitter {
      * (baseline) or no valid patch can be built (fallback). An empty delta is suppressed. {@code carrier} must be
      * the update flyweight owned by the calling thread.
      */
-    public void emit(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, String cacheId, String key,
-                     String previousJson, String newJson, String requestId) {
+    public void emit(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, Reusable<?> cacheId, Reusable<?> key,
+                     String previousJson, String newJson, RequestId requestId) {
         if (previousJson == null) {
             send(subscriber, carrier, CacheUpdateEvent.EventType.ADD_ITEM, cacheId, key, newJson, requestId,
                     NearPatchOutcome.BASELINE);
@@ -66,9 +77,17 @@ public final class NearCachePatchEmitter {
     }
 
     private void send(KeyFilteredConsumer subscriber, GatewayStreamUpdate carrier, CacheUpdateEvent.EventType eventType,
-                      String cacheId, String key, Object value, String requestId, NearPatchOutcome outcome) {
+                      Reusable<?> cacheId, Reusable<?> key, Object value, RequestId requestId, NearPatchOutcome outcome) {
         carrier.set(cacheId, eventType, key, value, requestId);
         subscriber.accept(carrier);
         onOutcome.accept(outcome);
+    }
+
+    /** The String form of a cacheId/key for the String-facing near cache lookup; only reached on the patch (delta) path. */
+    private static String text(Reusable<?> field) {
+        if (field == null) {
+            return null;
+        }
+        return field instanceof TextValue text ? text.asText() : String.valueOf(field.value());
     }
 }

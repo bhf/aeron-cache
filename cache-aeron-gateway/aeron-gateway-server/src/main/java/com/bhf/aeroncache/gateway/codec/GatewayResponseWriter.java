@@ -17,9 +17,13 @@ import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 
@@ -64,6 +68,81 @@ public class GatewayResponseWriter {
         offer(publication, commandResponseEncoder.limit());
     }
 
+    /** Command response with buffer-backed fields written zero-copy; non buffer-backed fields fall back to text. */
+    public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
+                                     Reusable cacheId, Reusable key, Reusable value) {
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status));
+        if (correlationId != null && correlationId.isByteBacked()) {
+            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.cacheId(textOf(cacheId));
+        }
+        if (key instanceof ReusableBytes b) {
+            enc.putKey(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.key(textOf(key));
+        }
+        if (value instanceof ReusableBytes b) {
+            enc.putValue(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.value(textOf(value));
+        }
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    /** Counter-op command response: cacheId/key/correlationId zero-copy, only the numeric value as text. */
+    public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
+                                     Reusable cacheId, Reusable key, String value) {
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status));
+        if (correlationId != null && correlationId.isByteBacked()) {
+            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.cacheId(textOf(cacheId));
+        }
+        if (key instanceof ReusableBytes b) {
+            enc.putKey(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.key(textOf(key));
+        }
+        enc.value(nullSafe(value));
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    /**
+     * Zero-copy command response for a near-cache point read, written straight from inbound byte-views. The views and
+     * value must stay valid for the duration of the call (owned by the single agent thread, before the buffer reuses).
+     */
+    public void writeCommandResponse(Publication publication, DirectBuffer correlationIdView, CacheOperationStatus status,
+                                     DirectBuffer cacheIdView, DirectBuffer keyView, Object value) {
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status));
+        enc.putCorrelationId(correlationIdView, 0, correlationIdView.capacity());
+        enc.putCacheId(cacheIdView, 0, cacheIdView.capacity());
+        enc.putKey(keyView, 0, keyView.capacity());
+        if (value instanceof ReusableBytes b) {
+            enc.putValue(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.value(value == null ? "" : String.valueOf(value));
+        }
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    private static String textOf(Reusable field) {
+        return field == null ? "" : String.valueOf(field.value());
+    }
+
     /**
      * Encode and publish a batch of streamed cache/counter entries in response to a getEntries command.
      * <p>
@@ -91,6 +170,43 @@ public class GatewayResponseWriter {
         offer(publication, entriesEncoder.limit());
     }
 
+    /** Zero-copy entries batch: buffer-backed item keys/values and cacheId written straight from their buffers. */
+    public void writeEntries(Publication publication, RequestId correlationId, CacheOperationStatus status,
+                             Reusable cacheId, java.util.Map<? extends Reusable, ? extends Reusable> items,
+                             boolean endOfBatch, long hash) {
+        var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .endOfBatch(mapBoolean(endOfBatch))
+                .hash(hash);
+        var itemsEnc = entriesEnc.itemsCount(items.size());
+        for (var entry : items.entrySet()) {
+            itemsEnc.next();
+            Reusable itemKey = entry.getKey();
+            Reusable itemValue = entry.getValue();
+            if (itemKey instanceof ReusableBytes b) {
+                itemsEnc.putKey(b.buffer(), b.byteOffset(), b.length());
+            } else {
+                itemsEnc.key(textOf(itemKey));
+            }
+            if (itemValue instanceof ReusableBytes b) {
+                itemsEnc.putValue(b.buffer(), b.byteOffset(), b.length());
+            } else {
+                itemsEnc.value(textOf(itemValue));
+            }
+        }
+        if (correlationId != null && correlationId.isByteBacked()) {
+            entriesEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            entriesEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            entriesEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            entriesEncoder.cacheId(textOf(cacheId));
+        }
+        offer(publication, entriesEncoder.limit());
+    }
+
     /**
      * Encode and publish a cache content-hash frame in response to a getHash command.
      * <p>
@@ -105,6 +221,25 @@ public class GatewayResponseWriter {
                 .hash(hash)
                 .correlationId(nullSafe(correlationId))
                 .cacheId(nullSafe(cacheId));
+        offer(publication, hashEncoder.limit());
+    }
+
+    /** Zero-copy hash response: the cacheId is written straight from its backing buffer. */
+    public void writeHash(Publication publication, RequestId correlationId, CacheOperationStatus status,
+                          Reusable cacheId, long hash) {
+        hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status))
+                .hash(hash);
+        if (correlationId != null && correlationId.isByteBacked()) {
+            hashEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
+        } else {
+            hashEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
+        }
+        if (cacheId instanceof ReusableBytes b) {
+            hashEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            hashEncoder.cacheId(textOf(cacheId));
+        }
         offer(publication, hashEncoder.limit());
     }
 
@@ -166,25 +301,34 @@ public class GatewayResponseWriter {
     }
 
     /**
-     * Encode and publish a streaming update frame.
-     */
-    public void writeStreamUpdate(Publication publication, CacheUpdateEvent<?> event) {
-        writeStreamUpdate(publication, event.eventType(), event.cacheId(), event.itemKey(), event.itemValue(), event.requestId());
-    }
-
-    /**
      * Encode and publish a streaming update frame from raw fields, so callers can drive it from a reused
-     * flyweight without allocating a {@link CacheUpdateEvent} per update.
+     * flyweight without allocating a {@link CacheUpdateEvent} per update. Buffer-backed cacheId/key/value and a
+     * byte-backed requestId go zero-copy; non-byte-backed fields (e.g. a clear/delete's String requestId) use text.
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
-                                  String cacheId, String key, Object itemValue, String requestId) {
-        var value = itemValue == null ? null : String.valueOf(itemValue);
+                                  Reusable<?> cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
         streamUpdateEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
-                .eventType(mapEventType(eventType))
-                .cacheId(nullSafe(cacheId))
-                .key(nullSafe(key))
-                .value(nullSafe(value))
-                .correlationId(nullSafe(requestId));
+                .eventType(mapEventType(eventType));
+        if (cacheId instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putCacheId(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.cacheId(textOf(cacheId));
+        }
+        if (key instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putKey(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.key(textOf(key));
+        }
+        if (itemValue instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putValue(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.value(nullSafe(itemValue == null ? null : String.valueOf(itemValue)));
+        }
+        if (requestId != null && requestId.isByteBacked()) {
+            streamUpdateEncoder.putCorrelationId(requestId.buffer(), requestId.byteOffset(), requestId.length());
+        } else {
+            streamUpdateEncoder.correlationId(requestId == null ? "" : requestId.getRequestId());
+        }
         offer(publication, streamUpdateEncoder.limit());
     }
 

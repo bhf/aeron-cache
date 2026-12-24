@@ -189,7 +189,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeGetCacheEntryResult(buffer, offset, getCacheEntryResult);
         log.info("Got cache entry result from cache {} with key {}, value: {}, requestId: {}, status {}",
                 getCacheEntryResult.getCacheId(), getCacheEntryResult.getEntryKey(), getCacheEntryResult.getEntryValue(),
-                getCacheEntryResult.getRequestId(), getCacheEntryResult.getStatus());
+                getCacheEntryResult.requestId(), getCacheEntryResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheEntryResult(getCacheEntryResult);
@@ -200,7 +200,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private void handleAllCacheEntriesResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllCacheEntriesResult(buffer, offset, getCacheEntriesResult);
         log.info("Got cache content result from cache {}, requestId: {}, status {}",
-                getCacheEntriesResult.getCacheId(), getCacheEntriesResult.getRequestId(), getCacheEntriesResult.getStatus());
+                getCacheEntriesResult.getCacheId(), getCacheEntriesResult.requestId(), getCacheEntriesResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleAllCacheEntries(getCacheEntriesResult);
@@ -215,7 +215,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private <VT extends Reusable> void handleCacheHashResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, VT> decoder, CacheResponseHandler<I, K, VT> cacheResultsCallbacks, GetCacheHashResult<I> result) {
         decoder.decodeCacheHashResult(buffer, offset, result);
         log.info("Got cache hash result from cache {}, requestId: {}, status {}, hash {}",
-                result.getCacheId(), result.getRequestId(), result.getStatus(), result.getHash());
+                result.getCacheId(), result.requestId(), result.getStatus(), result.getHash());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheHash(result);
@@ -226,7 +226,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private <BV extends Reusable> void handleCacheCreated(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheCreated(buffer, offset, createCacheResult);
         log.info("Created cache {}, requestId: {}, status {}",
-                createCacheResult.getCacheId(), createCacheResult.getRequestId(), createCacheResult.getStatus());
+                createCacheResult.getCacheId(), createCacheResult.requestId(), createCacheResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             log.info("Delegating to create cache callback");
@@ -239,7 +239,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeAddCacheEntryResult(buffer, offset, addCacheEntryResult);
         log.info("Got cache entry created message for cache {} with key {}, requestId: {}, status {}",
                 addCacheEntryResult.getCacheId(), addCacheEntryResult.getEntryKey(),
-                addCacheEntryResult.getRequestId(), addCacheEntryResult.getStatus());
+                addCacheEntryResult.requestId(), addCacheEntryResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheEntryCreated(addCacheEntryResult);
@@ -251,7 +251,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeCacheEntryRemoved(buffer, offset, removeCacheEntryResult);
         log.info("Got cache entry removed for cache {} with key {}, requestId: {}, status {}",
                 removeCacheEntryResult.getCacheId(), removeCacheEntryResult.getKey(),
-                removeCacheEntryResult.getRequestId(), removeCacheEntryResult.getStatus());
+                removeCacheEntryResult.requestId(), removeCacheEntryResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheEntryRemoved(removeCacheEntryResult);
@@ -266,7 +266,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeItemRemovalCancelled(buffer, offset, itemRemovalCancelledResult);
         log.info("Got item removal cancelled for cache {} with key {}, requestId: {}, cancelled {}, status {}",
                 itemRemovalCancelledResult.getCacheId(), itemRemovalCancelledResult.getKey(),
-                itemRemovalCancelledResult.getRequestId(), itemRemovalCancelledResult.isCancelled(),
+                itemRemovalCancelledResult.requestId(), itemRemovalCancelledResult.isCancelled(),
                 itemRemovalCancelledResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
@@ -279,7 +279,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodePatchValueResult(buffer, offset, patchValueResult);
         log.info("Got cache entry patched for cache {} with key {}, requestId: {}, status {}",
                 patchValueResult.getCacheId(), patchValueResult.getEntryKey(),
-                patchValueResult.getRequestId(), patchValueResult.getStatus());
+                patchValueResult.requestId(), patchValueResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheEntryPatched(patchValueResult);
@@ -290,7 +290,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private <BV extends Reusable> void handleCacheCleared(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheCleared(buffer, offset, clearCacheResult);
         log.info("Got cache cleared on cache {}, requestId: {}, status: {}",
-                clearCacheResult.getCacheId(), clearCacheResult.getRequestId(), clearCacheResult.getStatus());
+                clearCacheResult.getCacheId(), clearCacheResult.requestId(), clearCacheResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheCleared(clearCacheResult);
@@ -301,7 +301,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private <BV extends Reusable> void handleCacheDeleted(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheDeleted(buffer, offset, deleteCacheResult);
         log.info("Got cache deleted on cache {}, requestId: {}, status {}",
-                deleteCacheResult.getCacheId(), deleteCacheResult.getRequestId(), deleteCacheResult.getStatus());
+                deleteCacheResult.getCacheId(), deleteCacheResult.requestId(), deleteCacheResult.getStatus());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheDeleted(deleteCacheResult);
@@ -311,7 +311,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     /** Handle the result of getting all cache stats. */
     private void handleAllCacheStatsResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllCacheStatsResult(buffer, offset, cacheStatsResult);
-        log.debug("Got cache stats result, requestId: {}", cacheStatsResult.getRequestId());
+        log.debug("Got cache stats result, requestId: {}", cacheStatsResult.requestId());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleAllCacheStats(cacheStatsResult);
@@ -321,7 +321,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     /** Handle the result of getting all pending TTL removal timers. */
     private void handleAllTimersResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeAllTimersResult(buffer, offset, allTimersResult);
-        log.debug("Got all timers result, requestId: {}", allTimersResult.getRequestId());
+        log.debug("Got all timers result, requestId: {}", allTimersResult.requestId());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleAllTimers(allTimersResult);
@@ -331,7 +331,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     /** Handle the result of getting all counter cache stats. */
     private void handleAllCounterCacheStatsResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeAllCacheStatsResult(buffer, offset, cacheStatsResult);
-        log.debug("Got counter cache stats result, requestId: {}", cacheStatsResult.getRequestId());
+        log.debug("Got counter cache stats result, requestId: {}", cacheStatsResult.requestId());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleAllCacheStats(cacheStatsResult);
@@ -342,7 +342,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private void handleCacheSubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeCacheSubscribeResult(buffer, offset, cacheSubscriptionResult);
         log.info("Got cache subscription result on cacheId {}, status {} requestId {}",
-                cacheSubscriptionResult.getCacheId(), cacheSubscriptionResult.getStatus(), cacheSubscriptionResult.getRequestId());
+                cacheSubscriptionResult.getCacheId(), cacheSubscriptionResult.getStatus(), cacheSubscriptionResult.requestId());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheSubscribeResponse(cacheSubscriptionResult);
@@ -353,7 +353,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private <BV extends Reusable> void handleCacheUnsubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ?> decoder, CacheResponseHandler<I, K, BV> cacheResultsCallbacks) {
         decoder.decodeCacheUnsubscribeResult(buffer, offset, cacheUnsubscribeResult);
         log.info("Got cache unsubscribe result on cacheId {}, status {} requestId {}",
-                cacheUnsubscribeResult.getCacheId(), cacheUnsubscribeResult.getStatus(), cacheUnsubscribeResult.getRequestId());
+                cacheUnsubscribeResult.getCacheId(), cacheUnsubscribeResult.getStatus(), cacheUnsubscribeResult.requestId());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheUnsubscribeResponse(cacheUnsubscribeResult);
@@ -365,7 +365,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
                                               CacheResponseHandler<I, K, VT> cacheResultsCallbacks, CacheEntryUpdateResult<I, K, VT> cacheEntryUpdateResult) {
         decoder.decodeCacheEntryUpdated(buffer, offset, cacheEntryUpdateResult);
         log.info("Got cache entry updated on cacheId {}, key {} requestId {}, value: {}",
-                cacheEntryUpdateResult.getCacheId(), cacheEntryUpdateResult.getKey(), cacheEntryUpdateResult.getRequestId(), cacheEntryUpdateResult.getValue());
+                cacheEntryUpdateResult.getCacheId(), cacheEntryUpdateResult.getKey(), cacheEntryUpdateResult.requestId(), cacheEntryUpdateResult.getValue());
         
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleCacheEntryUpdated(cacheEntryUpdateResult);
@@ -375,7 +375,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     /** Handle the result of a bulk operation done on the cache. */
     private void handleBulkOperationResponse(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, V> decoder, CacheResponseHandler<I, K, V> cacheResultsCallbacks) {
         decoder.decodeBulkCacheOpsResult(buffer, offset, bulkCacheOpsResult);
-        log.info("Got bulk ops results from cache on request Id {}", bulkCacheOpsResult.getRequestId());
+        log.info("Got bulk ops results from cache on request Id {}", bulkCacheOpsResult.requestId());
 
         if (cacheResultsCallbacks != null) {
             cacheResultsCallbacks.handleBulkOperationsResult(bulkCacheOpsResult);
@@ -387,7 +387,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeGetCacheEntryResult(buffer, offset, counterCacheEntryResult);
         log.info("Got counter cache entry result from cache {} with key {}, value: {}, requestId: {}, status {}",
                 counterCacheEntryResult.getCacheId(), counterCacheEntryResult.getEntryKey(), counterCacheEntryResult.getEntryValue(),
-                counterCacheEntryResult.getRequestId(), counterCacheEntryResult.getStatus());
+                counterCacheEntryResult.requestId(), counterCacheEntryResult.getStatus());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleCacheEntryResult(counterCacheEntryResult);
@@ -398,7 +398,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private void handleAllCounterCacheEntriesResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeAllCacheEntriesResult(buffer, offset, counterCacheEntriesResult);
         log.info("Got counter cache content result from cache {}, requestId: {}, status {}",
-                counterCacheEntriesResult.getCacheId(), counterCacheEntriesResult.getRequestId(), counterCacheEntriesResult.getStatus());
+                counterCacheEntriesResult.getCacheId(), counterCacheEntriesResult.requestId(), counterCacheEntriesResult.getStatus());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleAllCacheEntries(counterCacheEntriesResult);
@@ -409,7 +409,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
     private void handleCounterCacheSubscribeResult(DirectBuffer buffer, int offset, CacheResponseDecoder<I, K, ReusableLong> decoder) {
         decoder.decodeCacheSubscribeResult(buffer, offset, counterSubscriptionResult);
         log.info("Got counter cache subscription result on cacheId {}, status {} requestId {}",
-                counterSubscriptionResult.getCacheId(), counterSubscriptionResult.getStatus(), counterSubscriptionResult.getRequestId());
+                counterSubscriptionResult.getCacheId(), counterSubscriptionResult.getStatus(), counterSubscriptionResult.requestId());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleCacheSubscribeResponse(counterSubscriptionResult);
@@ -421,7 +421,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeIncrementCounterResponse(buffer, offset, incrementCounterResult);
         log.info("Got increment counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",
                 incrementCounterResult.getCacheId(), incrementCounterResult.getKey(), incrementCounterResult.getCounterValue(),
-                incrementCounterResult.getRequestId(), incrementCounterResult.getStatus());
+                incrementCounterResult.requestId(), incrementCounterResult.getStatus());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleCounterIncremented(incrementCounterResult);
@@ -433,7 +433,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeDecrementCounterResponse(buffer, offset, decrementCounterResult);
         log.info("Got decrement counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",
                 decrementCounterResult.getCacheId(), decrementCounterResult.getKey(), decrementCounterResult.getCounterValue(),
-                decrementCounterResult.getRequestId(), decrementCounterResult.getStatus());
+                decrementCounterResult.requestId(), decrementCounterResult.getStatus());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleCounterDecremented(decrementCounterResult);
@@ -445,7 +445,7 @@ public class AeronCacheClusterListener<I extends Reusable, K extends Reusable, V
         decoder.decodeSetCounterResponse(buffer, offset, setCounterResult);
         log.info("Got set counter result on cacheId {}, key {}, value {}, requestId: {}, status {}",
                 setCounterResult.getCacheId(), setCounterResult.getKey(), setCounterResult.getCounterValue(),
-                setCounterResult.getRequestId(), setCounterResult.getStatus());
+                setCounterResult.requestId(), setCounterResult.getStatus());
 
         if (countersResultsCallbacks != null) {
             countersResultsCallbacks.handleCounterSet(setCounterResult);

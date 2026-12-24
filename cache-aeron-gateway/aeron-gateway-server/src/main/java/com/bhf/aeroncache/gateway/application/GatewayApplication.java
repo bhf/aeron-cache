@@ -37,6 +37,7 @@ import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
 import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
+import com.bhf.aeroncache.utils.SupplierUtils;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
 import com.bhf.aeroncache.transport.TransportMedia;
 import com.bhf.aeroncache.utils.ClusterUtils;
@@ -229,13 +230,16 @@ public class GatewayApplication extends Jooby {
         try {
             CacheClientFactory clientFactory = getCacheClientFactory();
             var cacheRequestEncoder = clientFactory.getCacheRequestEncoder();
-            var responseDecoder = clientFactory.getCacheResponseDecoder();
             var schemaDetailsProvider = clientFactory.getSchemaDetails();
-            var indexSupplier = clientFactory.getIndexSupplier();
-            var keySupplier = clientFactory.getKeySupplier();
-            var valueSupplier = clientFactory.getValueSupplier();
-            var countersResponseDecoder = clientFactory.getCountersResponseDecoder();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
+
+            // Only this gateway opts into the factory's bytes decoders: cluster responses decode into buffer-backed
+            // ReusableBytes result fields (zero-copy), while the shared factory still serves ReusableString elsewhere.
+            var responseDecoder = clientFactory.getBytesCacheResponseDecoder();
+            var countersResponseDecoder = clientFactory.getBytesCountersResponseDecoder();
+            var indexSupplier = SupplierUtils.bytesSupplier;
+            var keySupplier = SupplierUtils.bytesSupplier;
+            var valueSupplier = SupplierUtils.bytesSupplier;
 
             clusteredMode = useClusteredMode;
             log.info("Clustered mode: {}", clusteredMode);
@@ -369,10 +373,14 @@ public class GatewayApplication extends Jooby {
 
     private static <V> NearCacheManager<V> newNearCacheManager() {
         // The single gateway agent thread owns every near cache access, so it is created non-concurrent.
-        return ServiceLoader.load(NearCacheManagerFactory.class)
+        // Byte-keyed by default (point reads served from inbound byte-views); NEAR_CACHE_BYTES_KEYED=false falls
+        // back to the String-keyed manager for an A/B of the saving.
+        final boolean bytesKeyed = Boolean.parseBoolean(
+                System.getenv().getOrDefault("NEAR_CACHE_BYTES_KEYED", "true"));
+        final NearCacheManagerFactory factory = ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
-                .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager(false);
+                .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."));
+        return bytesKeyed ? factory.createBytesKeyedNearCacheManager(false) : factory.createNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {

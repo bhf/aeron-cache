@@ -27,6 +27,10 @@ public class AllTimersResult<I extends Reusable, K extends Reusable> implements 
     private RequestId requestId = new RequestId();
     private final List<TimerDetails<I, K>> timers = new ArrayList<>();
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

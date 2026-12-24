@@ -47,6 +47,10 @@ public class GetAllCacheEntriesResult<I extends Reusable, K extends Reusable, V 
      */
     long hash = 0L;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

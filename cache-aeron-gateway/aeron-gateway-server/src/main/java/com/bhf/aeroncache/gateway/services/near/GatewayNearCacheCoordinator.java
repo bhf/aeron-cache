@@ -9,7 +9,10 @@ import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
 import com.bhf.aeroncache.gateway.model.CachesByPrimeState;
 import com.bhf.aeroncache.gateway.model.DeferredHydration;
 import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
 import lombok.extern.log4j.Log4j2;
 
@@ -47,6 +50,12 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     private final Map<String, NearCachePriming> primingCaches;
     private final GatewayStreamUpdate ingressReplayUpdate = new GatewayStreamUpdate();
     private final GatewayStreamUpdate egressReplayUpdate = new GatewayStreamUpdate();
+    // Owning cacheId/key buffers a replay encodes its snapshot's String ids into, to drive the byte-keyed carrier
+    // without allocating per entry. One set per replaying thread (ingress/egress), matching the two carriers above.
+    private final ReusableBytes ingressReplayCacheId = new ReusableBytes();
+    private final ReusableBytes egressReplayCacheId = new ReusableBytes();
+    private final ReusableBytes ingressReplayKey = new ReusableBytes();
+    private final ReusableBytes egressReplayKey = new ReusableBytes();
     private final NearCachePatchEmitter patchEmitter;
 
     private GatewayMetrics metrics = new NoOpGatewayMetrics();
@@ -203,7 +212,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     /** Hydrate a subscriber from a cache's local copy, limited to {@code keys} if any. Called on the ingress thread. */
     public void hydrateOnIngress(String cacheId, Set<String> keys, String requestId, boolean keyed,
                                  Consumer<GatewayStreamUpdate> updates) {
-        replay(cacheId, keys, requestId, ingressReplayUpdate, updates);
+        replay(cacheId, keys, requestId, ingressReplayUpdate, ingressReplayCacheId, ingressReplayKey, updates);
         metrics.onNearCacheHydrationServed(metricsDomain, keyed);
     }
 
@@ -273,7 +282,29 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     private void writeToNearCache(GatewayStreamUpdate update) {
-        nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), update.value());
+        final Object value = update.value();
+        final Reusable<?> cacheId = update.cacheId();
+        // A fully byte-backed add is stored straight from the views (zero copy); everything else (patch merges,
+        // removes/clears, counter longs) goes through the String-keyed path.
+        if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM
+                && value instanceof ReusableBytes valueBytes && update.key() instanceof ReusableBytes keyBytes
+                && cacheId instanceof ReusableBytes cacheIdBytes) {
+            nearCacheManager.putValueView(cacheIdBytes.value(), keyBytes.value(), valueBytes.value());
+        } else {
+            nearCacheManager.handleCacheUpdate(text(cacheId), update.eventType(), text(update.key()), nearValue(value));
+        }
+    }
+
+    private static Object nearValue(Object value) {
+        return value instanceof ReusableBytes bytes ? bytes.asText() : value;
+    }
+
+    /** The String form of a stream update's cacheId/key for the String-facing near cache methods; {@code null} stays null. */
+    private static String text(Reusable<?> field) {
+        if (field == null) {
+            return null;
+        }
+        return field instanceof TextValue text ? text.asText() : String.valueOf(field.value());
     }
 
     /** Mark a cache primed and hydrate the subscribers waiting on it. Runs on the egress thread. */
@@ -284,7 +315,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         }
         for (var deferred : priming.markReady()) {
             try {
-                replay(deferred.cacheId(), null, deferred.requestId(), egressReplayUpdate, deferred.egress().updates());
+                replay(deferred.cacheId(), null, deferred.requestId(), egressReplayUpdate, egressReplayCacheId,
+                        egressReplayKey, deferred.egress().updates());
                 metrics.onNearCacheHydrationServed(metricsDomain, false);
             } catch (Exception e) {
                 log.warn("Error hydrating deferred subscriber for cacheId {}", deferred.cacheId(), e);
@@ -313,15 +345,17 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * {@code carrier} must be the update flyweight owned by the calling thread.
      */
     private void replay(String cacheId, Set<String> keys, String requestId, GatewayStreamUpdate carrier,
-                        Consumer<GatewayStreamUpdate> updates) {
+                        ReusableBytes cacheIdHolder, ReusableBytes keyHolder, Consumer<GatewayStreamUpdate> updates) {
         var nearCache = nearCacheManager.get(cacheId);
         if (nearCache == null) {
             return;
         }
         var allKeys = (keys == null || keys.isEmpty());
+        cacheIdHolder.copyFromUtf8(cacheId); // constant across the replay, encode once
         nearCache.snapshot().forEach((key, value) -> {
             if (allKeys || keys.contains(key)) {
-                carrier.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
+                keyHolder.copyFromUtf8(key);
+                carrier.set(cacheIdHolder, CacheUpdateEvent.EventType.ADD_ITEM, keyHolder, value, requestId);
                 updates.accept(carrier);
             }
         });

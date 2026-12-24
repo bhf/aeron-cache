@@ -25,6 +25,10 @@ public class GetCacheHashResult<I extends Reusable> implements Reusable<GetCache
     CacheOperationStatus status = CacheOperationStatus.NONE;
     long hash = 0L;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }

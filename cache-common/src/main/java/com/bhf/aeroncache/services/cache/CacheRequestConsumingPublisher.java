@@ -4,6 +4,7 @@ import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
+import org.agrona.DirectBuffer;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -80,5 +81,43 @@ public interface CacheRequestConsumingPublisher<RI extends Reusable, RK extends 
     /** Send a message to set a counter and handle the result via a consumer. */
     default void setCounter(String requestId, BI cacheId, BK key, long value, long ttl, Consumer<SetCounterResult<RI, RK>> c) {
         throw new UnsupportedOperationException("Set counter is only supported for counter caches");
+    }
+
+    // Register-by-view overloads: keyed only on a zero-copy requestId view; only a byte-keyed store overrides them.
+
+    default void getCacheEntry(DirectBuffer requestId, Consumer<GetCacheEntryResult<RI, RK, RV>> c) {
+        throw new UnsupportedOperationException("View-keyed getCacheEntry not supported by this store");
+    }
+
+    default void addCacheEntry(DirectBuffer requestId, Consumer<AddCacheEntryResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed addCacheEntry not supported by this store");
+    }
+
+    default void removeCacheEntry(DirectBuffer requestId, Consumer<RemoveCacheEntryResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed removeCacheEntry not supported by this store");
+    }
+
+    default void patchValue(DirectBuffer requestId, Consumer<PatchValueResult<RI, RK, RV>> c) {
+        throw new UnsupportedOperationException("View-keyed patchValue not supported by this store");
+    }
+
+    default void getCacheEntries(DirectBuffer requestId, Consumer<GetAllCacheEntriesResult<RI, RK, RV>> c) {
+        throw new UnsupportedOperationException("View-keyed getCacheEntries not supported by this store");
+    }
+
+    default void getCacheHash(DirectBuffer requestId, Consumer<GetCacheHashResult<RI>> c) {
+        throw new UnsupportedOperationException("View-keyed getCacheHash not supported by this store");
+    }
+
+    default void incrementCounter(DirectBuffer requestId, Consumer<IncrementCounterResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed incrementCounter not supported by this store");
+    }
+
+    default void decrementCounter(DirectBuffer requestId, Consumer<DecrementCounterResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed decrementCounter not supported by this store");
+    }
+
+    default void setCounter(DirectBuffer requestId, Consumer<SetCounterResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed setCounter not supported by this store");
     }
 }

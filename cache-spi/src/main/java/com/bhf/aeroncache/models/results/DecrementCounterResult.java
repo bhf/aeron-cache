@@ -19,6 +19,10 @@ public class DecrementCounterResult<I extends Reusable, K extends Reusable> impl
     CacheOperationStatus status = CacheOperationStatus.NONE;
     long counterValue;
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId() {
         return requestId.getRequestId();
     }
