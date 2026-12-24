@@ -32,7 +32,7 @@ import java.nio.charset.StandardCharsets;
  * <p>Not thread-safe; like every {@link Reusable} it is designed for single-threaded reuse on an
  * agent thread.</p>
  */
-public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
+public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Comparable<ReusableBytes> {
 
     private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
@@ -226,6 +226,23 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
             }
         }
         return true;
+    }
+
+    /**
+     * Lexicographic, unsigned byte-by-byte ordering over the active byte range, with no allocation.
+     */
+    @Override
+    public int compareTo(ReusableBytes other) {
+        final int minLength = Math.min(length, other.length);
+        for (int i = 0; i < minLength; i++) {
+            final int cmp = Byte.compareUnsigned(
+                    activeBuffer.getByte(activeOffset + i),
+                    other.activeBuffer.getByte(other.activeOffset + i));
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return Integer.compare(length, other.length);
     }
 
     @Override

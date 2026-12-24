@@ -76,6 +76,6 @@ public class ReusableBytesCacheEntrySnapshotCodec implements CacheEntrySnapshotC
 
     @Override
     public Comparator<ReusableBytes> getKeyComparator() {
-        return Comparator.comparing(ReusableBytes::toString);
+        return Comparator.naturalOrder();
     }
 }
