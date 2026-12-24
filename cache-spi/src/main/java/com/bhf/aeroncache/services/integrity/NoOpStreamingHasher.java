@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.services.integrity;
 
+import org.agrona.DirectBuffer;
+
 /**
  * A No Op streaming hasher implementation.
  *
@@ -13,6 +15,11 @@ public class NoOpStreamingHasher<CT> implements StreamingHasher<CT>{
 
     @Override
     public StreamingHasher<CT> addToHash(long item) {
+        return this;
+    }
+
+    @Override
+    public StreamingHasher<CT> addToHash(DirectBuffer buffer, int offset, int length) {
         return this;
     }
 

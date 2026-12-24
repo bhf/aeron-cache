@@ -28,7 +28,9 @@ public class ReusableStringCacheEntrySnapshotCodec implements CacheEntrySnapshot
         written += buffer.putStringUtf8(offset + written, itemValue);
         buffer.putLong(offset + written, hash);
         written += 8;
-        log.debug("Encoding key=" + key.value() + ", value=" + value.value());
+        if (log.isDebugEnabled()) {
+            log.debug("Encoding key={}, value={}", key.value(), value.value());
+        }
         return written + offset;
     }
 
