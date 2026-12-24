@@ -68,11 +68,7 @@ public class GatewayResponseWriter {
         offer(publication, commandResponseEncoder.limit());
     }
 
-    /**
-     * Zero-copy command response: the cacheId/key/value result fields are written straight from their backing
-     * buffers (for buffer-backed {@link ReusableBytes}) instead of being materialised as Strings first. Fields that
-     * are not buffer-backed (e.g. a counter's long value) fall back to their text form.
-     */
+    /** Command response with buffer-backed fields written zero-copy; non buffer-backed fields fall back to text. */
     public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                      Reusable cacheId, Reusable key, Reusable value) {
         var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
@@ -100,10 +96,7 @@ public class GatewayResponseWriter {
         offer(publication, commandResponseEncoder.limit());
     }
 
-    /**
-     * Command response for a counter op: cacheId/key go zero-copy from their buffers, the correlationId from the
-     * result's byte-backed requestId, and only the counter's numeric value is rendered as text (unavoidable).
-     */
+    /** Counter-op command response: cacheId/key/correlationId zero-copy, only the numeric value as text. */
     public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                      Reusable cacheId, Reusable key, String value) {
         var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
@@ -128,11 +121,8 @@ public class GatewayResponseWriter {
     }
 
     /**
-     * Fully zero-copy command response for a near-cache point read: the correlationId, cacheId and key are written
-     * straight from their byte-views over the inbound request frame, and a buffer-backed value straight from its
-     * bytes. A non buffer-backed value (a counter long, or {@code null}) falls back to its text form. The three views
-     * and the value must stay valid for the duration of the call - they are owned by the single agent thread serving
-     * the read, which encodes and offers the frame before the inbound buffer is reused.
+     * Zero-copy command response for a near-cache point read, written straight from inbound byte-views. The views and
+     * value must stay valid for the duration of the call (owned by the single agent thread, before the buffer reuses).
      */
     public void writeCommandResponse(Publication publication, DirectBuffer correlationIdView, CacheOperationStatus status,
                                      DirectBuffer cacheIdView, DirectBuffer keyView, Object value) {
@@ -149,7 +139,6 @@ public class GatewayResponseWriter {
         offer(publication, commandResponseEncoder.limit());
     }
 
-    /** The text form of a reusable field for a String setter fallback: "" for null, else its {@code value()} as text. */
     private static String textOf(Reusable field) {
         return field == null ? "" : String.valueOf(field.value());
     }
@@ -181,11 +170,7 @@ public class GatewayResponseWriter {
         offer(publication, entriesEncoder.limit());
     }
 
-    /**
-     * Zero-copy entries batch: each item's key/value and the cacheId are written straight from their backing
-     * buffers (buffer-backed {@link ReusableBytes}) instead of through an intermediate {@code Map<String,String>}.
-     * Non-buffer-backed values (e.g. counter longs) fall back to their text form.
-     */
+    /** Zero-copy entries batch: buffer-backed item keys/values and cacheId written straight from their buffers. */
     public void writeEntries(Publication publication, RequestId correlationId, CacheOperationStatus status,
                              Reusable cacheId, java.util.Map<? extends Reusable, ? extends Reusable> items,
                              boolean endOfBatch, long hash) {
@@ -317,11 +302,8 @@ public class GatewayResponseWriter {
 
     /**
      * Encode and publish a streaming update frame from raw fields, so callers can drive it from a reused
-     * flyweight without allocating a {@link CacheUpdateEvent} per update.
-     * <p>
-     * On the fan-out path the key and the requestId arrive byte-backed from the cluster egress result, so both are
-     * written straight from their buffers (zero copy) when they are; a non-byte-backed key or requestId (e.g. a
-     * cache-level clear/delete carrying only a String requestId) falls back to its text form.
+     * flyweight without allocating a {@link CacheUpdateEvent} per update. Buffer-backed cacheId/key/value and a
+     * byte-backed requestId go zero-copy; non-byte-backed fields (e.g. a clear/delete's String requestId) use text.
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
                                   Reusable<?> cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
@@ -337,8 +319,6 @@ public class GatewayResponseWriter {
         } else {
             streamUpdateEncoder.key(textOf(key));
         }
-        // A buffer-backed value (the common regular-cache case) is written straight from its bytes; a non-text
-        // value such as a counter long, or a null, falls back to its String form.
         if (itemValue instanceof ReusableBytes bytes) {
             streamUpdateEncoder.putValue(bytes.buffer(), bytes.byteOffset(), bytes.length());
         } else {

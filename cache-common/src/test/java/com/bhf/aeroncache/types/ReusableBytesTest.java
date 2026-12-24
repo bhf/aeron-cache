@@ -291,7 +291,7 @@ class ReusableBytesTest {
         // Act
         bytes.copyFromUtf8(source);
 
-        // Assert - the encoded bytes are identical to String.getBytes(UTF_8), allocation aside
+        // Assert
         var expected = source.getBytes(StandardCharsets.UTF_8);
         var actual = new byte[bytes.length()];
         bytes.value().getBytes(0, actual);

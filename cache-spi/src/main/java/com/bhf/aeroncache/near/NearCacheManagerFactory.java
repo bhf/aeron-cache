@@ -25,17 +25,8 @@ public interface NearCacheManagerFactory {
     <V> NearCacheManager<V> createNearCacheManager(boolean concurrent);
 
     /**
-     * Create a new, empty near cache manager that keys and buffer-backs its entries by bytes, so a single-threaded
-     * caller (such as the Aeron gateway agent) can serve point reads from byte-views over the inbound frame without
-     * materialising cacheId/key/value as Strings.
-     *
-     * <p>Defaults to {@link #createNearCacheManager(boolean)} so factories without a byte-keyed variant stay on the
-     * String-keyed manager; the map-cache implementation overrides it.
-     *
-     * @param concurrent {@code true} for a manager safe to access from more than one thread; {@code false} for a
-     *                   single-threaded manager, which drops the concurrency overhead and pools its lookup keys.
-     * @param <V>        the near cache value type (for example {@code Object}).
-     * @return a fresh byte-keyed {@link NearCacheManager}, or the String-keyed manager if unsupported.
+     * A byte-keyed, buffer-backed near cache manager for zero-copy point reads off the inbound frame. Defaults to the
+     * String-keyed {@link #createNearCacheManager(boolean)} for factories without a byte-keyed variant.
      */
     default <V> NearCacheManager<V> createBytesKeyedNearCacheManager(boolean concurrent) {
         return createNearCacheManager(concurrent);

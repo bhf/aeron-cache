@@ -106,12 +106,8 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
         return getCacheHashEncoder.encodedLength()+ headerEncoder.encodedLength();
     }
 
-    /*
-     * Zero-copy overloads. Each mirrors the var-data call order of its String counterpart above exactly (the
-     * order that round-trips with the decoder), swapping the cacheId/key/value String setters for the SBE
-     * putXxx(DirectBuffer, offset, length) setters. The view arguments are length-bounded (capacity == field
-     * length), as produced by a decoder's wrapXxx, so the whole view is written.
-     */
+    // Zero-copy overloads: each mirrors the var-data call order of its String counterpart (the order that round-trips
+    // with the decoder); view arguments are length-bounded (capacity == field length).
 
     @Override
     public int encodeCreateCacheRequest(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
@@ -176,10 +172,7 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
         return deleteCacheEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
-    /*
-     * Full zero-copy overloads: the requestId travels as a DirectBuffer view too, written with putRequestId in the
-     * same var-data call order as the String/typed methods above (the order that round-trips with the decoder).
-     */
+    // Full zero-copy overloads: the requestId travels as a DirectBuffer view too, in the same var-data call order.
 
     @Override
     public int encodeAddCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {

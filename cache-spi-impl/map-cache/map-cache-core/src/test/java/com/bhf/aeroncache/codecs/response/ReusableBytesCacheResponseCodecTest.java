@@ -24,12 +24,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Round-trips the single-frame responses produced by {@link ReusableStringCacheResponseEncoder} (the
- * exact wire bytes a gateway receives from the cluster) through the new zero-copy
- * {@link ReusableBytesCacheResponseDecoder}, asserting status, ids and payload survive into the
- * buffer-backed result fields.
- */
 @DisplayName("ReusableBytesCacheResponseDecoder")
 class ReusableBytesCacheResponseCodecTest {
 

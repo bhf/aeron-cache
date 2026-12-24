@@ -30,14 +30,9 @@ public interface CacheRequestEncoder<I, K, V> {
     int encodeGetCacheHash(String requestId, I cacheId, MutableDirectBuffer msgBuffer);
 
     /*
-     * Zero-copy overloads. These mirror the String/typed encode methods above but take the cacheId/key/value
-     * var-data as length-bounded DirectBuffer views (offset 0, length == capacity, e.g. from an SBE decoder's
-     * wrapXxx) and write them straight into the message with the generated SBE putXxx setters. No String is
-     * materialized and no UTF-8 re-encode (getBytes) happens, so an inbound field's bytes travel decoder ->
-     * encoder untouched. requestId stays a String: it is small and is also used as the async response key.
-     *
-     * Default to UnsupportedOperationException so encoders that have not opted in are unaffected; the ones on
-     * an allocation-sensitive forward path override them.
+     * Zero-copy overloads: cacheId/key/value travel as length-bounded DirectBuffer views (offset 0, length ==
+     * capacity) written straight through with no String and no UTF-8 re-encode. requestId stays a String (it is the
+     * async response key). Default throws; only encoders on the allocation-sensitive forward path override them.
      */
 
     default int encodeCreateCacheRequest(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
@@ -69,10 +64,8 @@ public interface CacheRequestEncoder<I, K, V> {
     }
 
     /*
-     * Full zero-copy overloads for the hot, byte-keyed ops: the requestId (correlationId) also travels as a
-     * length-bounded DirectBuffer view (offset 0, length == capacity) and is written with the generated SBE
-     * putRequestId setter, in the same var-data call order as the String counterpart, so no requestId String is
-     * materialized on the forward path either. Only encoders on an allocation-sensitive gateway path override these.
+     * Full zero-copy overloads: requestId also travels as a DirectBuffer view, written in the same var-data call
+     * order as the String counterpart (SBE var-data must be written in field order).
      */
 
     default int encodeAddCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {

@@ -50,9 +50,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     private final Map<String, NearCachePriming> primingCaches;
     private final GatewayStreamUpdate ingressReplayUpdate = new GatewayStreamUpdate();
     private final GatewayStreamUpdate egressReplayUpdate = new GatewayStreamUpdate();
-    // Per-carrier owning cacheId/key buffers: the snapshot's String cacheId and keys are encoded into these so a replay
-    // can drive the byte-keyed stream-update carrier without allocating per entry. One set per thread that replays
-    // (ingress and egress), matching the two carriers above, since each carrier is single-thread owned.
+    // Owning cacheId/key buffers a replay encodes its snapshot's String ids into, to drive the byte-keyed carrier
+    // without allocating per entry. One set per replaying thread (ingress/egress), matching the two carriers above.
     private final ReusableBytes ingressReplayCacheId = new ReusableBytes();
     private final ReusableBytes egressReplayCacheId = new ReusableBytes();
     private final ReusableBytes ingressReplayKey = new ReusableBytes();
@@ -285,11 +284,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     private void writeToNearCache(GatewayStreamUpdate update) {
         final Object value = update.value();
         final Reusable<?> cacheId = update.cacheId();
-        // A full add carrying a buffer-backed cacheId, key and value (the zero-copy egress case) is stored straight
-        // from their bytes, with no String at all - the near cache copies them into its own owning storage. Every other
-        // update (patch merges, which need the value as JSON text; removes/clears; counter longs) goes through the
-        // decomposed-field path, materialising the cacheId/key and copying a reused buffer-backed value to a stable
-        // String first.
+        // A fully byte-backed add is stored straight from the views (zero copy); everything else (patch merges,
+        // removes/clears, counter longs) goes through the String-keyed path.
         if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM
                 && value instanceof ReusableBytes valueBytes && update.key() instanceof ReusableBytes keyBytes
                 && cacheId instanceof ReusableBytes cacheIdBytes) {
@@ -355,12 +351,9 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
             return;
         }
         var allKeys = (keys == null || keys.isEmpty());
-        // The cacheId is constant across the replay, so encode it into the carrier's owning buffer once up front.
-        cacheIdHolder.copyFromUtf8(cacheId);
+        cacheIdHolder.copyFromUtf8(cacheId); // constant across the replay, encode once
         nearCache.snapshot().forEach((key, value) -> {
             if (allKeys || keys.contains(key)) {
-                // Encode the snapshot's String key into the carrier's owning key buffer so the update is driven
-                // byte-backed, like a live one; the subscriber encodes it before the next entry overwrites the buffer.
                 keyHolder.copyFromUtf8(key);
                 carrier.set(cacheIdHolder, CacheUpdateEvent.EventType.ADD_ITEM, keyHolder, value, requestId);
                 updates.accept(carrier);

@@ -22,8 +22,6 @@ public class CacheSubscriptionResult<I extends Reusable, K extends Reusable, V e
     CacheOperationStatus status = CacheOperationStatus.NONE;
     boolean isEob;
 
-    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
-     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
     public RequestId requestId() {
         return requestId;
     }

@@ -11,11 +11,6 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Parity between the zero-copy view encode overloads of {@link RegularStringCountersCacheRequestEncoder} and its
- * String overloads, mirroring {@link RegularStringCacheRequestEncoderZeroCopyTest} for counter caches. The counter
- * value stays a fixed int64 field; only cacheId/counterId travel as views.
- */
 @DisplayName("RegularStringCountersCacheRequestEncoder zero-copy view overloads")
 class RegularStringCountersCacheRequestEncoderZeroCopyTest {
 

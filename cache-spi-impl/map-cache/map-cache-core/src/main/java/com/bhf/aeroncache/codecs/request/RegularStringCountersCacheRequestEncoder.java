@@ -71,11 +71,8 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
         return createCacheEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
-    /*
-     * Zero-copy overloads. Each mirrors the var-data call order of its String counterpart, swapping the cacheId/
-     * counterId String setters for the SBE putXxx(DirectBuffer, offset, length) setters. The counter value stays a
-     * fixed int64 field. View arguments are length-bounded (capacity == field length), as produced by a decoder.
-     */
+    // Zero-copy overloads: each mirrors the var-data call order of its String counterpart; view arguments are
+    // length-bounded (capacity == field length). The counter value stays a fixed int64 field.
 
     @Override
     public int encodeCreateCacheRequest(String requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
@@ -163,11 +160,7 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
         return setCounterRequestEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
-    /*
-     * Full zero-copy overloads: the requestId travels as a DirectBuffer view too, written with putRequestId in the
-     * same var-data call order as the String methods above. Counter reads (getEntry/getEntries/getHash) only reach
-     * the cluster on the non-near read path.
-     */
+    // Full zero-copy overloads: the requestId travels as a DirectBuffer view too, in the same var-data call order.
 
     @Override
     public int encodeAddCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, MutableDirectBuffer msgBuffer) {

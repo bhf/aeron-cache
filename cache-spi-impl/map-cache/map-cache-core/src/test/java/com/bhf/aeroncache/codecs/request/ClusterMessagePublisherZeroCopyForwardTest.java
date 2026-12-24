@@ -13,12 +13,6 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
-/**
- * The zero-copy DirectBuffer-view forward methods on {@link ClusterMessagePublisher} must put the exact same bytes
- * on the wire as the String methods for the same op. Driving a real {@link RegularStringCacheRequestEncoder} through
- * the publisher (not a mock) also proves the view overload is the one selected - a String overload would throw when
- * handed a buffer - so this guards both the encode and the overload resolution on the gateway's forward path.
- */
 @DisplayName("ClusterMessagePublisher zero-copy forward")
 class ClusterMessagePublisherZeroCopyForwardTest {
 

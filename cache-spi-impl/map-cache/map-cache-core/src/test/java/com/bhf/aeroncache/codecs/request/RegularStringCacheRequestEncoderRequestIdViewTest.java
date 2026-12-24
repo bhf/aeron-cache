@@ -11,13 +11,6 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * The fully zero-copy encode overloads of {@link RegularStringCacheRequestEncoder} - which take the requestId
- * (correlationId) as a {@link org.agrona.DirectBuffer} view too, written with {@code putRequestId} - must emit a
- * wire message byte-for-byte identical to the String overload of the same op. Proving parity against the trusted
- * String encoder fixes both the var-data field order (requestId's position differs per message) and the on-wire
- * bytes without re-testing the decoder.
- */
 @DisplayName("RegularStringCacheRequestEncoder requestId-view overloads")
 class RegularStringCacheRequestEncoderRequestIdViewTest {
 

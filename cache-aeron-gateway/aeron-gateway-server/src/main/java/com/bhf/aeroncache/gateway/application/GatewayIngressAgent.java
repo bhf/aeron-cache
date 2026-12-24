@@ -115,24 +115,19 @@ public class GatewayIngressAgent implements Agent {
     private final GatewayBulkRequestDecoder bulkRequestDecoder = new GatewayBulkRequestDecoder();
     private final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
 
-    // Zero-copy views over the inbound command's cacheId/key/value var-data, wrapped in place instead of
-    // decoding each to a String. Owned by the ingress agent thread and only valid during the synchronous
-    // forward of one command (the cluster publisher copies the bytes out before returning), so they are
-    // never read from the asynchronous response callback, which echoes cacheId/key off the result instead.
+    // Zero-copy views over the inbound command's var-data, valid only during the synchronous forward of one command
+    // (the cluster publisher copies the bytes out before returning); the async response callback echoes off the result.
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
 
-    // Zero-copy view over the inbound command's correlationId var-data, forwarded straight to the cluster (and used
-    // to key the byte observer store) without decoding a String. When a command carries no correlationId, a generated
-    // id is encoded once into the scratch buffer and the view re-wrapped over it, so the hot path always has bytes.
+    // correlationId view forwarded to the cluster without a String decode; when a command carries none, a generated id
+    // is encoded once into the scratch buffer and the view re-wrapped over it, so the hot path always has bytes.
     private final UnsafeBuffer correlationIdView = new UnsafeBuffer();
     private final ExpandableArrayBuffer correlationIdScratch = new ExpandableArrayBuffer();
 
-    // One reusable set of response consumers per client session, keyed by session correlation id. A session's response
-    // Publication is stable, and the hot response consumers echo the id/key/value off the cluster result (not a captured
-    // request field), so they can be built once per session and reused for every request instead of allocating a fresh
-    // capturing lambda per request. Owned by the single agent thread (register on ingress, resolve on egress drain).
+    // One reusable set of response consumers per client session: the consumers echo off the cluster result (not a
+    // captured request field), so one instance serves every request on the session with no per-request lambda.
     private final Long2ObjectHashMap<SessionResponder> responders = new Long2ObjectHashMap<>();
 
     // Reused intermediate structures. The ingress agent thread decodes requests (bulkRequestOps); the
@@ -409,10 +404,7 @@ public class GatewayIngressAgent implements Agent {
         final long counterValue = commandDecoder.counterValue();
         resolveCorrelationIdView();
 
-        // Hot writes forward to the cluster fully zero-copy: the correlationId, cacheId, key and value all travel as
-        // DirectBuffer views over the inbound frame (never materialized to Strings), and the response echoes
-        // cacheId/key/correlationId off the byte-backed cluster result. Cold control writes (create/clear/delete/
-        // cancel) still take a String correlationId, since their observer registration and response stay String-keyed.
+        // Writes are handled here (zero-copy forward); the switch below handles the remaining reads.
         if (handleRegularCacheWrite(responder, msgType, ttl)) {
             return;
         }
@@ -430,11 +422,8 @@ public class GatewayIngressAgent implements Agent {
             return;
         }
 
-        // cacheId and key are consumed from the wire in order as zero-copy views (keeping the decoder positioned for
-        // the stats/timers commands that ignore them). The near cache serves point reads straight from these views
-        // without decoding a String; the non-near path forwards the views to the cluster. The near whole-cache/hash
-        // reads, which must iterate a String-keyed snapshot, materialise the cacheId from its view on their (cold)
-        // path. The cache and counter near caches toggle together (see GatewayApplication), so one mode covers both.
+        // Consume cacheId then key from the wire in order (SBE var-data ordering), leaving the decoder positioned for
+        // the stats/timers commands that ignore them. Cache and counter near caches toggle together, so one flag covers both.
         final boolean nearOn = cacheNearCache != null;
         commandDecoder.wrapCacheId(cacheIdView);
         commandDecoder.wrapKey(keyView);
@@ -507,10 +496,8 @@ public class GatewayIngressAgent implements Agent {
     }
 
     /**
-     * Wrap {@link #correlationIdView} over the inbound command's correlationId var-data (its first var-data field, so
-     * the wrap positions the decoder for cacheId/key/value next). When the command carries no correlationId, a
-     * generated id is encoded once into {@link #correlationIdScratch} and the view re-wrapped over it, so the hot path
-     * never has to branch on an empty id.
+     * Wrap {@link #correlationIdView} over the command's correlationId (its first var-data field, so the wrap positions
+     * the decoder for cacheId/key/value next), generating one into {@link #correlationIdScratch} when absent.
      */
     private void resolveCorrelationIdView() {
         commandDecoder.wrapCorrelationId(correlationIdView);
@@ -527,11 +514,8 @@ public class GatewayIngressAgent implements Agent {
     }
 
     /**
-     * Handle a regular-cache write command (create/add/patch/remove/cancel/clear/delete) without materializing its
-     * cacheId/key/value as Strings: the inbound var-data is wrapped zero-copy and forwarded straight to the cluster,
-     * and the response echoes cacheId/key off the cluster result (populated on egress decode) rather than the
-     * request. Returns {@code false} for any other command, having consumed no var-data, so the caller can decode
-     * the remaining read/near-cache/counter commands as Strings.
+     * Forward a regular-cache write zero-copy, the response echoing cacheId/key off the cluster result. Returns
+     * {@code false} (having consumed no var-data) for any other command, so the caller can decode it as Strings.
      */
     private boolean handleRegularCacheWrite(SessionResponder responder, int msgType, long ttl) {
         switch (msgType) {
@@ -542,8 +526,7 @@ public class GatewayIngressAgent implements Agent {
             }
         }
 
-        // Wrap the var-data in wire order (cacheId, key, value); each wrap advances the decoder limit identically
-        // to the String accessor it replaces. The views are only read during the synchronous forward below.
+        // Wrap the var-data in wire order (cacheId, key, value); each wrap advances the decoder limit as its String accessor would.
         commandDecoder.wrapCacheId(cacheIdView);
         commandDecoder.wrapKey(keyView);
         commandDecoder.wrapValue(valueView);
@@ -571,9 +554,8 @@ public class GatewayIngressAgent implements Agent {
     }
 
     /**
-     * Counter-cache counterpart of {@link #handleRegularCacheWrite}. The counter value ops carry the counter value
-     * as a fixed field, so only cacheId/key travel zero-copy; create/clear/delete reuse the inherited view forwards.
-     * Returns {@code false} (consuming no var-data) for any non-counter-write command.
+     * Counter-cache counterpart of {@link #handleRegularCacheWrite}: the counter value is a fixed field, so only
+     * cacheId/key travel zero-copy. Returns {@code false} (consuming no var-data) for any non-counter-write command.
      */
     private boolean handleCounterCacheWrite(SessionResponder responder, int msgType, long ttl, long counterValue) {
         switch (msgType) {
@@ -612,11 +594,7 @@ public class GatewayIngressAgent implements Agent {
         return true;
     }
 
-    /**
-     * Render a reusable result field (cacheId/key/value) as a String for the echoed response. Handles both
-     * buffer-backed (ReusableBytes) and String-backed fields via {@link TextValue}, and counter values
-     * (ReusableLong, not a TextValue) via their boxed value. Returns null for a null field.
-     */
+    /** Render a result field as text via {@link TextValue}, falling back to the boxed value for a non-TextValue (counter long). */
     private static String str(Reusable field) {
         if (field == null) {
             return null;
@@ -785,14 +763,11 @@ public class GatewayIngressAgent implements Agent {
     }
 
     /**
-     * Serve a point read from the local near cache fully zero-copy, mirroring the HTTP near cache's read semantics:
-     * when the cache is warm and the key is present the local value is returned with {@code SUCCESS}; otherwise the
-     * cache is primed (idempotently) and {@code UNKNOWN_KEY} is returned. The read never falls through to the cluster.
-     * <p>
-     * The cacheId/key are probed from their inbound {@link #cacheIdView}/{@link #keyView} without decoding a String,
-     * the correlationId is echoed from {@link #correlationIdView}, and a buffer-backed hit value is written straight
-     * from its bytes - so a near-cache hit allocates nothing. Only a miss decodes the cacheId, to prime the cache.
-     * Runs on the ingress thread, so it uses {@link #ingressWriter}, not {@link #egressWriter}.
+     * Serve a point read from the local near cache, mirroring the HTTP near cache's read semantics: when the
+     * cache is warm and the key is present the local value is returned with {@code SUCCESS}; otherwise the
+     * cache is primed (idempotently) and {@code UNKNOWN_KEY} is returned. The read never falls through to the
+     * cluster. A hit is served zero-copy from the inbound cacheId/key/correlationId views (nothing allocated);
+     * only a miss decodes the cacheId to prime. Runs on the ingress thread, so it uses {@link #ingressWriter}.
      */
     private void nearGetEntry(Publication publication, NearCacheManager<Object> near,
                               GatewaySubscriptionPublisher publisher) {
@@ -869,13 +844,11 @@ public class GatewayIngressAgent implements Agent {
 
     /**
      * One client session's reusable response consumers, built once with the session's stable response
-     * {@link Publication}. The hot consumers (reads, adds, patches, removes, counter ops) echo id/key/value off the
-     * cluster result rather than any captured request field, so a single instance serves every request on the session
-     * and no capturing lambda is allocated per request. Created and invoked only on the single agent thread.
+     * {@link Publication}: they echo id/key/value off the cluster result, not a captured request field, so one
+     * instance serves every request with no per-request lambda. Created and invoked only on the single agent thread.
      */
     private final class SessionResponder {
         private final Publication publication;
-        /** The session id as a String, derived once from the session correlation id (used by subscribe/unsubscribe). */
         final String sessionId;
 
         final Consumer<CreateCacheResult> create;

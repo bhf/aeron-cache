@@ -12,11 +12,6 @@ import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
-/**
- * Counter-cache counterpart of {@link ClusterMessagePublisherZeroCopyForwardTest}: the zero-copy forward methods for
- * counter writes must put the same bytes on the wire as their String/long equivalents, driven through a real
- * {@link RegularStringCountersCacheRequestEncoder}.
- */
 @DisplayName("ClusterMessagePublisher counter zero-copy forward")
 class ClusterMessagePublisherCountersZeroCopyForwardTest {
 

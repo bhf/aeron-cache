@@ -15,18 +15,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * A {@link NearCacheManager} that keys its caches, and backs their keys/values, by bytes rather than String. It is
- * the near-cache counterpart of the gateway's byte-keyed observer store: the hot point read
- * ({@link #getPointRead(DirectBuffer, DirectBuffer)}) resolves the cache and key from byte-views over the inbound
- * request frame and hands back the held value as a {@link ReusableBytes}, so the gateway serves a near-cache hit and
- * encodes its response without decoding cacheId/key or re-encoding the value through a String.
- *
- * <p>The String-facing manager methods (used on the cold update/admin/whole-cache paths) encode the id into a probe
- * with no intermediate {@code byte[]} ({@link ReusableBytes#copyFromUtf8}); only inserting a previously unseen cache
- * allocates an owning key. Non-concurrent instances (the single-threaded gateway) share one cache-id probe; concurrent
- * instances allocate per call. Per-key/value storage is handled by {@link BytesKeyedNearCacheInstance}.</p>
- *
- * @param <V> the near cache value type (expected to be {@code Object}; text values are held as {@link ReusableBytes}).
+ * A {@link NearCacheManager} that keys its caches, and backs their keys/values, by bytes rather than String, so the
+ * hot point read ({@link #getPointRead(DirectBuffer, DirectBuffer)}) resolves cache and key from byte-views without
+ * decoding. Non-concurrent instances share one cache-id probe; concurrent instances allocate per call.
  */
 @Log4j2
 @SuppressWarnings("unchecked")
@@ -105,12 +96,7 @@ public class BytesKeyedNearCacheManager<V> implements NearCacheManager<V> {
         }
     }
 
-    /**
-     * Apply a JSON merge patch delta onto the value already held locally, reconstructing the full value. Mirrors
-     * {@link ConcurrentNearCacheManager}, but the held value is a {@link ReusableBytes}, so it is materialised to a
-     * String (on this cold update path) to feed the merge; the merged result is stored buffer-backed again. With no
-     * prior JSON value (no baseline, or a non-text value) the patch is treated as the whole value.
-     */
+    /** Apply a JSON merge patch; the held {@link ReusableBytes} is materialised to a String for the merge on this cold path. */
     private void applyPatch(String cacheId, String itemKey, V patch) {
         getOrCreate(cacheId).compute(itemKey, (key, existing) -> {
             final String existingJson = asJson(existing);

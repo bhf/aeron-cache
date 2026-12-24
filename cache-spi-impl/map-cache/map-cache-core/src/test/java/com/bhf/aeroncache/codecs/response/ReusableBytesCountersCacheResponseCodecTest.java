@@ -27,12 +27,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Round-trips the single-frame counter responses produced by
- * {@link ReusableStringCountersCacheResponseEncoder} (the exact wire bytes a gateway receives from the
- * cluster) through the new zero-copy {@link ReusableBytesCountersCacheResponseDecoder}, asserting the
- * buffer-backed id/key fields and the counter values survive.
- */
 @DisplayName("ReusableBytesCountersCacheResponseDecoder")
 class ReusableBytesCountersCacheResponseCodecTest {
 

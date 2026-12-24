@@ -44,9 +44,7 @@ public final class NearCachePatchEmitter {
         if (nearCache == null) {
             return null;
         }
-        // The held value is byte-backed (ReusableBytes) under the gateway's byte-keyed near cache, or a String under
-        // the String-keyed one; either is rendered to its JSON text to diff the update against. Null for anything else.
-        // The patch path (only taken when a subscriber wants deltas) looks the key up by its String form.
+        // The held value is byte-backed or a String; render either to its JSON, null otherwise.
         final Object held = nearCache.get(text(key));
         if (held instanceof com.bhf.aeroncache.types.ReusableBytes bytes) {
             return bytes.asString();

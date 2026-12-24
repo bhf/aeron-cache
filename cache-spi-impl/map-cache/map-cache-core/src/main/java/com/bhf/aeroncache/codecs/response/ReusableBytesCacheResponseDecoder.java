@@ -7,15 +7,9 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 /**
- * Decode responses from Aeron Cache into buffer-backed {@link ReusableBytes} result fields.
- *
- * Mirrors {@link ReusableStringCacheResponseDecoder} method-for-method, but wraps each var-data
- * field as a zero-copy view over the inbound message and copies the raw bytes into the result,
- * instead of materialising an intermediate String. For the hot data-plane ops (get, add, patch,
- * remove, all-entries, hash, bulk) requestId is decoded zero-copy too, into the result's
- * {@link com.bhf.aeroncache.models.RequestId} flyweight, so the single-agent gateway can correlate
- * the response by a byte probe (see {@code CacheResponseBytesMapObservers}) without materialising
- * the id as a String. Cold/admin ops leave requestId a String, matched by the inherited String store.
+ * Zero-copy counterpart of {@link ReusableStringCacheResponseDecoder}: wraps each var-data field as a view over
+ * the inbound message into buffer-backed {@link ReusableBytes} results. Hot data-plane ops decode requestId
+ * zero-copy into a flyweight; cold/admin ops leave it a String.
  */
 public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<ReusableBytes, ReusableBytes, ReusableBytes> {
 
@@ -101,8 +95,6 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         getCacheEntriesResult.setStatus(status);
         getCacheEntriesResult.setEndOfBatch(eob == BooleanType.T);
         getCacheEntriesResult.setHash(hash);
-
-        // process group of key-value from the decoder directly into the flyweight
 
         for (AllCacheEntriesResultDecoder.ItemsDecoder item : allCacheEntriesResultDecoder.items()) {
             var key = new ReusableBytes();
@@ -365,8 +357,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         cacheEntryUpdateDecoder.wrapCacheId(cacheIdView);
         cacheEntryUpdateDecoder.wrapKey(keyView);
         cacheEntryUpdateDecoder.wrapValue(valueView);
-        // Byte-wrap the requestId straight from its var-data instead of decoding it to a String: on the gateway
-        // fan-out the requestId is written back out zero-copy, so materialising a String here would be pure churn.
+        // Byte-wrap requestId: the gateway fan-out writes it back out zero-copy, so a String here would be churn.
         cacheEntryUpdateDecoder.wrapRequestId(requestIdView);
 
         cacheEntryUpdateResult.clear();

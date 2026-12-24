@@ -15,10 +15,6 @@ import java.util.function.Consumer;
 
 import static org.mockito.Mockito.*;
 
-/**
- * Verifies the gateway's byte-keyed observer store correlates a response by probing with a zero-copy view over the
- * result's byte-backed {@link RequestId}, with no String decode, and that it falls back to a String-backed id.
- */
 class CacheResponseBytesMapObserversTest {
 
     CacheResponseBytesMapObservers sut;
@@ -49,11 +45,11 @@ class CacheResponseBytesMapObserversTest {
         var result = Mockito.mock(GetCacheEntryResult.class);
         when(result.requestId()).thenReturn(byteBacked(requestId));
 
-        // Act - resolve twice; the id is never read back as a String
+        // Act
         sut.handleCacheEntryResult(result);
         sut.handleCacheEntryResult(result);
 
-        // Assert - fired exactly once (one-shot), and getRequestId() was never consulted for the match
+        // Assert
         verify(consumer, times(1)).accept(any(GetCacheEntryResult.class));
         verify(result, never()).getRequestId();
     }
@@ -120,7 +116,7 @@ class CacheResponseBytesMapObserversTest {
         sut.handleAllCacheEntries(end);
         sut.handleAllCacheEntries(end); // after EOB the observer is gone
 
-        // Assert - both batches delivered, nothing after removal
+        // Assert
         verify(consumer, times(1)).accept(mid);
         verify(consumer, times(1)).accept(end);
     }
@@ -155,7 +151,7 @@ class CacheResponseBytesMapObserversTest {
     @HappyPath
     @SuppressWarnings("unchecked")
     void registerByViewCorrelatesGetObserver() {
-        // Arrange - register with a requestId view (as the fully zero-copy gateway forward path does)
+        // Arrange
         var requestId = UUID.randomUUID().toString();
         Consumer<GetCacheEntryResult> consumer = Mockito.mock(Consumer.class);
         sut.getCacheEntry(view(requestId), consumer);
@@ -167,7 +163,7 @@ class CacheResponseBytesMapObserversTest {
         sut.handleCacheEntryResult(result);
         sut.handleCacheEntryResult(result);
 
-        // Assert - one-shot, and never materialised the id as a String to match
+        // Assert
         verify(consumer, times(1)).accept(any(GetCacheEntryResult.class));
         verify(result, never()).getRequestId();
     }
@@ -177,7 +173,7 @@ class CacheResponseBytesMapObserversTest {
     @HappyPath
     @SuppressWarnings("unchecked")
     void registerByViewCopiesOwningKey() {
-        // Arrange - register from a reused view buffer, then mutate that buffer before the response lands
+        // Arrange
         var requestId = UUID.randomUUID().toString();
         var reused = view(requestId);
         Consumer<SetCounterResult> consumer = Mockito.mock(Consumer.class);

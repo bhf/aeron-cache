@@ -48,9 +48,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         implements GatewayStatusHandler, GatewaySubscriptions {
 
     private final boolean concurrent;
-    // Byte-keyed by cacheId so a live update probes it with its own byte-backed cacheId flyweight, with no String
-    // decode on the fan-out path. Keys are owning ReusableBytes, inserted on subscribe; a non-concurrent publisher
-    // (the single-agent gateway) probes with one shared buffer, a concurrent one allocates a probe per lookup.
+    // Byte-keyed by cacheId so a live update probes it with its own byte-backed flyweight, no String decode on the
+    // fan-out path. Keys are owning ReusableBytes inserted on subscribe; a non-concurrent publisher probes with one
+    // shared buffer, a concurrent one allocates a probe per lookup.
     private final Map<ReusableBytes, List<KeyFilteredConsumer>> cacheSubscriptions;
     private final ReusableBytes sharedCacheIdProbe = new ReusableBytes();
     private final Set<String> clusterSubscriptionKeys;
@@ -374,11 +374,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         }
     }
 
-    /**
-     * Encode a subscriber's requested String keys into owning byte keys once at registration, so a live update's
-     * byte-backed key can be matched against them by content (see {@link KeyFilteredConsumer#matches}) without
-     * decoding the key to a String on every update.
-     */
+    /** Encode a subscriber's keys into owning byte keys once at registration, so a live byte-backed key matches by content. */
     private static Set<ReusableBytes> toByteKeys(Set<String> keys) {
         var byteKeys = new HashSet<ReusableBytes>(keys.size());
         for (var key : keys) {
@@ -549,19 +545,16 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var requestId = result.requestId();
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
-        // A merge patch is only built for a patch-generating subscriber of a non-cluster-patch update. Reading the
-        // baseline and materialising newJson (a full-value String) eagerly would allocate on every update even when
-        // no subscriber wants a patch, so skip both unless one does. The baseline must still be read before the near
-        // cache session, itself a subscriber, overwrites it with the new value - hence before the dispatch loop.
+        // Build the (allocating) baseline/newJson only when a subscriber wants a patch. It must be read before the near
+        // cache session, itself a subscriber, overwrites the baseline with the new value - hence before the dispatch loop.
         String previousJson = null;
         String newJson = null;
         if (!fromClusterPatch && hasPatchSubscriber(subscribers)) {
             previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
             newJson = text(result.getValue());
         }
-        // Index iteration on the non-concurrent (single-agent) hot path avoids allocating a list iterator per update;
-        // the concurrent variant keeps its CopyOnWriteArrayList snapshot iterator, which stays consistent if a
-        // subscriber is added or removed on another thread mid-dispatch (an index walk could then run off the end).
+        // Non-concurrent hot path index-walks to avoid a per-update iterator; the concurrent variant must keep its
+        // CopyOnWriteArrayList snapshot iterator, since an index walk could run off the end on a mid-dispatch change.
         if (concurrent) {
             for (var subscriber : subscribers) {
                 dispatchEntryUpdate(subscriber, cacheId, key, value, eventType, requestId, fromClusterPatch,
@@ -622,10 +615,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
     }
 
-    /**
-     * Whether any subscriber generates merge patches, so the (allocating) baseline/newJson is only built when needed.
-     * Index-walks the non-concurrent list to avoid allocating an iterator on every update (see the dispatch loop).
-     */
+    /** Whether any subscriber generates merge patches, so the allocating baseline/newJson is only built when needed. */
     private boolean hasPatchSubscriber(List<KeyFilteredConsumer> subscribers) {
         if (concurrent) {
             for (var subscriber : subscribers) {
@@ -644,18 +634,14 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     }
 
     /**
-     * The value carried on a stream update for egress: the raw buffer-backed field (so the response writer can copy
-     * its bytes straight out, zero-copy) when it is one, otherwise its text form (e.g. a counter long). The near
-     * cache tee materialises a stable String from it before storing, so handing out the reused flyweight is safe.
+     * The value carried on a stream update for egress: the raw buffer-backed field (written zero-copy) when it is one,
+     * else its text form. Safe to hand out the reused flyweight: the near cache tee copies a stable String before storing.
      */
     private static Object egressValue(Reusable field) {
         return field instanceof ReusableBytes ? field : text(field);
     }
 
-    /**
-     * A cache's subscribers, probed by the update's own byte-backed cacheId flyweight (no String decode). Returns
-     * {@code null} when the cacheId is absent, or is not byte-backed (never the case on the aeron gateway fan-out).
-     */
+    /** A cache's subscribers, probed by the update's own byte-backed cacheId flyweight (no String decode). */
     @SuppressWarnings("SuspiciousMethodCalls")
     private List<KeyFilteredConsumer> subscribersFor(Reusable<?> cacheId) {
         return cacheSubscriptions.get(cacheId);

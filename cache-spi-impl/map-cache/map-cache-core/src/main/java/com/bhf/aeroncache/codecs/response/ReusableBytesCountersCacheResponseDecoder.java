@@ -8,13 +8,9 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 /**
- * Zero-copy counterpart of {@link ReusableStringCountersCacheResponseDecoder}: decodes counter
- * responses into buffer-backed {@link ReusableBytes} id/key fields by wrapping each var-data field as
- * a view over the inbound message instead of materialising an intermediate String. Counter values stay
- * {@link ReusableLong} (fixed-length). For the hot data-plane ops (increment, decrement, set, get, add,
- * remove, all-entries, hash) requestId is decoded zero-copy into the result's
- * {@link com.bhf.aeroncache.models.RequestId} flyweight, so the single-agent gateway can correlate the
- * response with a byte probe; cold/admin ops leave requestId a String, matched by the inherited String store.
+ * Zero-copy counterpart of {@link ReusableStringCountersCacheResponseDecoder}: wraps each var-data field as a view
+ * over the inbound message into buffer-backed {@link ReusableBytes} id/key fields; counter values stay
+ * {@link ReusableLong}. Hot data-plane ops decode requestId zero-copy into a flyweight; cold/admin ops leave it a String.
  */
 public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheResponseDecoder<ReusableBytes, ReusableBytes, ReusableLong> {
 

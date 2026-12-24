@@ -87,12 +87,7 @@ public interface CacheRequestPublisher<BI,BK,BV> {
         throw new UnsupportedOperationException("Set counter is only supported for counter caches");
     }
 
-    /*
-     * Zero-copy forward overloads. The cacheId/key/value are passed as length-bounded DirectBuffer views (e.g.
-     * wrapped straight off an inbound SBE message) and forwarded without being turned into BI/BK/BV or re-encoded
-     * to UTF-8. requestId stays a String. Default to UnsupportedOperationException; a publisher on an
-     * allocation-sensitive forward path overrides the ones it supports.
-     */
+    // Zero-copy forward overloads: cacheId/key/value forwarded as DirectBuffer views, requestId stays a String.
 
     default void sendCreateCache(String requestId, DirectBuffer cacheId) {
         throw new UnsupportedOperationException("Zero-copy createCache not supported by this publisher");
@@ -138,12 +133,7 @@ public interface CacheRequestPublisher<BI,BK,BV> {
         throw new UnsupportedOperationException("Zero-copy setCounter is only supported for counter caches");
     }
 
-    /*
-     * Full zero-copy forward overloads for the hot, byte-keyed ops: the requestId (correlationId) is also a
-     * length-bounded DirectBuffer view, forwarded straight to the encoder's putRequestId with no String. Reads
-     * (getCacheEntry/getCacheEntries/getCacheHash) only reach here on the non-near read path. Default to
-     * UnsupportedOperationException; a publisher on an allocation-sensitive forward path overrides what it supports.
-     */
+    // Full zero-copy overloads: requestId is a DirectBuffer view too (straight to putRequestId, no String).
 
     default void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
         throw new UnsupportedOperationException("Zero-copy requestId addCacheEntry not supported by this publisher");

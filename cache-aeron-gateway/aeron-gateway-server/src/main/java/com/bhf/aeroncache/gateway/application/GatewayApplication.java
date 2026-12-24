@@ -233,10 +233,8 @@ public class GatewayApplication extends Jooby {
             var schemaDetailsProvider = clientFactory.getSchemaDetails();
             var countersRequestEncoder = clientFactory.getCountersRequestEncoder();
 
-            // The Aeron gateway decodes cluster responses into buffer-backed ReusableBytes result fields (zero-copy
-            // wrap, no intermediate String). Only this gateway opts into bytes (via the factory's bytes decoders,
-            // which keeps the impl runtime-only on the classpath); the shared factory still serves ReusableString to
-            // the other transports through its default String decoders.
+            // Only this gateway opts into the factory's bytes decoders: cluster responses decode into buffer-backed
+            // ReusableBytes result fields (zero-copy), while the shared factory still serves ReusableString elsewhere.
             var responseDecoder = clientFactory.getBytesCacheResponseDecoder();
             var countersResponseDecoder = clientFactory.getBytesCountersResponseDecoder();
             var indexSupplier = SupplierUtils.bytesSupplier;
@@ -375,10 +373,8 @@ public class GatewayApplication extends Jooby {
 
     private static <V> NearCacheManager<V> newNearCacheManager() {
         // The single gateway agent thread owns every near cache access, so it is created non-concurrent.
-        //
-        // Byte-keyed by default: the single-threaded agent then serves near-cache point reads from byte-views over
-        // the inbound frame without decoding cacheId/key or re-encoding the value through a String. Set
-        // NEAR_CACHE_BYTES_KEYED=false to fall back to the String-keyed manager (e.g. for an A/B of the saving).
+        // Byte-keyed by default (point reads served from inbound byte-views); NEAR_CACHE_BYTES_KEYED=false falls
+        // back to the String-keyed manager for an A/B of the saving.
         final boolean bytesKeyed = Boolean.parseBoolean(
                 System.getenv().getOrDefault("NEAR_CACHE_BYTES_KEYED", "true"));
         final NearCacheManagerFactory factory = ServiceLoader.load(NearCacheManagerFactory.class)

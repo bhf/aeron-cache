@@ -83,12 +83,7 @@ public interface CacheRequestConsumingPublisher<RI extends Reusable, RK extends 
         throw new UnsupportedOperationException("Set counter is only supported for counter caches");
     }
 
-    /*
-     * Register-by-view overloads for the hot, byte-keyed ops. The observer is keyed only on requestId (cacheId/key/
-     * value are ignored by registration), so a store that keys by bytes can register a zero-copy requestId view
-     * without materializing a String. Default to UnsupportedOperationException; only a byte-keyed store overrides
-     * them, and only the gateway's forward path calls them.
-     */
+    // Register-by-view overloads: keyed only on a zero-copy requestId view; only a byte-keyed store overrides them.
 
     default void getCacheEntry(DirectBuffer requestId, Consumer<GetCacheEntryResult<RI, RK, RV>> c) {
         throw new UnsupportedOperationException("View-keyed getCacheEntry not supported by this store");

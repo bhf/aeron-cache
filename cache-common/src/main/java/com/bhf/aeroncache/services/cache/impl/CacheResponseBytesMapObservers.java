@@ -15,25 +15,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
- * A {@link CacheResponseMapObservers} for the single-agent Aeron gateway that keys the hot data-plane observer
- * maps by {@link ReusableBytes} instead of String. A response is then correlated by probing with a zero-copy
- * {@link ReusableBytes#wrap view} over the result's byte-backed {@link RequestId}
- * (see {@code ReusableBytesCacheResponseDecoder}), so no String is decoded per response just to find its callback.
- *
- * <p>Keys are owned {@link ReusableBytes} built from the registered requestId String. To avoid turning the removed
- * per-response String into a per-register allocation, the owning keys and their {@link Registration} holders are
- * pooled and reclaimed when a response resolves (both register and resolve run on the one agent thread, so the pool
- * and the shared probe need no synchronisation). When constructed {@code concurrent} (not the gateway's case) the
- * pool and shared probe are bypassed and each call allocates, keeping the maps thread-safe at the cost of the saving.</p>
- *
- * <p>Only the hot ops (get/add/remove/patch, all-entries, hash, bulk, and the three counter writes) are byte-keyed;
- * every other op falls through to the String-keyed superclass, whose results stay String-backed. This class is not a
- * general-purpose store: it is correct only when the registering and resolving thread are the same.</p>
+ * Byte-keyed hot-path observer store for the single-agent Aeron gateway: correlates responses by probing with a
+ * zero-copy view over the byte-backed requestId, so no String is decoded per response. Correct only when register
+ * and resolve run on the same thread; the key/registration pooling and shared probe rely on that (the {@code
+ * concurrent} mode allocates per call instead). Non-hot ops fall through to the String-keyed superclass.
  */
 public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusable, V extends Reusable, BI, BK, BV>
         extends CacheResponseMapObservers<I, K, V, BI, BK, BV> {
 
-    /** A pooled registration: the owning map key paired with its one-shot callback, so both can be reclaimed. */
     private static final class Registration {
         ReusableBytes key;
         Consumer<?> consumer;
@@ -83,11 +72,7 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
         map.put(key, reg);
     }
 
-    /**
-     * Register keyed on a zero-copy requestId view, copying its bytes into an owning (pooled) key so the registration
-     * outlives the inbound frame. No String is materialized: this is the counterpart to {@link #register} on the
-     * fully zero-copy gateway forward path.
-     */
+    // Copies the requestId view's bytes into an owning (pooled) key so the registration outlives the inbound frame.
     private void registerView(Map<ReusableBytes, Registration> map, DirectBuffer requestId, Consumer<?> c) {
         ReusableBytes key = acquireKey();
         key.copyFrom(requestId, 0, requestId.capacity());
@@ -118,8 +103,7 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
         if (rid.isByteBacked()) {
             p.wrap(rid.buffer(), rid.byteOffset(), rid.length());
         } else {
-            // Defensive: a String-backed id (e.g. a gateway-generated UUID) still correlates, at the cost of
-            // encoding its bytes here. The hot decoders make responses byte-backed, so this is the cold path.
+            // Cold path: a String-backed id still correlates, at the cost of encoding its bytes here.
             p.copyFromUtf8(rid.getRequestId());
         }
         return p;

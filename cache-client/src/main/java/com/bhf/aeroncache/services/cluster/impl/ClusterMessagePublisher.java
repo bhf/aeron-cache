@@ -138,10 +138,7 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
         log.info("Sent increment counter request on cache {}, key {}, amount {}, with request Id {}", cacheId, key, amount, requestId);
     }
 
-    /*
-     * Zero-copy forward overloads: encode the cacheId/key/value DirectBuffer views straight through the encoder's
-     * putXxx setters and publish, with no String or UTF-8 re-encode. requestId stays a String (the response key).
-     */
+    // Zero-copy forward overloads: encode cacheId/key/value DirectBuffer views straight through the encoder; requestId stays a String.
 
     @Override
     public void sendCreateCache(String requestId, DirectBuffer cacheId) {
@@ -209,10 +206,7 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
         publishToCache(msgBuffer, 0, length);
     }
 
-    /*
-     * Full zero-copy forward overloads: the requestId (correlationId) is a DirectBuffer view too, written straight
-     * to the encoder's putRequestId with no String materialized.
-     */
+    // Full zero-copy overloads: requestId is a DirectBuffer view too, written straight to the encoder.
 
     @Override
     public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {

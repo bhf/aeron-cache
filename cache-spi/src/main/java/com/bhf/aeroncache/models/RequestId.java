@@ -5,22 +5,9 @@ import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 
 /**
- * The request/response correlation id. It carries the id in one of two modes:
- *
- * <ul>
- *   <li><b>String-backed</b> - set from an immutable {@link String} via {@link #setRequestId(String)}. This is the
- *       path every client and the backend use; {@link #getRequestId()} returns the stored reference with no copy.</li>
- *   <li><b>Byte-backed</b> - decoded straight from the inbound var-data bytes via {@link #wrapRequestId}, without
- *       materialising a String. The String is produced lazily (and cached) only if {@link #getRequestId()} is ever
- *       called. This is what lets the single-agent Aeron gateway correlate a response by probing its observer maps
- *       with a zero-copy byte view instead of decoding the id to a String on every response.</li>
- * </ul>
- *
- * <p>It was previously backed by a {@link StringBuilder}, which copied the chars in on {@code set} and allocated a
- * fresh String again on every {@link #getRequestId()} - pure churn, since the id is set from an immutable String and
- * read back as one.</p>
- *
- * <p>Not thread-safe; like every {@link Reusable} it is designed for single-threaded reuse on an agent thread.</p>
+ * The request/response correlation id. It carries the id either String-backed ({@link #setRequestId(String)}) or
+ * byte-backed from the inbound var-data ({@link #wrapRequestId}); in byte-backed mode the String is materialised
+ * lazily (and cached) only if {@link #getRequestId()} is called. Not thread-safe; single-threaded reuse only.
  */
 public class RequestId implements Reusable<RequestId> {
 
@@ -65,10 +52,7 @@ public class RequestId implements Reusable<RequestId> {
         return this;
     }
 
-    /**
-     * Zero-copy decode: copy {@code srcLength} var-data bytes into the owned buffer (owning mode). The source buffer
-     * may safely be reused afterwards. The String form is materialised lazily by {@link #getRequestId()}.
-     */
+    /** Copy the var-data bytes into the owned buffer; the source may be reused afterwards. */
     public void wrapRequestId(DirectBuffer src, int offset, int srcLength) {
         if (srcLength > 0) {
             ownedBuffer.putBytes(0, src, offset, srcLength);
@@ -83,22 +67,19 @@ public class RequestId implements Reusable<RequestId> {
         wrapRequestId(src, 0, src.capacity());
     }
 
-    /** {@code true} when the id currently holds decoded bytes (see {@link #buffer()}), rather than only a String. */
     public boolean isByteBacked() {
         return byteBacked;
     }
 
-    /** The buffer holding the decoded id bytes; valid only when {@link #isByteBacked()}. Pair with {@link #length()}. */
+    /** The decoded id bytes (at offset {@link #byteOffset()}, {@link #length()} long); valid only when byte-backed. */
     public DirectBuffer buffer() {
         return ownedBuffer;
     }
 
-    /** The offset of the id bytes within {@link #buffer()} (always 0 for this owned buffer). */
     public int byteOffset() {
         return 0;
     }
 
-    /** The number of id bytes; valid only when {@link #isByteBacked()}. */
     public int length() {
         return length;
     }

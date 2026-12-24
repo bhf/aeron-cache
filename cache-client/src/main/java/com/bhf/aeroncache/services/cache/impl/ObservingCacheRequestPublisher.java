@@ -164,11 +164,7 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
         rbPublisher.patchValue(requestId, cacheId, key, value);
     }
 
-    /*
-     * Zero-copy forward overloads. The observer is keyed only on requestId (the business cacheId/key/value are
-     * ignored by registration), so these register exactly as the String variants do and forward the cacheId/key/
-     * value DirectBuffer views straight to the underlying publisher - no String or UTF-8 re-encode on the request.
-     */
+    // Zero-copy forward overloads: register by String requestId, forward cacheId/key/value as DirectBuffer views.
 
     public void sendCreateCache(String requestId, DirectBuffer cacheId, Consumer<CreateCacheResult<I>> consumer) {
         cacheResponseObservers.sendCreateCache(requestId, null, consumer);
@@ -225,12 +221,7 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
         rbPublisher.setCounter(requestId, cacheId, counterId, value, ttl);
     }
 
-    /*
-     * Full zero-copy overloads: the requestId (correlationId) is also a DirectBuffer view, registered by view (the
-     * byte-keyed store copies it into a pooled owning key) and forwarded by view (putRequestId), so no String is
-     * materialized for the correlationId on the forward path. Only valid against a byte-keyed observer store; the
-     * gateway's single-agent store is one.
-     */
+    // Full zero-copy overloads: requestId is a DirectBuffer view too. Only valid against a byte-keyed observer store.
 
     public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
         cacheResponseObservers.addCacheEntry(requestId, c);

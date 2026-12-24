@@ -11,10 +11,7 @@ import java.util.Set;
  */
 public interface NearCacheManager<V> {
 
-    /**
-     * Returned by {@link #getPointRead} to mean "no value served" - the cache is not warm or the key is absent -
-     * as distinct from a stored {@code null} value, which is a hit. A shared sentinel, compared by identity.
-     */
+    /** Point-read miss sentinel (compared by identity), distinct from a stored {@code null} value, which is a hit. */
     Object NEAR_CACHE_MISS = new Object();
 
     void put(String cacheId, String key, V value);
@@ -56,17 +53,9 @@ public interface NearCacheManager<V> {
     boolean remove(String cacheId);
 
     /**
-     * Zero-copy point read: look up {@code (cacheId, key)} by byte-views over the inbound request frame and return
-     * the value held locally, or {@link #NEAR_CACHE_MISS} when the cache is not warm or the key is absent.
-     *
-     * <p>A byte-keyed implementation probes its stores by content without materialising either id as a String,
-     * which is what keeps the gateway's hot near-cache read path allocation-free. This default bridges to the
-     * String-keyed methods (allocating a String per id) for String-backed implementations, which are never on
-     * that hot path.
-     *
-     * @param cacheIdView a view over the request's cacheId bytes (valid only for the duration of the call).
-     * @param keyView     a view over the request's key bytes (valid only for the duration of the call).
-     * @return the held value (possibly {@code null}), or {@link #NEAR_CACHE_MISS}.
+     * Zero-copy point read by byte-views over the inbound frame; returns the held value or {@link #NEAR_CACHE_MISS}.
+     * Views are valid only for the duration of the call. This String-keyed default allocates; byte-keyed
+     * implementations override it to probe their stores without materialising a String.
      */
     default Object getPointRead(DirectBuffer cacheIdView, DirectBuffer keyView) {
         final String cacheId = viewToString(cacheIdView);
@@ -79,14 +68,8 @@ public interface NearCacheManager<V> {
     }
 
     /**
-     * Apply a full-value (ADD_ITEM) update whose value is supplied as a byte-view over the egress frame, so a
-     * byte-keyed implementation can copy the bytes straight into its store without a String round-trip. This default
-     * materialises both the key and the value to Strings and delegates to {@link #put(String, String, Object)} - the
-     * String-keyed fallback, which is never on the gateway's hot update path.
-     *
-     * @param cacheId   the cache the update applies to.
-     * @param keyView   a view over the item key bytes (valid only for the duration of the call).
-     * @param valueView a view over the value bytes (valid only for the duration of the call), or {@code null}.
+     * Apply a full-value (ADD_ITEM) update from byte-views (valid only for the duration of the call; {@code valueView}
+     * may be {@code null}). This String-keyed default allocates; byte-keyed implementations copy the bytes in directly.
      */
     @SuppressWarnings("unchecked")
     default void putValueView(String cacheId, DirectBuffer keyView, DirectBuffer valueView) {
@@ -94,14 +77,8 @@ public interface NearCacheManager<V> {
     }
 
     /**
-     * Apply a full-value (ADD_ITEM) update whose cacheId, key and value are all supplied as byte-views over the egress
-     * frame, so a byte-keyed implementation copies the bytes straight into its stores with no String at all - the fully
-     * zero-copy near-cache write used by the single-agent gateway. This default materialises the cacheId to a String
-     * and delegates to {@link #putValueView(String, DirectBuffer, DirectBuffer)}, the String-keyed fallback.
-     *
-     * @param cacheIdView a view over the cacheId bytes (valid only for the duration of the call).
-     * @param keyView     a view over the item key bytes (valid only for the duration of the call).
-     * @param valueView   a view over the value bytes (valid only for the duration of the call), or {@code null}.
+     * Fully zero-copy ADD_ITEM update with all of cacheId, key and value as byte-views (valid only for the duration
+     * of the call; {@code valueView} may be {@code null}). This String-keyed default allocates.
      */
     default void putValueView(DirectBuffer cacheIdView, DirectBuffer keyView, DirectBuffer valueView) {
         putValueView(viewToString(cacheIdView), keyView, valueView);

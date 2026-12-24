@@ -148,8 +148,8 @@ class BytesKeyedNearCacheManagerTest {
         // Arrange
         var manager = new BytesKeyedNearCacheManager<Object>(false);
 
-        // Act - the point read is materialised before the next update, as the single-threaded gateway does (a
-        // rewrite reuses the held buffer in place, so a retained read reference would be overwritten).
+        // Act
+        // each point read is materialised before the next update: a rewrite reuses the held buffer in place
         manager.putValueView(CACHE_ID, view(KEY), view("{\"a\":1}"));
         var first = text(manager.getPointRead(view(CACHE_ID), view(KEY)));
         manager.putValueView(CACHE_ID, view(KEY), view("{\"a\":2}"));

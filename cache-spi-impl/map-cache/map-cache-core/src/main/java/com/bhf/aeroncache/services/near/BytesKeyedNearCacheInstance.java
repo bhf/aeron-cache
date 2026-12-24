@@ -12,22 +12,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 
 /**
- * A single near cache keyed and buffer-backed by {@link ReusableBytes} rather than {@link String}, so the
- * hot point-read path ({@link #getView(DirectBuffer)}) can be served from a byte-view over the inbound request
- * frame without decoding the key to a String, and text values are returned to the caller as {@link ReusableBytes}
- * that the response encoder writes straight from their bytes.
+ * A single near cache keyed and buffer-backed by {@link ReusableBytes} rather than {@link String}.
  *
- * <p>String keys arrive only on the (cold/update) {@link NearCache} methods: those encode the key into a probe or
- * an owning key with no intermediate {@code byte[]} (via {@link ReusableBytes#copyFromUtf8}). Text values are stored
- * owning-copied into {@link ReusableBytes}; on the single-threaded fast path a repeated write to an existing key
- * mutates the held value buffer in place, so steady-state updates allocate nothing. Non-text values (such as counter
- * longs) are stored boxed as-is.</p>
- *
- * <p>When {@code concurrent} the store is a {@link ConcurrentHashMap} and every lookup allocates its own probe; the
- * in-place value reuse is dropped so a reader never observes a half-written value. The single-threaded gateway uses
- * the non-concurrent variant, which shares one probe and never allocates on a read or an existing-key update.</p>
- *
- * @param <V> the near cache value type (expected to be {@code Object}; text values are held as {@link ReusableBytes}).
+ * <p>Non-concurrent instances (the single-threaded gateway) share one probe and reuse a held text value's buffer
+ * in place on an existing-key rewrite, so reads and steady-state updates allocate nothing. Concurrent instances
+ * allocate a probe per call and never reuse in place, so a reader never sees a half-written value.</p>
  */
 @SuppressWarnings("unchecked")
 public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
@@ -41,11 +30,7 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
         this.localCache = concurrent ? new ConcurrentHashMap<>() : new Object2ObjectHashMap<>();
     }
 
-    /**
-     * Zero-copy point read: probe the store with a view over {@code keyView} and return the held value, or
-     * {@link NearCacheManager#NEAR_CACHE_MISS} if the key is absent. The near cache never stores a {@code null}
-     * value, so an absent mapping is reported as a miss rather than a held {@code null}.
-     */
+    /** Zero-copy point read: probe with a view over {@code keyView}; absent keys report {@code NEAR_CACHE_MISS}, never null. */
     public Object getView(DirectBuffer keyView) {
         final ReusableBytes probe = probe();
         probe.wrap(keyView, 0, keyView.capacity());
@@ -72,12 +57,7 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
         store(key, value);
     }
 
-    /**
-     * Store a full value under a key, both supplied as byte-views, copying their bytes straight into the held buffers
-     * with no String round-trip - the fully zero-copy update path. The probe wraps the key view (no copy); on the
-     * single-threaded path a rewrite of an existing byte-backed key reuses the held value buffer, so a steady-state
-     * update allocates nothing. A new key allocates one owning key/value pair copied from the views.
-     */
+    /** Zero-copy store from key/value views; on the single-threaded path a rewrite reuses the held value buffer. */
     public void putValueView(DirectBuffer keyView, DirectBuffer valueView) {
         final ReusableBytes probe = probe();
         probe.wrap(keyView, 0, keyView.capacity());
@@ -132,11 +112,6 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
         return localCache.size();
     }
 
-    /**
-     * Store {@code value} under {@code key}. A text value is buffer-backed into {@link ReusableBytes}: on the
-     * single-threaded path a rewrite of an existing text key mutates the held buffer in place (no allocation, key
-     * unchanged); otherwise a fresh owning key/value pair is inserted. Returns the stored object.
-     */
     private Object store(String key, Object value) {
         final ReusableBytes probe = probe();
         probe.copyFromUtf8(key);
@@ -153,7 +128,6 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
             return stored;
         }
 
-        // Non-text value (e.g. a counter long): stored boxed as-is, replacing any previous value.
         insert(key, value);
         return value;
     }

@@ -9,11 +9,7 @@ import java.util.function.Consumer;
 
 /**
  * One session's subscriber to one cache, receiving only the keys it asked for ({@code null}/empty keys means the
- * whole cache). A patch-generating subscriber rides the warm copy and is sent merge-patch deltas computed
- * locally rather than whole values.
- *
- * <p>The subscribed keys are held byte-backed ({@link ReusableBytes}) so a live update can be matched against them
- * directly from its result's byte-backed key, without decoding the key to a String on every update.</p>
+ * whole cache). Keys are held byte-backed so a live update matches by content without decoding its key to a String.
  */
 public record KeyFilteredConsumer(String sessionId, Set<ReusableBytes> keys, boolean generatesPatch,
                            Consumer<GatewayStreamUpdate> delegate)
@@ -33,11 +29,7 @@ public record KeyFilteredConsumer(String sessionId, Set<ReusableBytes> keys, boo
         return keys != null && !keys.isEmpty();
     }
 
-    /**
-     * Whether this subscriber wants an update for {@code key}: always for a whole-cache subscriber, otherwise only
-     * when the (byte-backed) key is one it asked for. A non-byte-backed or {@code null} key never matches a keyed
-     * subscriber.
-     */
+    /** Whether this subscriber wants an update for {@code key}: always for a whole-cache subscriber, else only its keys. */
     public boolean matches(Reusable<?> key) {
         return !isKeyed() || (key instanceof ReusableBytes bytes && keys.contains(bytes));
     }

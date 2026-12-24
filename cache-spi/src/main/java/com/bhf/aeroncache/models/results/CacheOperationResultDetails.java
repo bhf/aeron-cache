@@ -27,8 +27,6 @@ public class CacheOperationResultDetails<I extends Reusable, K extends Reusable,
         value = valueSupplier.get();
     }
 
-    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
-     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
     public RequestId requestId() {
         return requestId;
     }

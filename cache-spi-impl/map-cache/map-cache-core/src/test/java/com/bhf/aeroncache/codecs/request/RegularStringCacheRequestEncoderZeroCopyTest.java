@@ -11,12 +11,6 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * The zero-copy {@link org.agrona.DirectBuffer}-view encode overloads of {@link RegularStringCacheRequestEncoder}
- * must emit a wire message byte-for-byte identical to the String overload of the same op. Proving parity against
- * the already-trusted String encoder (see {@link RegularStringCacheRequestCodecTest}) is enough: it fixes both the
- * var-data field order and the on-wire bytes without re-testing the decoder.
- */
 @DisplayName("RegularStringCacheRequestEncoder zero-copy view overloads")
 class RegularStringCacheRequestEncoderZeroCopyTest {
 

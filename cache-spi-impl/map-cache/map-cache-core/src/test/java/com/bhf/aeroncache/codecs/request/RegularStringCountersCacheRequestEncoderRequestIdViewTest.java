@@ -11,12 +11,6 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Parity between the fully zero-copy encode overloads of {@link RegularStringCountersCacheRequestEncoder} (requestId
- * carried as a {@link org.agrona.DirectBuffer} view, written with {@code putRequestId}) and its String overloads,
- * mirroring {@link RegularStringCacheRequestEncoderRequestIdViewTest} for counter caches. Counter reads
- * (getEntry/getEntries/getHash) only reach the cluster on the non-near read path.
- */
 @DisplayName("RegularStringCountersCacheRequestEncoder requestId-view overloads")
 class RegularStringCountersCacheRequestEncoderRequestIdViewTest {
 

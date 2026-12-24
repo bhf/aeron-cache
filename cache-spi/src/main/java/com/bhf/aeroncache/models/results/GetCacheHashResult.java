@@ -25,8 +25,6 @@ public class GetCacheHashResult<I extends Reusable> implements Reusable<GetCache
     CacheOperationStatus status = CacheOperationStatus.NONE;
     long hash = 0L;
 
-    /** The requestId flyweight itself (byte- or String-backed), for zero-copy correlation without
-     * materialising the id as a String. See {@link com.bhf.aeroncache.models.RequestId}. */
     public RequestId requestId() {
         return requestId;
     }
