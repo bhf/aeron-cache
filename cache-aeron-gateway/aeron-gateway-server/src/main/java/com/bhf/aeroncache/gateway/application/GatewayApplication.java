@@ -375,10 +375,16 @@ public class GatewayApplication extends Jooby {
 
     private static <V> NearCacheManager<V> newNearCacheManager() {
         // The single gateway agent thread owns every near cache access, so it is created non-concurrent.
-        return ServiceLoader.load(NearCacheManagerFactory.class)
+        //
+        // Byte-keyed by default: the single-threaded agent then serves near-cache point reads from byte-views over
+        // the inbound frame without decoding cacheId/key or re-encoding the value through a String. Set
+        // NEAR_CACHE_BYTES_KEYED=false to fall back to the String-keyed manager (e.g. for an A/B of the saving).
+        final boolean bytesKeyed = Boolean.parseBoolean(
+                System.getenv().getOrDefault("NEAR_CACHE_BYTES_KEYED", "true"));
+        final NearCacheManagerFactory factory = ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
-                .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager(false);
+                .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."));
+        return bytesKeyed ? factory.createBytesKeyedNearCacheManager(false) : factory.createNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {

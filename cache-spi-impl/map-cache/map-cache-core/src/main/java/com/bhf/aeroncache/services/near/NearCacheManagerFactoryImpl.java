@@ -9,4 +9,9 @@ public class NearCacheManagerFactoryImpl implements NearCacheManagerFactory {
     public <V> NearCacheManager<V> createNearCacheManager(boolean concurrent) {
         return new ConcurrentNearCacheManager<>(concurrent);
     }
+
+    @Override
+    public <V> NearCacheManager<V> createBytesKeyedNearCacheManager(boolean concurrent) {
+        return new BytesKeyedNearCacheManager<>(concurrent);
+    }
 }

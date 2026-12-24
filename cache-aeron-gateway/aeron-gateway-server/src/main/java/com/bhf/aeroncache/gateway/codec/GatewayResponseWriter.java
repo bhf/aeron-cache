@@ -23,6 +23,7 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
 import lombok.extern.log4j.Log4j2;
+import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 
@@ -123,6 +124,28 @@ public class GatewayResponseWriter {
             enc.key(textOf(key));
         }
         enc.value(nullSafe(value));
+        offer(publication, commandResponseEncoder.limit());
+    }
+
+    /**
+     * Fully zero-copy command response for a near-cache point read: the correlationId, cacheId and key are written
+     * straight from their byte-views over the inbound request frame, and a buffer-backed value straight from its
+     * bytes. A non buffer-backed value (a counter long, or {@code null}) falls back to its text form. The three views
+     * and the value must stay valid for the duration of the call - they are owned by the single agent thread serving
+     * the read, which encodes and offers the frame before the inbound buffer is reused.
+     */
+    public void writeCommandResponse(Publication publication, DirectBuffer correlationIdView, CacheOperationStatus status,
+                                     DirectBuffer cacheIdView, DirectBuffer keyView, Object value) {
+        var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .status(mapStatus(status));
+        enc.putCorrelationId(correlationIdView, 0, correlationIdView.capacity());
+        enc.putCacheId(cacheIdView, 0, cacheIdView.capacity());
+        enc.putKey(keyView, 0, keyView.capacity());
+        if (value instanceof ReusableBytes b) {
+            enc.putValue(b.buffer(), b.byteOffset(), b.length());
+        } else {
+            enc.value(value == null ? "" : String.valueOf(value));
+        }
         offer(publication, commandResponseEncoder.limit());
     }
 

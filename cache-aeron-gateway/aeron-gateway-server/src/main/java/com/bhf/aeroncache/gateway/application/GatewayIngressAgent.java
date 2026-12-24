@@ -430,41 +430,33 @@ public class GatewayIngressAgent implements Agent {
             return;
         }
 
-        // The near cache (when configured) serves reads locally and needs String cacheId/key; the non-near read path
-        // forwards them to the cluster zero-copy as views. The cache and counter near caches toggle together (see
-        // GatewayApplication), so one global decode mode covers both. Either way cacheId and key are consumed from the
-        // wire in order, keeping the decoder consistent for the stats/timers commands that ignore them.
+        // cacheId and key are consumed from the wire in order as zero-copy views (keeping the decoder positioned for
+        // the stats/timers commands that ignore them). The near cache serves point reads straight from these views
+        // without decoding a String; the non-near path forwards the views to the cluster. The near whole-cache/hash
+        // reads, which must iterate a String-keyed snapshot, materialise the cacheId from its view on their (cold)
+        // path. The cache and counter near caches toggle together (see GatewayApplication), so one mode covers both.
         final boolean nearOn = cacheNearCache != null;
-        final String cacheId;
-        final String key;
-        if (nearOn) {
-            cacheId = commandDecoder.cacheId();
-            key = commandDecoder.key();
-        } else {
-            commandDecoder.wrapCacheId(cacheIdView);
-            commandDecoder.wrapKey(keyView);
-            cacheId = null;
-            key = null;
-        }
+        commandDecoder.wrapCacheId(cacheIdView);
+        commandDecoder.wrapKey(keyView);
 
         switch (msgType) {
             case GET_CACHE_ENTRY_MSG_ID -> {
                 if (nearOn) {
-                    nearGetEntry(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId, key);
+                    nearGetEntry(responsePublication, cacheNearCache, cacheSubs);
                 } else {
                     cacheSubs.getCacheEntry(correlationIdView, cacheIdView, keyView, responder.getEntry);
                 }
             }
             case GET_CACHE_ENTRIES_MSG_ID -> {
                 if (nearOn) {
-                    nearGetEntries(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId);
+                    nearGetEntries(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, string(cacheIdView));
                 } else {
                     cacheSubs.getCacheEntries(correlationIdView, cacheIdView, responder.getEntries);
                 }
             }
             case GET_CACHE_HASH_MSG_ID -> {
                 if (nearOn) {
-                    nearGetHash(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, cacheId);
+                    nearGetHash(responsePublication, correlationIdString(), cacheNearCache, cacheSubs, string(cacheIdView));
                 } else {
                     cacheSubs.getCacheHash(correlationIdView, cacheIdView, responder.getHash);
                 }
@@ -482,21 +474,21 @@ public class GatewayIngressAgent implements Agent {
 
             case GET_COUNTER_ENTRY_MSG_ID -> {
                 if (nearOn) {
-                    nearGetEntry(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId, key);
+                    nearGetEntry(responsePublication, countersNearCache, countersSubs);
                 } else {
                     countersSubs.getCacheEntry(correlationIdView, cacheIdView, keyView, responder.getEntry);
                 }
             }
             case GET_COUNTER_ENTRIES_MSG_ID -> {
                 if (nearOn) {
-                    nearGetEntries(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId);
+                    nearGetEntries(responsePublication, correlationIdString(), countersNearCache, countersSubs, string(cacheIdView));
                 } else {
                     countersSubs.getCacheEntries(correlationIdView, cacheIdView, responder.getEntries);
                 }
             }
             case GET_COUNTER_HASH_MSG_ID -> {
                 if (nearOn) {
-                    nearGetHash(responsePublication, correlationIdString(), countersNearCache, countersSubs, cacheId);
+                    nearGetHash(responsePublication, correlationIdString(), countersNearCache, countersSubs, string(cacheIdView));
                 } else {
                     countersSubs.getCacheHash(correlationIdView, cacheIdView, responder.getHash);
                 }
@@ -793,24 +785,32 @@ public class GatewayIngressAgent implements Agent {
     }
 
     /**
-     * Serve a point read from the local near cache, mirroring the HTTP near cache's read semantics: when the
-     * cache is warm and the key is present the local value is returned with {@code SUCCESS}; otherwise the
-     * cache is primed (idempotently) and {@code UNKNOWN_KEY} is returned. The read never falls through to the
-     * cluster. Runs on the ingress thread, so it uses {@link #ingressWriter}, not {@link #egressWriter}.
+     * Serve a point read from the local near cache fully zero-copy, mirroring the HTTP near cache's read semantics:
+     * when the cache is warm and the key is present the local value is returned with {@code SUCCESS}; otherwise the
+     * cache is primed (idempotently) and {@code UNKNOWN_KEY} is returned. The read never falls through to the cluster.
+     * <p>
+     * The cacheId/key are probed from their inbound {@link #cacheIdView}/{@link #keyView} without decoding a String,
+     * the correlationId is echoed from {@link #correlationIdView}, and a buffer-backed hit value is written straight
+     * from its bytes - so a near-cache hit allocates nothing. Only a miss decodes the cacheId, to prime the cache.
+     * Runs on the ingress thread, so it uses {@link #ingressWriter}, not {@link #egressWriter}.
      */
-    private void nearGetEntry(Publication publication, String correlationId, NearCacheManager<Object> near,
-                              GatewaySubscriptionPublisher publisher, String cacheId, String key) {
-        if (near.contains(cacheId)) {
-            final NearCache<String, Object> local = near.get(cacheId);
-            if (local.containsKey(key)) {
-                final Object value = local.get(key);
-                ingressWriter.writeCommandResponse(publication, correlationId, CacheOperationStatus.SUCCESS,
-                        cacheId, key, value == null ? null : String.valueOf(value));
-                return;
-            }
+    private void nearGetEntry(Publication publication, NearCacheManager<Object> near,
+                              GatewaySubscriptionPublisher publisher) {
+        final Object value = near.getPointRead(cacheIdView, keyView);
+        if (value != NearCacheManager.NEAR_CACHE_MISS) {
+            ingressWriter.writeCommandResponse(publication, correlationIdView, CacheOperationStatus.SUCCESS,
+                    cacheIdView, keyView, value);
+            return;
         }
-        publisher.nearCache().primeNearCache(cluster, cacheId);
-        ingressWriter.writeCommandResponse(publication, correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, "");
+        publisher.nearCache().primeNearCache(cluster, string(cacheIdView));
+        ingressWriter.writeCommandResponse(publication, correlationIdView, CacheOperationStatus.UNKNOWN_KEY,
+                cacheIdView, keyView, "");
+    }
+
+    /** Decode a var-data view (cacheId/key) to a String, for the cold near-miss/whole-cache paths. Allocates. */
+    private static String string(DirectBuffer view) {
+        final int length = view.capacity();
+        return length == 0 ? "" : view.getStringWithoutLengthUtf8(0, length);
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.near;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import org.agrona.DirectBuffer;
 
 import java.util.Set;
 
@@ -9,6 +10,12 @@ import java.util.Set;
  * with cache update events.
  */
 public interface NearCacheManager<V> {
+
+    /**
+     * Returned by {@link #getPointRead} to mean "no value served" - the cache is not warm or the key is absent -
+     * as distinct from a stored {@code null} value, which is a hit. A shared sentinel, compared by identity.
+     */
+    Object NEAR_CACHE_MISS = new Object();
 
     void put(String cacheId, String key, V value);
 
@@ -47,4 +54,32 @@ public interface NearCacheManager<V> {
      * @return true if a local copy existed and was removed.
      */
     boolean remove(String cacheId);
+
+    /**
+     * Zero-copy point read: look up {@code (cacheId, key)} by byte-views over the inbound request frame and return
+     * the value held locally, or {@link #NEAR_CACHE_MISS} when the cache is not warm or the key is absent.
+     *
+     * <p>A byte-keyed implementation probes its stores by content without materialising either id as a String,
+     * which is what keeps the gateway's hot near-cache read path allocation-free. This default bridges to the
+     * String-keyed methods (allocating a String per id) for String-backed implementations, which are never on
+     * that hot path.
+     *
+     * @param cacheIdView a view over the request's cacheId bytes (valid only for the duration of the call).
+     * @param keyView     a view over the request's key bytes (valid only for the duration of the call).
+     * @return the held value (possibly {@code null}), or {@link #NEAR_CACHE_MISS}.
+     */
+    default Object getPointRead(DirectBuffer cacheIdView, DirectBuffer keyView) {
+        final String cacheId = viewToString(cacheIdView);
+        if (!contains(cacheId)) {
+            return NEAR_CACHE_MISS;
+        }
+        final NearCache<String, V> local = get(cacheId);
+        final String key = viewToString(keyView);
+        return local != null && local.containsKey(key) ? local.get(key) : NEAR_CACHE_MISS;
+    }
+
+    private static String viewToString(DirectBuffer view) {
+        final int length = view.capacity();
+        return length == 0 ? "" : view.getStringWithoutLengthUtf8(0, length);
+    }
 }

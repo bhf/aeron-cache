@@ -38,7 +38,16 @@ public final class NearCachePatchEmitter {
             return null;
         }
         var nearCache = nearCacheManager.get(cacheId);
-        return (nearCache != null && nearCache.get(key) instanceof String json) ? json : null;
+        if (nearCache == null) {
+            return null;
+        }
+        // The held value is byte-backed (ReusableBytes) under the gateway's byte-keyed near cache, or a String under
+        // the String-keyed one; either is rendered to its JSON text to diff the update against. Null for anything else.
+        final Object held = nearCache.get(key);
+        if (held instanceof com.bhf.aeroncache.types.ReusableBytes bytes) {
+            return bytes.asString();
+        }
+        return held instanceof String json ? json : null;
     }
 
     /**

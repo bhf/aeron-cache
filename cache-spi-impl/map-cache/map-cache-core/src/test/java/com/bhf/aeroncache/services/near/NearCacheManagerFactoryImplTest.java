@@ -15,4 +15,12 @@ class NearCacheManagerFactoryImplTest {
 
         assertInstanceOf(ConcurrentNearCacheManager.class, factory.createNearCacheManager());
     }
+
+    @Test
+    @DisplayName("creates a byte-keyed near cache manager")
+    void createsBytesKeyedManager() {
+        var factory = new NearCacheManagerFactoryImpl();
+
+        assertInstanceOf(BytesKeyedNearCacheManager.class, factory.createBytesKeyedNearCacheManager(false));
+    }
 }
