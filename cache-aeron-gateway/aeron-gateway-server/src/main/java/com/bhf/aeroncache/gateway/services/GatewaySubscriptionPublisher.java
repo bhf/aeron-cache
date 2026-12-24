@@ -559,21 +559,38 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             previousJson = nearCache.patchEmitter().baseline(fromClusterPatch, cacheId, key);
             newJson = text(result.getValue());
         }
-        for (var subscriber : subscribers) {
-            if (!subscriber.matches(key)) {
-                continue;
+        // Index iteration on the non-concurrent (single-agent) hot path avoids allocating a list iterator per update;
+        // the concurrent variant keeps its CopyOnWriteArrayList snapshot iterator, which stays consistent if a
+        // subscriber is added or removed on another thread mid-dispatch (an index walk could then run off the end).
+        if (concurrent) {
+            for (var subscriber : subscribers) {
+                dispatchEntryUpdate(subscriber, cacheId, key, value, eventType, requestId, fromClusterPatch,
+                        previousJson, newJson);
             }
-            try {
-                if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
-                    nearCache.patchEmitter().emit(subscriber, streamUpdate, cacheId, key, previousJson, newJson,
-                            requestId);
-                } else {
-                    streamUpdate.set(cacheId, eventType, key, value, requestId);
-                    subscriber.accept(streamUpdate);
-                }
-            } catch (Exception e) {
-                log.warn("Error dispatching entry update for cache {} to session {}", cacheId, subscriber.getId(), e);
+        } else {
+            for (int i = 0, n = subscribers.size(); i < n; i++) {
+                dispatchEntryUpdate(subscribers.get(i), cacheId, key, value, eventType, requestId, fromClusterPatch,
+                        previousJson, newJson);
             }
+        }
+    }
+
+    /** Deliver one entry update to one subscriber: a locally generated merge patch for a patch subscriber, else the whole value. */
+    private void dispatchEntryUpdate(KeyFilteredConsumer subscriber, Reusable<?> cacheId, Reusable<?> key, Object value,
+                                     CacheUpdateEvent.EventType eventType, RequestId requestId, boolean fromClusterPatch,
+                                     String previousJson, String newJson) {
+        if (!subscriber.matches(key)) {
+            return;
+        }
+        try {
+            if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
+                nearCache.patchEmitter().emit(subscriber, streamUpdate, cacheId, key, previousJson, newJson, requestId);
+            } else {
+                streamUpdate.set(cacheId, eventType, key, value, requestId);
+                subscriber.accept(streamUpdate);
+            }
+        } catch (Exception e) {
+            log.warn("Error dispatching entry update for cache {} to session {}", cacheId, subscriber.getId(), e);
         }
     }
 
@@ -605,10 +622,21 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
     }
 
-    /** Whether any subscriber generates merge patches, so the (allocating) baseline/newJson is only built when needed. */
-    private static boolean hasPatchSubscriber(List<KeyFilteredConsumer> subscribers) {
-        for (var subscriber : subscribers) {
-            if (subscriber.generatesPatch()) {
+    /**
+     * Whether any subscriber generates merge patches, so the (allocating) baseline/newJson is only built when needed.
+     * Index-walks the non-concurrent list to avoid allocating an iterator on every update (see the dispatch loop).
+     */
+    private boolean hasPatchSubscriber(List<KeyFilteredConsumer> subscribers) {
+        if (concurrent) {
+            for (var subscriber : subscribers) {
+                if (subscriber.generatesPatch()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (int i = 0, n = subscribers.size(); i < n; i++) {
+            if (subscribers.get(i).generatesPatch()) {
                 return true;
             }
         }
@@ -639,16 +667,27 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         if (subscribers == null) {
             return;
         }
-        for (var subscriber : subscribers) {
-            if (key != null && !subscriber.matches(key)) {
-                continue;
+        // See the entry-update dispatch loop: index-walk the non-concurrent list, snapshot-iterate the concurrent one.
+        if (concurrent) {
+            for (var subscriber : subscribers) {
+                deliverStreamUpdate(subscriber, cacheId, key);
             }
-            try {
-                subscriber.accept(streamUpdate);
-            } catch (Exception e) {
-                log.warn("Error dispatching {} for cache {} to session {}", streamUpdate.eventType(), cacheId,
-                        subscriber.getId(), e);
+        } else {
+            for (int i = 0, n = subscribers.size(); i < n; i++) {
+                deliverStreamUpdate(subscribers.get(i), cacheId, key);
             }
+        }
+    }
+
+    private void deliverStreamUpdate(KeyFilteredConsumer subscriber, Reusable<?> cacheId, Reusable<?> key) {
+        if (key != null && !subscriber.matches(key)) {
+            return;
+        }
+        try {
+            subscriber.accept(streamUpdate);
+        } catch (Exception e) {
+            log.warn("Error dispatching {} for cache {} to session {}", streamUpdate.eventType(), cacheId,
+                    subscriber.getId(), e);
         }
     }
 }
