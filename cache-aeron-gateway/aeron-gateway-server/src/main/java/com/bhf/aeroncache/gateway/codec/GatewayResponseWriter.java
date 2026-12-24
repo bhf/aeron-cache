@@ -316,22 +316,23 @@ public class GatewayResponseWriter {
     }
 
     /**
-     * Encode and publish a streaming update frame.
-     */
-    public void writeStreamUpdate(Publication publication, CacheUpdateEvent<?> event) {
-        writeStreamUpdate(publication, event.eventType(), event.cacheId(), event.itemKey(), event.itemValue(), event.requestId());
-    }
-
-    /**
      * Encode and publish a streaming update frame from raw fields, so callers can drive it from a reused
      * flyweight without allocating a {@link CacheUpdateEvent} per update.
+     * <p>
+     * On the fan-out path the key and the requestId arrive byte-backed from the cluster egress result, so both are
+     * written straight from their buffers (zero copy) when they are; a non-byte-backed key or requestId (e.g. a
+     * cache-level clear/delete carrying only a String requestId) falls back to its text form.
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
-                                  String cacheId, String key, Object itemValue, String requestId) {
+                                  String cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
         streamUpdateEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .eventType(mapEventType(eventType))
-                .cacheId(nullSafe(cacheId))
-                .key(nullSafe(key));
+                .cacheId(nullSafe(cacheId));
+        if (key instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putKey(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.key(textOf(key));
+        }
         // A buffer-backed value (the common regular-cache case) is written straight from its bytes; a non-text
         // value such as a counter long, or a null, falls back to its String form.
         if (itemValue instanceof ReusableBytes bytes) {
@@ -339,7 +340,11 @@ public class GatewayResponseWriter {
         } else {
             streamUpdateEncoder.value(nullSafe(itemValue == null ? null : String.valueOf(itemValue)));
         }
-        streamUpdateEncoder.correlationId(nullSafe(requestId));
+        if (requestId != null && requestId.isByteBacked()) {
+            streamUpdateEncoder.putCorrelationId(requestId.buffer(), requestId.byteOffset(), requestId.length());
+        } else {
+            streamUpdateEncoder.correlationId(requestId == null ? "" : requestId.getRequestId());
+        }
         offer(publication, streamUpdateEncoder.limit());
     }
 

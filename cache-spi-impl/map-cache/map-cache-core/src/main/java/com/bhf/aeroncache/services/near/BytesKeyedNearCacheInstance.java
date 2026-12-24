@@ -73,21 +73,24 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
     }
 
     /**
-     * Store a full value supplied as a byte-view, copying its bytes straight into the held buffer with no String
-     * round-trip. On the single-threaded path a rewrite of an existing byte-backed key reuses the held value buffer,
-     * so a steady-state update allocates nothing; a new key allocates one owning key/value pair.
+     * Store a full value under a key, both supplied as byte-views, copying their bytes straight into the held buffers
+     * with no String round-trip - the fully zero-copy update path. The probe wraps the key view (no copy); on the
+     * single-threaded path a rewrite of an existing byte-backed key reuses the held value buffer, so a steady-state
+     * update allocates nothing. A new key allocates one owning key/value pair copied from the views.
      */
-    public void putValueView(String key, DirectBuffer valueView) {
+    public void putValueView(DirectBuffer keyView, DirectBuffer valueView) {
         final ReusableBytes probe = probe();
-        probe.copyFromUtf8(key);
+        probe.wrap(keyView, 0, keyView.capacity());
         final Object existing = localCache.get(probe);
         if (!concurrent && existing instanceof ReusableBytes held) {
             held.copyFrom(valueView, 0, valueView.capacity());
             return;
         }
-        final ReusableBytes stored = new ReusableBytes();
-        stored.copyFrom(valueView, 0, valueView.capacity());
-        insert(key, stored);
+        final ReusableBytes storedKey = new ReusableBytes();
+        storedKey.copyFrom(keyView, 0, keyView.capacity());
+        final ReusableBytes storedValue = new ReusableBytes();
+        storedValue.copyFrom(valueView, 0, valueView.capacity());
+        localCache.put(storedKey, storedValue);
     }
 
     @Override

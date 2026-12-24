@@ -3,6 +3,8 @@ package com.bhf.aeroncache.gateway.model;
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
 
 /**
  * A reusable, gateway-local carrier for a single streaming cache update, replacing the immutable
@@ -23,19 +25,38 @@ public class GatewayStreamUpdate {
 
     private String cacheId;
     private CacheUpdateEvent.EventType eventType;
-    private String key;
+    private Reusable<?> key;
     private Object value;
-    private String requestId;
+    private final RequestId requestId = new RequestId();
 
     /**
-     * Populate this update in place before dispatching it to subscribers.
+     * Populate this update in place from a cluster-egress result whose requestId is a reusable flyweight (the hot
+     * fan-out path): the requestId's bytes are copied into this carrier's own {@link RequestId} so the source may be
+     * reused immediately. The {@code key} is held by reference - it stays valid for the synchronous fan-out, during
+     * which each subscriber encodes or copies it before the next dispatch.
      */
-    public void set(String cacheId, CacheUpdateEvent.EventType eventType, String key, Object value, String requestId) {
+    public void set(String cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, RequestId requestId) {
         this.cacheId = cacheId;
         this.eventType = eventType;
         this.key = key;
         this.value = value;
-        this.requestId = requestId;
+        if (requestId == null) {
+            this.requestId.setRequestId("");
+        } else {
+            this.requestId.copyFrom(requestId);
+        }
+    }
+
+    /**
+     * Populate this update in place from a String requestId (the subscribe/replay paths, whose correlation id is a
+     * plain String rather than a decoded flyweight).
+     */
+    public void set(String cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, String requestId) {
+        this.cacheId = cacheId;
+        this.eventType = eventType;
+        this.key = key;
+        this.value = value;
+        this.requestId.setRequestId(requestId);
     }
 
     public String cacheId() {
@@ -46,7 +67,7 @@ public class GatewayStreamUpdate {
         return eventType;
     }
 
-    public String key() {
+    public Reusable<?> key() {
         return key;
     }
 
@@ -54,7 +75,7 @@ public class GatewayStreamUpdate {
         return value;
     }
 
-    public String requestId() {
+    public RequestId requestId() {
         return requestId;
     }
 }

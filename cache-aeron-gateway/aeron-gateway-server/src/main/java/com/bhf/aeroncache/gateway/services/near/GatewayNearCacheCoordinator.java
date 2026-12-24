@@ -9,6 +9,8 @@ import com.bhf.aeroncache.gateway.metrics.NoOpGatewayMetrics;
 import com.bhf.aeroncache.gateway.model.CachesByPrimeState;
 import com.bhf.aeroncache.gateway.model.DeferredHydration;
 import com.bhf.aeroncache.gateway.model.GatewayStreamUpdate;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
@@ -48,6 +50,11 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     private final Map<String, NearCachePriming> primingCaches;
     private final GatewayStreamUpdate ingressReplayUpdate = new GatewayStreamUpdate();
     private final GatewayStreamUpdate egressReplayUpdate = new GatewayStreamUpdate();
+    // Per-carrier owning key buffers: the snapshot's String keys are encoded into these so a replay can drive the
+    // byte-keyed stream-update carrier without allocating a key per entry. One per thread that replays (ingress and
+    // egress), matching the two carriers above, since each carrier is single-thread owned.
+    private final ReusableBytes ingressReplayKey = new ReusableBytes();
+    private final ReusableBytes egressReplayKey = new ReusableBytes();
     private final NearCachePatchEmitter patchEmitter;
 
     private GatewayMetrics metrics = new NoOpGatewayMetrics();
@@ -204,7 +211,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     /** Hydrate a subscriber from a cache's local copy, limited to {@code keys} if any. Called on the ingress thread. */
     public void hydrateOnIngress(String cacheId, Set<String> keys, String requestId, boolean keyed,
                                  Consumer<GatewayStreamUpdate> updates) {
-        replay(cacheId, keys, requestId, ingressReplayUpdate, updates);
+        replay(cacheId, keys, requestId, ingressReplayUpdate, ingressReplayKey, updates);
         metrics.onNearCacheHydrationServed(metricsDomain, keyed);
     }
 
@@ -275,19 +282,28 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
 
     private void writeToNearCache(GatewayStreamUpdate update) {
         final Object value = update.value();
-        // A full add carrying a buffer-backed value (the zero-copy egress case) is stored straight from its bytes,
-        // with no String round-trip - the near cache copies them into its own owning storage. Every other update
+        // A full add carrying a buffer-backed key and value (the zero-copy egress case) is stored straight from their
+        // bytes, with no String round-trip - the near cache copies them into its own owning storage. Every other update
         // (patch merges, which need the value as JSON text; removes/clears; counter longs) goes through the
         // decomposed-field path, copying a reused buffer-backed value to a stable String first.
-        if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM && value instanceof ReusableBytes bytes) {
-            nearCacheManager.putValueView(update.cacheId(), update.key(), bytes.value());
+        if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM
+                && value instanceof ReusableBytes valueBytes && update.key() instanceof ReusableBytes keyBytes) {
+            nearCacheManager.putValueView(update.cacheId(), keyBytes.value(), valueBytes.value());
         } else {
-            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), nearValue(value));
+            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), keyText(update.key()), nearValue(value));
         }
     }
 
     private static Object nearValue(Object value) {
         return value instanceof ReusableBytes bytes ? bytes.asText() : value;
+    }
+
+    /** The String form of a stream update's key for the String-facing near cache update methods; {@code null} stays null. */
+    private static String keyText(Reusable<?> key) {
+        if (key == null) {
+            return null;
+        }
+        return key instanceof TextValue text ? text.asText() : String.valueOf(key.value());
     }
 
     /** Mark a cache primed and hydrate the subscribers waiting on it. Runs on the egress thread. */
@@ -298,7 +314,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         }
         for (var deferred : priming.markReady()) {
             try {
-                replay(deferred.cacheId(), null, deferred.requestId(), egressReplayUpdate, deferred.egress().updates());
+                replay(deferred.cacheId(), null, deferred.requestId(), egressReplayUpdate, egressReplayKey,
+                        deferred.egress().updates());
                 metrics.onNearCacheHydrationServed(metricsDomain, false);
             } catch (Exception e) {
                 log.warn("Error hydrating deferred subscriber for cacheId {}", deferred.cacheId(), e);
@@ -327,7 +344,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
      * {@code carrier} must be the update flyweight owned by the calling thread.
      */
     private void replay(String cacheId, Set<String> keys, String requestId, GatewayStreamUpdate carrier,
-                        Consumer<GatewayStreamUpdate> updates) {
+                        ReusableBytes keyHolder, Consumer<GatewayStreamUpdate> updates) {
         var nearCache = nearCacheManager.get(cacheId);
         if (nearCache == null) {
             return;
@@ -335,7 +352,10 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         var allKeys = (keys == null || keys.isEmpty());
         nearCache.snapshot().forEach((key, value) -> {
             if (allKeys || keys.contains(key)) {
-                carrier.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
+                // Encode the snapshot's String key into the carrier's owning key buffer so the update is driven
+                // byte-backed, like a live one; the subscriber encodes it before the next entry overwrites the buffer.
+                keyHolder.copyFromUtf8(key);
+                carrier.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, keyHolder, value, requestId);
                 updates.accept(carrier);
             }
         });

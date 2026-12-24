@@ -10,6 +10,7 @@ import com.bhf.aeroncache.gateway.model.*;
 import com.bhf.aeroncache.gateway.services.near.NearCacheSubscriptions;
 import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
@@ -336,7 +337,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                                      BiConsumer<String, Set<String>> onRegistered) {
         groupKeysByCache(request.cacheIds(), request.keys()).forEach((cacheId, keys) -> {
             log.info("Adding subscription for cache {}, keys {}, session {}", cacheId, keys, request.sessionId());
-            var subscriber = new KeyFilteredConsumer(request.sessionId(), keys.isEmpty() ? null : keys,
+            var subscriber = new KeyFilteredConsumer(request.sessionId(), keys.isEmpty() ? null : toByteKeys(keys),
                     generatePatch, updates);
             cacheSubscriptions.compute(cacheId, (id, subscribers) -> {
                 var current = (subscribers == null) ? newSubscriberList() : subscribers;
@@ -357,6 +358,21 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                 batch.add(cacheId, key, mode);
             }
         }
+    }
+
+    /**
+     * Encode a subscriber's requested String keys into owning byte keys once at registration, so a live update's
+     * byte-backed key can be matched against them by content (see {@link KeyFilteredConsumer#matches}) without
+     * decoding the key to a String on every update.
+     */
+    private static Set<ReusableBytes> toByteKeys(Set<String> keys) {
+        var byteKeys = new HashSet<ReusableBytes>(keys.size());
+        for (var key : keys) {
+            var byteKey = new ReusableBytes();
+            byteKey.copyFromUtf8(key);
+            byteKeys.add(byteKey);
+        }
+        return byteKeys;
     }
 
     /** Group the keys by cache, in encounter order; an empty key set means the whole cache. */
@@ -415,8 +431,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         }
         var cacheId = text(result.getCacheId());
         entries.forEach((key, value) -> {
-            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, text(key), egressValue(value),
-                    requestId);
+            streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, egressValue(value), requestId);
             updates.accept(streamUpdate);
         });
     }
@@ -486,8 +501,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     public void handleCacheCleared(ClearCacheResult<I> result) {
         super.handleCacheCleared(result);
         var cacheId = text(result.getCacheId());
-        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null,
-                result.getRequestId());
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null, result.requestId());
         dispatchStreamUpdate(cacheId, null);
     }
 
@@ -496,8 +510,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         super.handleCacheDeleted(result);
         var cacheId = text(result.getCacheId());
         nearCache.onCacheDeleted(cacheId);
-        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.DELETE_CACHE, null, null,
-                result.getRequestId());
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.DELETE_CACHE, null, null, result.requestId());
         dispatchStreamUpdate(cacheId, null);
     }
 
@@ -505,9 +518,8 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     public void handleCacheEntryRemoved(RemoveCacheEntryResult<I, K> result) {
         super.handleCacheEntryRemoved(result);
         var cacheId = text(result.getCacheId());
-        var key = text(result.getKey());
-        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM, key, null,
-                result.getRequestId());
+        var key = result.getKey();
+        streamUpdate.set(cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM, key, null, result.requestId());
         dispatchStreamUpdate(cacheId, key);
     }
 
@@ -518,9 +530,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         if (subscribers == null) {
             return;
         }
-        var key = text(result.getKey());
+        var key = result.getKey();
         var value = egressValue(result.getValue());
-        var requestId = result.getRequestId();
+        var requestId = result.requestId();
         var fromClusterPatch = result.isPatch();
         var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
         // A merge patch is only built for a patch-generating subscriber of a non-cluster-patch update. Reading the
@@ -554,26 +566,25 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     @Override
     public void handleCounterIncremented(IncrementCounterResult<I, K> result) {
         super.handleCounterIncremented(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
     }
 
     @Override
     public void handleCounterDecremented(DecrementCounterResult<I, K> result) {
         super.handleCounterDecremented(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
     }
 
     @Override
     public void handleCounterSet(SetCounterResult<I, K> result) {
         super.handleCounterSet(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
     }
 
-    private void dispatchCounterValue(I cacheId, K key, Object counterValue, String requestId) {
+    private void dispatchCounterValue(I cacheId, K key, Object counterValue, RequestId requestId) {
         var cacheIdText = text(cacheId);
-        var keyText = text(key);
-        streamUpdate.set(cacheIdText, CacheUpdateEvent.EventType.ADD_ITEM, keyText, counterValue, requestId);
-        dispatchStreamUpdate(cacheIdText, keyText);
+        streamUpdate.set(cacheIdText, CacheUpdateEvent.EventType.ADD_ITEM, key, counterValue, requestId);
+        dispatchStreamUpdate(cacheIdText, key);
     }
 
     /** Render a reusable id/key/value as text, regardless of whether it is String- or buffer-backed. */
@@ -601,7 +612,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     }
 
     /** Deliver {@code streamUpdate} to a cache's subscribers, only those wanting {@code key} unless it is null. */
-    private void dispatchStreamUpdate(String cacheKey, String key) {
+    private void dispatchStreamUpdate(String cacheKey, Reusable<?> key) {
         var subscribers = cacheSubscriptions.get(cacheKey);
         if (subscribers == null) {
             return;

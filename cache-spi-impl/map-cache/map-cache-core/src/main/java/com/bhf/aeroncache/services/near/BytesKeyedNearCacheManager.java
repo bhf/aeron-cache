@@ -47,8 +47,8 @@ public class BytesKeyedNearCacheManager<V> implements NearCacheManager<V> {
     }
 
     @Override
-    public void putValueView(String cacheId, String key, DirectBuffer valueView) {
-        getOrCreate(cacheId).putValueView(key, valueView);
+    public void putValueView(String cacheId, DirectBuffer keyView, DirectBuffer valueView) {
+        getOrCreate(cacheId).putValueView(keyView, valueView);
     }
 
     @Override
