@@ -7,8 +7,8 @@ import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
+import com.bhf.aeroncache.utils.InPlaceSort;
 import io.aeron.ExclusivePublication;
-import io.aeron.Publication;
 import io.aeron.cluster.service.Cluster;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.DirectBuffer;
@@ -39,6 +39,16 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
     private final ValuePatchProvider<I,K,V> patchProvider;
     private final StreamingHasher<String> contentHasher;
 
+    /**
+     * Reused across snapshots so taking a snapshot does not allocate a fresh backing array for the key
+     * list each time. The list is filled from the backing map's (unsorted) key set and then sorted in
+     * place with {@link InPlaceSort#heapSort}, which allocates nothing, rather than {@code List.sort},
+     * whose TimSort allocates a temporary merge array for unsorted input. Only ever touched on the
+     * agent thread.
+     */
+    private final ArrayList<K> sortedKeysScratch = new ArrayList<>();
+    private final Comparator<K> keyComparator;
+
     public MapCache(Supplier<I> indexSupplier, Supplier<K> keySupplier, Supplier<V> valueSupplier,
                     Supplier<Map<K, V>> mapSupplier, CacheIdSnapshotCodec<I> cacheIdSnapshotCodec,
                     CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec, ValuePatchProvider<I, K, V> patchProvider,
@@ -48,6 +58,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         this.emptyValue = valueSupplier.get();
         this.cacheIdSnapshotCodec = cacheIdSnapshotCodec;
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
+        this.keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
         this.patchProvider = patchProvider;
         this.contentHasher = contentHasher;
     }
@@ -164,7 +175,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
     @Override
     protected long computeContentHash() {
         contentHasher.reset();
-        for (var key : getSortedKeys(cache)) {
+        for (var key : getSortedKeys()) {
             V value = cache.get(key);
             // Hash the textual form so this is correct whether keys/values are backed by a String or a
             // byte buffer; both (and ReusableLong) render their content via toString().
@@ -178,7 +189,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         offerCacheBegin(snapshotPublication, cacheId, cluster);
 
         var allEntries = getAllEntries();
-        var sortedKeys = getSortedKeys(allEntries);
+        var sortedKeys = getSortedKeys();
         int entriesSnapshotted = 0;
 
         for (var key : sortedKeys) {
@@ -215,11 +226,19 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         }
     }
 
-    private List<K> getSortedKeys(Map<K, V> allEntries) {
-        List<K> res = new ArrayList<>(allEntries.keySet());
-        Comparator<K> keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
-        res.sort(keyComparator);
-        return res;
+    /**
+     * Collect the cache keys into {@link #sortedKeysScratch} and sort them in place. The scratch list
+     * and its comparator are reused across calls and the sort is an allocation-free in-place heapsort,
+     * so taking a snapshot no longer allocates the key list's backing array nor a TimSort temporary
+     * merge array. The returned list is the shared scratch instance, valid only until the next call.
+     */
+    private List<K> getSortedKeys() {
+        sortedKeysScratch.clear();
+        for (var key : cache.keySet()) {
+            sortedKeysScratch.add(key);
+        }
+        InPlaceSort.heapSort(sortedKeysScratch, keyComparator);
+        return sortedKeysScratch;
     }
 
     @Override
