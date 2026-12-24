@@ -365,11 +365,13 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         cacheEntryUpdateDecoder.wrapCacheId(cacheIdView);
         cacheEntryUpdateDecoder.wrapKey(keyView);
         cacheEntryUpdateDecoder.wrapValue(valueView);
-        var requestId = cacheEntryUpdateDecoder.requestId();
+        // Byte-wrap the requestId straight from its var-data instead of decoding it to a String: on the gateway
+        // fan-out the requestId is written back out zero-copy, so materialising a String here would be pure churn.
+        cacheEntryUpdateDecoder.wrapRequestId(requestIdView);
 
         cacheEntryUpdateResult.clear();
         cacheEntryUpdateResult.getCacheId().copyFrom(cacheIdView);
-        cacheEntryUpdateResult.setRequestId(requestId);
+        cacheEntryUpdateResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
         cacheEntryUpdateResult.getKey().copyFrom(keyView);
         cacheEntryUpdateResult.getValue().copyFrom(valueView);
         cacheEntryUpdateResult.setPatch(eventType == UpdateEventType.PATCH_ITEM);
