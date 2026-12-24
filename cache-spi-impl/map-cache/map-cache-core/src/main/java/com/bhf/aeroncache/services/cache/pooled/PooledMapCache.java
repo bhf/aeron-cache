@@ -60,6 +60,15 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     private final StreamingHasher<String> contentHasher;
 
     /**
+     * Reused across snapshots so taking a snapshot does not allocate a fresh backing array for the
+     * key list each time. Because the same list is sorted in place and the key set is typically
+     * stable between snapshots, {@code List.sort} usually sees an already-sorted single run and so
+     * skips the TimSort temporary-array allocation too. Only ever touched on the agent thread.
+     */
+    private final ArrayList<K> sortedKeysScratch = new ArrayList<>();
+    private final Comparator<K> keyComparator;
+
+    /**
      * Create a pooled cache using the {@link #DEFAULT_INITIAL_POOL_SIZE default pool size} and
      * recycling instances created on demand.
      */
@@ -89,6 +98,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         this.previousValueScratch = valueSupplier.get();
         this.cacheIdSnapshotCodec = cacheIdSnapshotCodec;
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
+        this.keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
         this.patchProvider = patchProvider;
         this.contentHasher = contentHasher;
         this.keyPool = new DequeReusableObjectPool<>(keySupplier, initialPoolSize, recycleNewObjects);
@@ -305,11 +315,19 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         }
     }
 
+    /**
+     * Collect the cache keys into {@link #sortedKeysScratch} and sort them in place. The scratch list
+     * and its comparator are reused across calls, so the only allocation on the hot snapshot path is the
+     * key-set iterator; the list's backing array and the sort's temporary array are no longer allocated
+     * per snapshot. The returned list is the shared scratch instance, valid only until the next call.
+     */
     private List<K> getSortedKeys() {
-        List<K> res = new ArrayList<>(cache.keySet());
-        Comparator<K> keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
-        res.sort(keyComparator);
-        return res;
+        sortedKeysScratch.clear();
+        for (var key : cache.keySet()) {
+            sortedKeysScratch.add(key);
+        }
+        sortedKeysScratch.sort(keyComparator);
+        return sortedKeysScratch;
     }
 
     @Override
