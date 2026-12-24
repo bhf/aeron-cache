@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.services.integrity;
 
+import org.agrona.DirectBuffer;
+
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -27,6 +29,18 @@ public class TestFnvStreamingHasher implements StreamingHasher<String> {
             hash *= FNV_PRIME;
         }
         // Separator so that {"ab","c"} and {"a","bc"} do not collide.
+        hash ^= 0xff;
+        hash *= FNV_PRIME;
+        return this;
+    }
+
+    @Override
+    public StreamingHasher<String> addToHash(DirectBuffer buffer, int offset, int length) {
+        // Must match addToHash(String) byte-for-byte: FNV-1a over the UTF-8 bytes plus the separator.
+        for (int i = 0; i < length; i++) {
+            hash ^= (buffer.getByte(offset + i) & 0xff);
+            hash *= FNV_PRIME;
+        }
         hash ^= 0xff;
         hash *= FNV_PRIME;
         return this;
