@@ -99,13 +99,54 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue {
 
     /**
      * UTF-8 encode {@code source} directly into the owned buffer with no temporary {@code byte[]} (unlike
-     * {@link #copyFrom(String)}, which allocates one via {@link String#getBytes}). Agrona encodes char-by-char
-     * straight into the buffer. Use this on hot paths that must not allocate, such as building a pooled lookup key.
+     * {@link #copyFrom(String)}, which allocates one via {@link String#getBytes}). Use this on hot paths that must
+     * not allocate, such as building a pooled lookup key.
+     *
+     * <p>Encodes char by char rather than via Agrona's {@code putStringWithoutLengthUtf8}, which despite its name
+     * allocates a {@code byte[]} per call through {@link String#getBytes}.</p>
      */
     public void copyFromUtf8(String source) {
-        length = ownedBuffer.putStringWithoutLengthUtf8(0, source);
+        length = encodeUtf8(ownedBuffer, 0, source);
         activeBuffer = ownedBuffer;
         activeOffset = 0;
+    }
+
+    /**
+     * UTF-8 encode {@code source} into {@code buffer} at {@code index} one byte at a time (the owned
+     * {@link ExpandableArrayBuffer} grows as needed), with no temporary {@code byte[]}. Mirrors
+     * {@link String#getBytes} UTF-8 semantics, including replacing an unpaired surrogate with {@code '?'}.
+     *
+     * @return the number of bytes written.
+     */
+    private static int encodeUtf8(MutableDirectBuffer buffer, int index, String source) {
+        int pos = index;
+        final int len = source.length();
+        for (int i = 0; i < len; i++) {
+            final char c = source.charAt(i);
+            if (c < 0x80) {
+                buffer.putByte(pos++, (byte) c);
+            } else if (c < 0x800) {
+                buffer.putByte(pos++, (byte) (0xC0 | (c >> 6)));
+                buffer.putByte(pos++, (byte) (0x80 | (c & 0x3F)));
+            } else if (c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE) {
+                // A valid high+low surrogate pair encodes one supplementary code point (4 bytes); any other
+                // surrogate is malformed and, like String.getBytes(UTF_8), is replaced with '?'.
+                if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(source.charAt(i + 1))) {
+                    final int cp = Character.toCodePoint(c, source.charAt(++i));
+                    buffer.putByte(pos++, (byte) (0xF0 | (cp >> 18)));
+                    buffer.putByte(pos++, (byte) (0x80 | ((cp >> 12) & 0x3F)));
+                    buffer.putByte(pos++, (byte) (0x80 | ((cp >> 6) & 0x3F)));
+                    buffer.putByte(pos++, (byte) (0x80 | (cp & 0x3F)));
+                } else {
+                    buffer.putByte(pos++, (byte) '?');
+                }
+            } else {
+                buffer.putByte(pos++, (byte) (0xE0 | (c >> 12)));
+                buffer.putByte(pos++, (byte) (0x80 | ((c >> 6) & 0x3F)));
+                buffer.putByte(pos++, (byte) (0x80 | (c & 0x3F)));
+            }
+        }
+        return pos - index;
     }
 
     public void copyFrom(CharSequence source) {

@@ -78,6 +78,21 @@ public interface NearCacheManager<V> {
         return local != null && local.containsKey(key) ? local.get(key) : NEAR_CACHE_MISS;
     }
 
+    /**
+     * Apply a full-value (ADD_ITEM) update whose value is supplied as a byte-view over the egress frame, so a
+     * byte-keyed implementation can copy the bytes straight into its store without a String round-trip. This default
+     * materialises the value to a String and delegates to {@link #put(String, String, Object)} - the String-keyed
+     * fallback, which is never on the gateway's hot update path.
+     *
+     * @param cacheId   the cache the update applies to.
+     * @param key       the item key.
+     * @param valueView a view over the value bytes (valid only for the duration of the call), or {@code null}.
+     */
+    @SuppressWarnings("unchecked")
+    default void putValueView(String cacheId, String key, DirectBuffer valueView) {
+        put(cacheId, key, (V) (valueView == null ? null : viewToString(valueView)));
+    }
+
     private static String viewToString(DirectBuffer view) {
         final int length = view.capacity();
         return length == 0 ? "" : view.getStringWithoutLengthUtf8(0, length);

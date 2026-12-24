@@ -143,6 +143,24 @@ class BytesKeyedNearCacheManagerTest {
     }
 
     @Test
+    @DisplayName("stores and rewrites a value supplied as a byte-view, served back on a point read")
+    void storesValueFromByteView() {
+        // Arrange
+        var manager = new BytesKeyedNearCacheManager<Object>(false);
+
+        // Act - the point read is materialised before the next update, as the single-threaded gateway does (a
+        // rewrite reuses the held buffer in place, so a retained read reference would be overwritten).
+        manager.putValueView(CACHE_ID, KEY, view("{\"a\":1}"));
+        var first = text(manager.getPointRead(view(CACHE_ID), view(KEY)));
+        manager.putValueView(CACHE_ID, KEY, view("{\"a\":2}"));
+        var second = text(manager.getPointRead(view(CACHE_ID), view(KEY)));
+
+        // Assert
+        assertEquals("{\"a\":1}", first);
+        assertEquals("{\"a\":2}", second);
+    }
+
+    @Test
     @DisplayName("stores a non-text value boxed as-is")
     void storesNonTextValueAsIs() {
         // Arrange

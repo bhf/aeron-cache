@@ -47,6 +47,11 @@ public class BytesKeyedNearCacheManager<V> implements NearCacheManager<V> {
     }
 
     @Override
+    public void putValueView(String cacheId, String key, DirectBuffer valueView) {
+        getOrCreate(cacheId).putValueView(key, valueView);
+    }
+
+    @Override
     public boolean contains(String cacheId) {
         return nearCacheMap.containsKey(cacheProbe(cacheId));
     }

@@ -72,6 +72,24 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
         store(key, value);
     }
 
+    /**
+     * Store a full value supplied as a byte-view, copying its bytes straight into the held buffer with no String
+     * round-trip. On the single-threaded path a rewrite of an existing byte-backed key reuses the held value buffer,
+     * so a steady-state update allocates nothing; a new key allocates one owning key/value pair.
+     */
+    public void putValueView(String key, DirectBuffer valueView) {
+        final ReusableBytes probe = probe();
+        probe.copyFromUtf8(key);
+        final Object existing = localCache.get(probe);
+        if (!concurrent && existing instanceof ReusableBytes held) {
+            held.copyFrom(valueView, 0, valueView.capacity());
+            return;
+        }
+        final ReusableBytes stored = new ReusableBytes();
+        stored.copyFrom(valueView, 0, valueView.capacity());
+        insert(key, stored);
+    }
+
     @Override
     public V compute(String key, BiFunction<String, V, V> remappingFunction) {
         final ReusableBytes probe = probe();

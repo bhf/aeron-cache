@@ -274,9 +274,16 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     private void writeToNearCache(GatewayStreamUpdate update) {
-        // The near cache retains the value, but a stream update's value may be a reused buffer-backed flyweight
-        // (zero-copy egress), so copy it to a stable String before storing; non-buffer values pass through.
-        nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), nearValue(update.value()));
+        final Object value = update.value();
+        // A full add carrying a buffer-backed value (the zero-copy egress case) is stored straight from its bytes,
+        // with no String round-trip - the near cache copies them into its own owning storage. Every other update
+        // (patch merges, which need the value as JSON text; removes/clears; counter longs) goes through the
+        // decomposed-field path, copying a reused buffer-backed value to a stable String first.
+        if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM && value instanceof ReusableBytes bytes) {
+            nearCacheManager.putValueView(update.cacheId(), update.key(), bytes.value());
+        } else {
+            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.key(), nearValue(value));
+        }
     }
 
     private static Object nearValue(Object value) {
