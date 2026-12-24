@@ -324,10 +324,14 @@ public class GatewayResponseWriter {
      * cache-level clear/delete carrying only a String requestId) falls back to its text form.
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
-                                  String cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
+                                  Reusable<?> cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
         streamUpdateEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
-                .eventType(mapEventType(eventType))
-                .cacheId(nullSafe(cacheId));
+                .eventType(mapEventType(eventType));
+        if (cacheId instanceof ReusableBytes bytes) {
+            streamUpdateEncoder.putCacheId(bytes.buffer(), bytes.byteOffset(), bytes.length());
+        } else {
+            streamUpdateEncoder.cacheId(textOf(cacheId));
+        }
         if (key instanceof ReusableBytes bytes) {
             streamUpdateEncoder.putKey(bytes.buffer(), bytes.byteOffset(), bytes.length());
         } else {

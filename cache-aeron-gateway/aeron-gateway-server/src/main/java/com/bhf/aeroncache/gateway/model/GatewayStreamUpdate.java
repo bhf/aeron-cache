@@ -23,7 +23,7 @@ import com.bhf.aeroncache.models.RequestId;
 @Flyweight
 public class GatewayStreamUpdate {
 
-    private String cacheId;
+    private Reusable<?> cacheId;
     private CacheUpdateEvent.EventType eventType;
     private Reusable<?> key;
     private Object value;
@@ -32,10 +32,10 @@ public class GatewayStreamUpdate {
     /**
      * Populate this update in place from a cluster-egress result whose requestId is a reusable flyweight (the hot
      * fan-out path): the requestId's bytes are copied into this carrier's own {@link RequestId} so the source may be
-     * reused immediately. The {@code key} is held by reference - it stays valid for the synchronous fan-out, during
-     * which each subscriber encodes or copies it before the next dispatch.
+     * reused immediately. The {@code cacheId} and {@code key} are held by reference - they stay valid for the
+     * synchronous fan-out, during which each subscriber encodes or copies them before the next dispatch.
      */
-    public void set(String cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, RequestId requestId) {
+    public void set(Reusable<?> cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, RequestId requestId) {
         this.cacheId = cacheId;
         this.eventType = eventType;
         this.key = key;
@@ -51,7 +51,7 @@ public class GatewayStreamUpdate {
      * Populate this update in place from a String requestId (the subscribe/replay paths, whose correlation id is a
      * plain String rather than a decoded flyweight).
      */
-    public void set(String cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, String requestId) {
+    public void set(Reusable<?> cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, String requestId) {
         this.cacheId = cacheId;
         this.eventType = eventType;
         this.key = key;
@@ -59,7 +59,7 @@ public class GatewayStreamUpdate {
         this.requestId.setRequestId(requestId);
     }
 
-    public String cacheId() {
+    public Reusable<?> cacheId() {
         return cacheId;
     }
 

@@ -93,6 +93,20 @@ public interface NearCacheManager<V> {
         put(cacheId, viewToString(keyView), (V) (valueView == null ? null : viewToString(valueView)));
     }
 
+    /**
+     * Apply a full-value (ADD_ITEM) update whose cacheId, key and value are all supplied as byte-views over the egress
+     * frame, so a byte-keyed implementation copies the bytes straight into its stores with no String at all - the fully
+     * zero-copy near-cache write used by the single-agent gateway. This default materialises the cacheId to a String
+     * and delegates to {@link #putValueView(String, DirectBuffer, DirectBuffer)}, the String-keyed fallback.
+     *
+     * @param cacheIdView a view over the cacheId bytes (valid only for the duration of the call).
+     * @param keyView     a view over the item key bytes (valid only for the duration of the call).
+     * @param valueView   a view over the value bytes (valid only for the duration of the call), or {@code null}.
+     */
+    default void putValueView(DirectBuffer cacheIdView, DirectBuffer keyView, DirectBuffer valueView) {
+        putValueView(viewToString(cacheIdView), keyView, valueView);
+    }
+
     private static String viewToString(DirectBuffer view) {
         final int length = view.capacity();
         return length == 0 ? "" : view.getStringWithoutLengthUtf8(0, length);

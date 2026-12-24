@@ -52,6 +52,11 @@ public class BytesKeyedNearCacheManager<V> implements NearCacheManager<V> {
     }
 
     @Override
+    public void putValueView(DirectBuffer cacheIdView, DirectBuffer keyView, DirectBuffer valueView) {
+        getOrCreate(cacheIdView).putValueView(keyView, valueView);
+    }
+
+    @Override
     public boolean contains(String cacheId) {
         return nearCacheMap.containsKey(cacheProbe(cacheId));
     }
@@ -142,6 +147,20 @@ public class BytesKeyedNearCacheManager<V> implements NearCacheManager<V> {
         if (instance == null) {
             final ReusableBytes owningKey = new ReusableBytes();
             owningKey.copyFromUtf8(cacheId);
+            instance = new BytesKeyedNearCacheInstance<>(concurrent);
+            nearCacheMap.put(owningKey, instance);
+        }
+        return instance;
+    }
+
+    /** As {@link #getOrCreate(String)} but probing by a cacheId byte-view, so the hot write path never decodes it. */
+    private BytesKeyedNearCacheInstance<V> getOrCreate(DirectBuffer cacheIdView) {
+        final ReusableBytes probe = cacheProbe();
+        probe.wrap(cacheIdView, 0, cacheIdView.capacity());
+        BytesKeyedNearCacheInstance<V> instance = nearCacheMap.get(probe);
+        if (instance == null) {
+            final ReusableBytes owningKey = new ReusableBytes();
+            owningKey.copyFrom(cacheIdView, 0, cacheIdView.capacity());
             instance = new BytesKeyedNearCacheInstance<>(concurrent);
             nearCacheMap.put(owningKey, instance);
         }
