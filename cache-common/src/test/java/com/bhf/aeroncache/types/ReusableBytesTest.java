@@ -273,6 +273,72 @@ class ReusableBytesTest {
         assertEquals(a.hashCode(), b.hashCode());
     }
 
+    @Test
+    void compareToOrdersLexicographicallyByBytes() {
+        // Arrange
+        var a = ReusableBytes.build("alpha");
+        var b = ReusableBytes.build("beta");
+
+        // Act / Assert - sign only; magnitude is unspecified
+        assertTrue(a.compareTo(b) < 0);
+        assertTrue(b.compareTo(a) > 0);
+        assertEquals(0, a.compareTo(ReusableBytes.build("alpha")));
+    }
+
+    @Test
+    void compareToTreatsAPrefixAsSmaller() {
+        // Arrange - a shorter key that is a prefix of a longer one sorts first
+        var shorter = ReusableBytes.build("key");
+        var longer = ReusableBytes.build("keys");
+
+        // Act / Assert
+        assertTrue(shorter.compareTo(longer) < 0);
+        assertTrue(longer.compareTo(shorter) > 0);
+    }
+
+    @Test
+    void compareToIsUnsignedSoHighBytesSortAfterAscii() {
+        // Arrange - a multi-byte UTF-8 char starts with a byte >= 0x80; as a signed byte that would be
+        // negative and sort before ASCII, so unsigned comparison is required for correct ordering.
+        var ascii = ReusableBytes.build("z");            // 0x7A
+        var multiByte = ReusableBytes.build("\u00e9");   // 0xC3 0xA9
+
+        // Act / Assert
+        assertTrue(ascii.compareTo(multiByte) < 0);
+    }
+
+    @Test
+    void compareToMatchesSortingAWholeSetOfKeys() {
+        // Arrange
+        var keys = new java.util.ArrayList<>(java.util.List.of(
+                ReusableBytes.build("banana"),
+                ReusableBytes.build("apple"),
+                ReusableBytes.build("app"),
+                ReusableBytes.build("cherry"),
+                ReusableBytes.build("apple")));
+
+        // Act
+        keys.sort(java.util.Comparator.naturalOrder());
+
+        // Assert
+        var ordered = keys.stream().map(ReusableBytes::asString).toList();
+        assertEquals(java.util.List.of("app", "apple", "apple", "banana", "cherry"), ordered);
+    }
+
+    @Test
+    void compareToWorksForAWrappedViewAtAnOffset() {
+        // Arrange - the sort must order wrapped views (offset within a bigger frame) as well as owners
+        byte[] frame = "..mango..".getBytes(StandardCharsets.UTF_8);
+        MutableDirectBuffer backing = new UnsafeBuffer(frame);
+        var view = new ReusableBytes();
+        view.wrap(backing, 2, "mango".length());
+
+        // Act / Assert - ordering agrees with an equivalent owning instance
+        assertEquals(0, view.compareTo(ReusableBytes.build("mango")));
+        assertTrue(ReusableBytes.build("apple").compareTo(view) < 0);
+        assertTrue(ReusableBytes.build("zebra").compareTo(view) > 0);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "",
