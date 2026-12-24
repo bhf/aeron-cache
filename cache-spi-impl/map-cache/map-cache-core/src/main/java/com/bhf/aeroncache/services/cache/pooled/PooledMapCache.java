@@ -10,6 +10,7 @@ import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
+import com.bhf.aeroncache.utils.InPlaceSort;
 import io.aeron.ExclusivePublication;
 import io.aeron.cluster.service.Cluster;
 import lombok.extern.log4j.Log4j2;
@@ -60,6 +61,16 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     private final StreamingHasher<String> contentHasher;
 
     /**
+     * Reused across snapshots so taking a snapshot does not allocate a fresh backing array for the key
+     * list each time. The list is filled from the backing map's (unsorted) key set and then sorted in
+     * place with {@link InPlaceSort#heapSort}, which allocates nothing, rather than {@code List.sort},
+     * whose TimSort allocates a temporary merge array for unsorted input. Only ever touched on the
+     * agent thread.
+     */
+    private final ArrayList<K> sortedKeysScratch = new ArrayList<>();
+    private final Comparator<K> keyComparator;
+
+    /**
      * Create a pooled cache using the {@link #DEFAULT_INITIAL_POOL_SIZE default pool size} and
      * recycling instances created on demand.
      */
@@ -89,6 +100,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         this.previousValueScratch = valueSupplier.get();
         this.cacheIdSnapshotCodec = cacheIdSnapshotCodec;
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
+        this.keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
         this.patchProvider = patchProvider;
         this.contentHasher = contentHasher;
         this.keyPool = new DequeReusableObjectPool<>(keySupplier, initialPoolSize, recycleNewObjects);
@@ -305,11 +317,19 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         }
     }
 
+    /**
+     * Collect the cache keys into {@link #sortedKeysScratch} and sort them in place. The scratch list
+     * and its comparator are reused across calls and the sort is an allocation-free in-place heapsort,
+     * so taking a snapshot no longer allocates the key list's backing array nor a TimSort temporary
+     * merge array. The returned list is the shared scratch instance, valid only until the next call.
+     */
     private List<K> getSortedKeys() {
-        List<K> res = new ArrayList<>(cache.keySet());
-        Comparator<K> keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
-        res.sort(keyComparator);
-        return res;
+        sortedKeysScratch.clear();
+        for (var key : cache.keySet()) {
+            sortedKeysScratch.add(key);
+        }
+        InPlaceSort.heapSort(sortedKeysScratch, keyComparator);
+        return sortedKeysScratch;
     }
 
     @Override
