@@ -26,9 +26,9 @@ on:
         type: string
         default: '["clustered", "ephemeral"]'
       workloads:
-        description: 'JSON array of presets: KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, STREAM_FANOUT'
+        description: 'JSON array of presets: KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK, STREAM_FANOUT'
         type: string
-        default: '["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS", "STREAM_FANOUT"]'
+        default: '["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS", "BULK", "STREAM_FANOUT"]'
       nearCache:
         description: 'Gateway near cache: on, off, or both (adds a matrix dimension). Ignored for the cache target.'
         type: choice
@@ -73,6 +73,10 @@ on:
         description: 'Rate (requests/s) of the seed that creates keys and counters before driving; raise it for large-state runs'
         type: string
         default: '20000'
+      bulkSize:
+        description: 'BULK preset: operations per bulk request (mutationsPerSecond counts bulk requests)'
+        type: string
+        default: '16'
       fanoutMode:
         description: 'Subscription mode for STREAM_FANOUT on the cache target (gateways fan out PATCH)'
         type: choice
@@ -190,5 +194,6 @@ jobs:
         -Pprofile.readRatio=${{ inputs.readRatio }}
         -Pprofile.ttlMillis=${{ inputs.ttlMillis }}
         -Pprofile.seedRate=${{ inputs.seedRate }}
+        -Pprofile.bulkSize=${{ inputs.bulkSize }}
         -Pprofile.subscriptionMode=${{ inputs.fanoutMode }}
         -Pprofile.allocInterval=${{ inputs.allocInterval }}

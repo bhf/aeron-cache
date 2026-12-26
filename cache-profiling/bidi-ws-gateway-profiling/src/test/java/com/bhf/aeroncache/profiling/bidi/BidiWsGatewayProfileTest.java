@@ -129,7 +129,7 @@ class BidiWsGatewayProfileTest {
         return switch (scenario.workload()) {
             case STREAM_FANOUT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
-            case KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS -> driver.driveSchedule(seconds, scenario);
+            case KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No bidi-ws driver for workload " + scenario.workload());
         };
     }

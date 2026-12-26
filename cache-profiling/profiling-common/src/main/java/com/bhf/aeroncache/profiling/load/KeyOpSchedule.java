@@ -3,6 +3,8 @@ package com.bhf.aeroncache.profiling.load;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.Workload;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -31,6 +33,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * seed one wave of key-value adds (long-TTL adds for admin reads, so pending timers exist) and one wave of counter
  * adds, then issue only reads: whole-cache reads cycle the caches, alternating key-value and counter caches; admin
  * reads cycle stats, counter stats, timers, list caches and list counter caches.
+ * {@link Workload#BULK} seeds the same way, then every operation is one {@link Op#BULK} request whose
+ * {@code bulkSize} steps ({@link #bulkSteps}) walk the slots, giving each slot an add item, get item, increment
+ * counter and get counter in turn.
  * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
  * caches and keys independently.
  */
@@ -84,7 +89,9 @@ public final class KeyOpSchedule {
         /** List key-value caches (HTTP's dedicated route; the stats command elsewhere). */
         LIST_CACHES,
         /** List counter caches (HTTP's dedicated route; the counter stats command elsewhere). */
-        LIST_COUNTER_CACHES;
+        LIST_COUNTER_CACHES,
+        /** One bulk request of {@link #bulkSteps} (atomic batch, mixing key-value and counter operations). */
+        BULK;
 
         /** Whether this is an add (with or without a TTL). */
         public boolean isAdd() {
@@ -119,6 +126,13 @@ public final class KeyOpSchedule {
     private static final Op[] ADMIN_CYCLE = {
             Op.STATS, Op.COUNTER_STATS, Op.TIMERS, Op.LIST_CACHES, Op.LIST_COUNTER_CACHES};
 
+    /** The per-slot operations a bulk walk gives each slot, in order. */
+    private static final Op[] BULK_CYCLE = {Op.ADD, Op.GET, Op.INCREMENT, Op.COUNTER_GET};
+
+    /** One operation inside a {@link Op#BULK} request. */
+    public record BulkStep(Op op, int cacheIndex, String key, long seq) {
+    }
+
     private static final Op[] KV_WRITES_LIFECYCLE = {Op.ADD, Op.PATCH, Op.PATCH, Op.REMOVE};
     private static final Op[] TTL_LIFECYCLE = {Op.ADD_HELD, Op.CANCEL_REMOVAL, Op.ADD_EXPIRING};
     private static final Op[] COUNTERS_LIFECYCLE = {
@@ -133,6 +147,7 @@ public final class KeyOpSchedule {
     private final double readRatio;
     private final long expiringTtlMillis;
     private final Op[] lifecycle;
+    private final int bulkSize;
 
     public KeyOpSchedule(ProfileScenario scenario) {
         this.workload = scenario.workload();
@@ -141,12 +156,13 @@ public final class KeyOpSchedule {
         this.slots = (long) cacheCount * keySpace;
         this.readRatio = scenario.readRatio();
         this.expiringTtlMillis = scenario.ttlMillis();
+        this.bulkSize = scenario.bulkSize();
         this.lifecycle = switch (workload) {
             case KV_WRITES -> KV_WRITES_LIFECYCLE;
             case TTL -> TTL_LIFECYCLE;
             case COUNTERS -> COUNTERS_LIFECYCLE;
             case COUNTER_TTL -> COUNTER_TTL_LIFECYCLE;
-            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS -> null;
+            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS, BULK -> null;
             default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
         };
     }
@@ -162,12 +178,15 @@ public final class KeyOpSchedule {
             }
             return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.COUNTER_GET : Op.INCREMENT;
         }
-        if (workload.readsSeededState()) {
+        if (workload.seedsKeysAndCounters()) {
             if (seq < slots) {
                 return workload == Workload.ADMIN_READS ? Op.ADD_HELD : Op.ADD;
             }
             if (seq < 2 * slots) {
                 return Op.COUNTER_ADD;
+            }
+            if (workload == Workload.BULK) {
+                return Op.BULK;
             }
             var read = seq - 2 * slots;
             var keyValueTurn = (read / cacheCount) % 2 == 0;
@@ -200,7 +219,24 @@ public final class KeyOpSchedule {
         if (workload == Workload.COUNTER_POINT) {
             return slots;
         }
-        return workload.readsSeededState() ? 2 * slots : 0;
+        return workload.seedsKeysAndCounters() ? 2 * slots : 0;
+    }
+
+    /**
+     * The operations inside the {@link Op#BULK} request at {@code seq}: {@code bulkSize} consecutive steps of a walk
+     * that gives every slot {@link #BULK_CYCLE} in turn. Each step's {@code seq} is unique across the run, for
+     * values that change on every write and per-operation request ids.
+     */
+    public List<BulkStep> bulkSteps(long seq) {
+        var first = (seq - seedOps()) * bulkSize;
+        var steps = new ArrayList<BulkStep>(bulkSize);
+        for (int i = 0; i < bulkSize; i++) {
+            var step = first + i;
+            var slot = (step / BULK_CYCLE.length) % slots;
+            steps.add(new BulkStep(BULK_CYCLE[(int) (step % BULK_CYCLE.length)], (int) (slot % cacheCount),
+                    "k" + slot / cacheCount, step));
+        }
+        return steps;
     }
 
     /** Number of (cache, key) slots a lifecycle wave covers: {@code cacheCount x keySpace}. */

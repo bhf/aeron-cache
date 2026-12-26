@@ -186,7 +186,8 @@ final class HttpLoadDriver implements AutoCloseable {
         java.util.function.LongConsumer issue = seq -> {
             window.acquire();
             var client = clients[(int) (seq % clients.length)];
-            enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()));
+            enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()),
+                    schedule.op(seq) == KeyOpSchedule.Op.BULK);
         };
         // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
         // increment can reach a counter that does not exist yet, however short the first window is.
@@ -266,7 +267,35 @@ final class HttpLoadDriver implements AutoCloseable {
             case TIMERS -> new Request.Builder().url(apiBase + "timers").get().build();
             case LIST_CACHES -> new Request.Builder().url(apiBase + "caches").get().build();
             case LIST_COUNTER_CACHES -> new Request.Builder().url(apiBase + "counters-caches").get().build();
+            case BULK -> new Request.Builder().url(base + "bulkops").post(bulkBody(schedule, seq, valueSizeBytes)).build();
         };
+    }
+
+    private static RequestBody bulkBody(KeyOpSchedule schedule, long seq, int valueSizeBytes) {
+        return jsonBody(body -> {
+            var requestId = "b" + seq;
+            body.put("requestId", requestId);
+            var operations = body.putArray("operations");
+            for (var step : schedule.bulkSteps(seq)) {
+                var operation = operations.addObject();
+                operation.put("operationType", switch (step.op()) {
+                    case ADD -> "ADD_ITEM";
+                    case GET -> "GET_ITEM";
+                    case INCREMENT -> "INCREMENT_COUNTER";
+                    case COUNTER_GET -> "GET_COUNTER";
+                    default -> throw new IllegalStateException("No bulk mapping for " + step.op());
+                });
+                operation.put("requestId", requestId + "-" + operations.size());
+                operation.put("cacheId", cacheId(step.cacheIndex()));
+                operation.put("key", step.key());
+                if (step.op() == KeyOpSchedule.Op.ADD) {
+                    operation.put("value", KeyOpSchedule.value(valueSizeBytes, step.seq()));
+                }
+                if (step.op() == KeyOpSchedule.Op.INCREMENT) {
+                    operation.put("counterValue", KeyOpSchedule.COUNTER_DELTA);
+                }
+            }
+        });
     }
 
     private static RequestBody jsonBody(java.util.function.Consumer<com.fasterxml.jackson.databind.node.ObjectNode> fill) {
@@ -280,6 +309,14 @@ final class HttpLoadDriver implements AutoCloseable {
     }
 
     private void enqueue(OkHttpClient client, Request request) {
+        enqueue(client, request, false);
+    }
+
+    /**
+     * Send {@code request} asynchronously, recording its HTTP status. A bulk request always answers 200 with a
+     * status per operation, so for {@code bulk} the first non-SUCCESS operation status is recorded alongside.
+     */
+    private void enqueue(OkHttpClient client, Request request, boolean bulk) {
         // Seeding runs far faster than steady load; cap the dispatcher's backlog so a large seed cannot queue
         // unbounded calls (and their bodies) in memory ahead of the gateway.
         while (client.dispatcher().queuedCallsCount() > MAX_QUEUED_CALLS) {
@@ -290,8 +327,10 @@ final class HttpLoadDriver implements AutoCloseable {
             public void onResponse(Call call, Response response) {
                 // A near-cache read miss answers 404 (prime-and-return); that is expected gateway work, not an error.
                 try (response) {
+                    var code = Integer.toString(response.code());
+                    var failure = bulk && response.code() == 200 ? firstBulkFailure(response) : null;
                     completed.incrementAndGet();
-                    tally.record(Integer.toString(response.code()));
+                    tally.record(failure == null ? code : code + ":" + failure);
                 }
             }
 
@@ -301,6 +340,20 @@ final class HttpLoadDriver implements AutoCloseable {
                 tally.record("IO_FAILURE");
             }
         });
+    }
+
+    private static String firstBulkFailure(Response response) {
+        try {
+            for (var operation : MAPPER.readTree(response.body().byteStream()).path("operationResponses")) {
+                var status = operation.path("status").asText("UNKNOWN");
+                if (!"SUCCESS".equals(status)) {
+                    return status;
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            return "UNREADABLE_BODY";
+        }
     }
 
     private Request putCache(String cacheId) {

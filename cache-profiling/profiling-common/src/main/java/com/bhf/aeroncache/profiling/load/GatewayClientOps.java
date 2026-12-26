@@ -1,6 +1,11 @@
 package com.bhf.aeroncache.profiling.load;
 
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOp;
+import com.bhf.aeroncache.gateway.messages.BulkOperationType;
+
+import java.util.ArrayList;
+import java.util.function.IntFunction;
 
 /**
  * Maps a {@link KeyOpSchedule.Op} onto the binary Aeron {@link GatewayClient}, shared by the drivers that speak
@@ -9,6 +14,35 @@ import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 public final class GatewayClientOps {
 
     private GatewayClientOps() {
+    }
+
+    /**
+     * Offer the operation at {@code seq} on {@code client}, naming caches with {@code cacheIds} (cache index to id).
+     * Unlike the single-cache overload this handles {@link KeyOpSchedule.Op#BULK}, whose steps span caches.
+     *
+     * @return the client's offer result: negative when the publication refused it (back-pressure etc.).
+     */
+    public static long issue(GatewayClient client, KeyOpSchedule schedule, long seq, String correlationId,
+                             IntFunction<String> cacheIds, int valueSizeBytes) {
+        if (schedule.op(seq) == KeyOpSchedule.Op.BULK) {
+            var operations = new ArrayList<GatewayBulkOp>();
+            for (var step : schedule.bulkSteps(seq)) {
+                var requestId = correlationId + "-" + operations.size();
+                var cacheId = cacheIds.apply(step.cacheIndex());
+                operations.add(switch (step.op()) {
+                    case ADD -> GatewayBulkOp.addItem(requestId, cacheId, step.key(),
+                            KeyOpSchedule.value(valueSizeBytes, step.seq()), 0L);
+                    case GET -> GatewayBulkOp.getItem(requestId, cacheId, step.key());
+                    case INCREMENT -> GatewayBulkOp.incrementCounter(requestId, cacheId, step.key(),
+                            KeyOpSchedule.COUNTER_DELTA);
+                    case COUNTER_GET -> new GatewayBulkOp(BulkOperationType.GET_COUNTER, 0L, 0L, requestId, cacheId,
+                            step.key(), null);
+                    default -> throw new IllegalStateException("No bulk mapping for " + step.op());
+                });
+            }
+            return client.bulkOperations(correlationId, operations);
+        }
+        return issue(client, schedule, seq, correlationId, cacheIds.apply(schedule.cacheIndex(seq)), valueSizeBytes);
     }
 
     /**
@@ -43,6 +77,7 @@ public final class GatewayClientOps {
             case DECREMENT -> client.decrementCounter(correlationId, cacheId, key, KeyOpSchedule.COUNTER_DELTA, 0L);
             case COUNTER_SET -> client.setCounter(correlationId, cacheId, key, KeyOpSchedule.counterValue(seq), 0L);
             case COUNTER_REMOVE -> client.removeCounterEntry(correlationId, cacheId, key);
+            case BULK -> throw new IllegalStateException("A bulk request spans caches; use the cache-naming overload");
         };
     }
 }

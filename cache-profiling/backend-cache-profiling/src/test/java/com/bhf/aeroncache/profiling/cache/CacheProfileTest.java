@@ -116,7 +116,7 @@ class CacheProfileTest {
 
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
             var scheduled = switch (scenario.workload()) {
-                case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS -> true;
+                case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK -> true;
                 default -> false;
             };
             if (scheduled) {
