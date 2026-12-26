@@ -8,6 +8,7 @@ import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
+import com.bhf.aeroncache.profiling.ProfileScenario;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -42,17 +44,11 @@ class AeronGatewayProfileTest {
 
     @Test
     void profileAeronGateway() throws Exception {
-        var durationSeconds = ProfileProps.longProp("profile.durationSeconds", 120);
-        var warmupSeconds = ProfileProps.longProp("profile.warmupSeconds", 30);
-        var backendName = ProfileProps.str("profile.backend", "clustered");
+        var scenario = ProfileScenario.read("aeron");
+        var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var gatewayHeap = ProfileProps.str("profile.gatewayMaxHeap", "1g");
-        var cacheCount = ProfileProps.intProp("profile.cacheCount", 8);
-        var keySpace = ProfileProps.intProp("profile.keySpace", 256);
-        var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
-        var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
-        var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
         // How many independent binary clients drive the load. They share the gateway's request/response endpoints
         // (Aeron control-mode=response) but each has its own publication, response subscription and agent thread.
         // The aggregate request rate above is split across them (not multiplied), so this isolates the cost of
@@ -80,7 +76,7 @@ class AeronGatewayProfileTest {
             var gatewayEnv = new HashMap<>(backend.gatewayEnv());
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
-            gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            gatewayEnv.put("NEAR_CACHE_ENABLED", scenario.nearCacheEnv());
             // Pin the ingress endpoints so the binary load driver (localhost:7075 / localhost:7076) and the
             // gateway agree regardless of the runner's hostname resolution.
             gatewayEnv.put("GATEWAY_REQUEST_ENDPOINT", "0.0.0.0:7075");
@@ -89,18 +85,19 @@ class AeronGatewayProfileTest {
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS, clientCount);
-            driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS);
-            log.info("Driving aeron load with {} client(s)", clientCount);
+            driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS);
+            log.info("Driving aeron {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
+                    scenario.nearCache());
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
-            driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
 
-            new ProfileReport("aeron-gateway", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    java.util.Map.of("clientCount", clientCount))
+            new ProfileReport("aeron-gateway", backendName, scenario.warmupSeconds(), scenario.durationSeconds(),
+                    gateway.pid(), jfr.toString(), scenario.params(Map.of("clientCount", clientCount)))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);
@@ -110,6 +107,14 @@ class AeronGatewayProfileTest {
             CloseHelper.quietClose(backend);
             // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown); closing it here races
             // still-live Aeron client conductors, whose default error handler calls System.exit(255).
+        }
+    }
+
+    private static void drive(AeronGatewayLoadDriver driver, ProfileScenario scenario, long seconds) {
+        switch (scenario.workload()) {
+            case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
+                    scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
+            default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }
     }
 }

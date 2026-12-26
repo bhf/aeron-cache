@@ -1,0 +1,183 @@
+name: Operation Profiling
+run-name: "Operation Profiling: ${{ inputs.workloads }} on ${{ inputs.targets }} (${{ inputs.backends }}, near cache ${{ inputs.nearCache }})"
+
+# Manually triggered CPU + allocation profiling of every operation family, at the gateway and the backend cache
+# layers. Sweeps targets x backends x workload presets x near cache. Each cell runs on its own runner via the
+# reusable profiling-run.yml and profiles ONE process in isolation (the gateway under test, or for the 'cache'
+# target the backend cache itself), producing one combined cpu+alloc JFR plus a summary.json that records every
+# scenario dimension (target, backend, workload, nearCache, cacheCount, keySpace, valueSizeBytes, rate, ...).
+#
+# Which target implements which preset lives in
+# cache-profiling/profiling-common/src/main/resources/operation-profiling/targets.json. The plan job reads it and
+# drops unsupported target x workload pairs before fanning out, so no runner is spent on a cell that cannot run.
+# The near cache only applies to gateways; the 'cache' target always runs with it off.
+#
+# The Gateway / Cache Profiling workflows stay as fixed-scenario baselines; this one is where scenarios vary.
+# Deliberately NOT part of push/PR CI - it runs only on demand.
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'JSON array of targets: cache, http, aeron, bidi-ws, streaming-ws, sse'
+        type: string
+        default: '["cache", "http", "aeron", "bidi-ws", "streaming-ws", "sse"]'
+      backends:
+        description: 'JSON array of backends: clustered, ephemeral'
+        type: string
+        default: '["clustered", "ephemeral"]'
+      workloads:
+        description: 'JSON array of workload presets (see targets.json for which target supports which)'
+        type: string
+        default: '["KV_POINT", "STREAM_FANOUT"]'
+      nearCache:
+        description: 'Gateway near cache: on, off, or both (adds a matrix dimension). Ignored for the cache target.'
+        type: choice
+        options:
+          - 'on'
+          - 'off'
+          - both
+        default: 'on'
+      durationSeconds:
+        description: 'Steady-state capture duration (seconds)'
+        type: string
+        default: '120'
+      warmupSeconds:
+        description: 'Warm-up duration before the capture starts (seconds)'
+        type: string
+        default: '30'
+      cacheCount:
+        description: 'Caches created and driven'
+        type: string
+        default: '8'
+      keySpace:
+        description: 'Distinct keys per cache (raise for large-state runs)'
+        type: string
+        default: '256'
+      valueSizeBytes:
+        description: 'Value payload size in bytes (0 = tiny single-field value)'
+        type: string
+        default: '0'
+      mutationsPerSecond:
+        description: 'Target aggregate request rate (0 = unbounded)'
+        type: string
+        default: '2000'
+      readRatio:
+        description: 'Fraction of requests that are reads, for presets that mix reads and writes (0.0-1.0)'
+        type: string
+        default: '0.5'
+      fanoutMode:
+        description: 'Subscription mode for STREAM_FANOUT on the cache target (gateways fan out PATCH)'
+        type: choice
+        options:
+          - PATCH
+          - FULL
+        default: PATCH
+      allocInterval:
+        description: 'Allocation sampling interval (e.g. 512k)'
+        type: string
+        default: '512k'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: cache-profiling/profiling-common/src/main/resources/operation-profiling
+          sparse-checkout-cone-mode: false
+
+      - name: Plan cells
+        id: plan
+        env:
+          TARGETS: ${{ inputs.targets }}
+          BACKENDS: ${{ inputs.backends }}
+          WORKLOADS: ${{ inputs.workloads }}
+          NEAR_CACHE: ${{ inputs.nearCache }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          spec = json.load(open("cache-profiling/profiling-common/src/main/resources/operation-profiling/targets.json"))["targets"]
+
+          def parse(name):
+              try:
+                  value = json.loads(os.environ[name])
+              except json.JSONDecodeError as e:
+                  sys.exit(f"{name.lower()} is not a JSON array: {e}")
+              if not isinstance(value, list) or not value:
+                  sys.exit(f"{name.lower()} must be a non-empty JSON array")
+              return value
+
+          targets, backends, workloads = parse("TARGETS"), parse("BACKENDS"), [w.upper() for w in parse("WORKLOADS")]
+          near_values = {"on": [True], "off": [False], "both": [True, False]}[os.environ["NEAR_CACHE"]]
+
+          unknown = [t for t in targets if t not in spec]
+          if unknown:
+              sys.exit(f"unknown targets {unknown}; expected some of {sorted(spec)}")
+          bad_backends = [b for b in backends if b not in ("clustered", "ephemeral")]
+          if bad_backends:
+              sys.exit(f"unknown backends {bad_backends}; expected clustered and/or ephemeral")
+
+          cells, skipped = [], []
+          for target in targets:
+              s = spec[target]
+              for workload in workloads:
+                  if workload not in s["workloads"]:
+                      skipped.append(f"{target} x {workload}")
+                      continue
+                  for backend in backends:
+                      for near in (near_values if s["nearCache"] else [False]):
+                          near_label = "on" if near else "off"
+                          cells.append({
+                              "target": target,
+                              "module": s["module"],
+                              "backend": backend,
+                              "workload": workload,
+                              "nearCache": str(near).lower(),
+                              "label": f"{target} {workload} {backend} near-{near_label}",
+                              "artifact": f"opprofile-{target}-{backend}-{workload}-near-{near_label}",
+                          })
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Operation Profiling plan: {len(cells)} cell(s)\n\n")
+              summary.write("| target | workload | backend | near cache |\n|---|---|---|---|\n")
+              for c in cells:
+                  summary.write(f"| {c['target']} | {c['workload']} | {c['backend']} | {c['nearCache']} |\n")
+              if skipped:
+                  summary.write("\nSkipped (target does not implement the preset): " + ", ".join(skipped) + "\n")
+
+          if not cells:
+              sys.exit("no runnable cells: every target x workload pair was unsupported (see targets.json)")
+          if len(cells) > 256:
+              sys.exit(f"{len(cells)} cells exceeds the 256-job matrix limit; narrow targets, workloads or backends")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("matrix=" + json.dumps({"include": cells}) + "\n")
+          print(f"{len(cells)} cell(s) planned; {len(skipped)} unsupported pair(s) skipped")
+          PY
+
+  profile:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/profiling-run.yml
+    with:
+      module: ${{ matrix.module }}
+      label: Profile ${{ matrix.label }}
+      artifactName: ${{ matrix.artifact }}
+      gradleArgs: >-
+        -Pprofile.backend=${{ matrix.backend }}
+        -Pprofile.workload=${{ matrix.workload }}
+        -Pprofile.nearCache=${{ matrix.nearCache }}
+        -Pprofile.durationSeconds=${{ inputs.durationSeconds }}
+        -Pprofile.warmupSeconds=${{ inputs.warmupSeconds }}
+        -Pprofile.cacheCount=${{ inputs.cacheCount }}
+        -Pprofile.keySpace=${{ inputs.keySpace }}
+        -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
+        -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
+        -Pprofile.readRatio=${{ inputs.readRatio }}
+        -Pprofile.subscriptionMode=${{ inputs.fanoutMode }}
+        -Pprofile.allocInterval=${{ inputs.allocInterval }}

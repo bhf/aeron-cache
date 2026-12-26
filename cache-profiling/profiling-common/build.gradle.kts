@@ -14,6 +14,8 @@ dependencies {
     api(libs.aeron)
     api(libs.log4j.api)
     api(libs.log4j.core)
+    // ProfileScenario reads the operation-profiling/targets.json support table.
+    implementation(libs.jackson.core)
 
     api(project(":cache-common"))
     api(project(":cache-cluster"))

@@ -1,0 +1,94 @@
+name: Profiling Run
+
+# Reusable: one isolated CPU + allocation profiling run of one :cache-profiling module on its own runner (so
+# concurrent cells cannot contend for cores and the CPU profiles stay honest). Holds the steps every profiling
+# workflow shares - JDK, async-profiler, kernel perf access, the Gradle run and the artifact upload - so the
+# callers (Gateway / Cache / Snapshot / Operation Profiling) only decide what to run and with which knobs.
+#
+# Callers pass the -Pprofile.* knobs in gradleArgs; this workflow always adds -Pprofile.asprof and
+# -Pprofile.asprofLib (the attach binary and the startup-agent library), so callers never reference runner paths.
+# The uploaded artifact holds build/reports/profiling/ (the JFR + summary.json) and build/reports/tests/.
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: 'Profiling module under :cache-profiling (e.g. http-gateway-profiling)'
+        type: string
+        required: true
+      gradleArgs:
+        description: 'The -Pprofile.* arguments for the run'
+        type: string
+        required: true
+      artifactName:
+        description: 'Name of the uploaded artifact'
+        type: string
+        required: true
+      label:
+        description: 'Human-readable label for the run step'
+        type: string
+        default: 'Profile'
+      timeoutMinutes:
+        description: 'Job timeout'
+        type: number
+        default: 30
+
+env:
+  # 4.x is required for JDK 25: async-profiler 3.0 SIGSEGVs the target JVM on attach under JDK 25.
+  ASYNC_PROFILER_VERSION: '4.6'
+
+jobs:
+  profile:
+    name: ${{ inputs.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeoutMinutes }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Install async-profiler
+        run: |
+          set -euo pipefail
+          dir="async-profiler-${ASYNC_PROFILER_VERSION}-linux-x64"
+          curl -fsSL -o async-profiler.tar.gz \
+            "https://github.com/async-profiler/async-profiler/releases/download/v${ASYNC_PROFILER_VERSION}/${dir}.tar.gz"
+          tar xzf async-profiler.tar.gz
+          echo "ASPROF=$PWD/${dir}/bin/asprof" >> "$GITHUB_ENV"
+          # Startup -agentpath profiling (e.g. snapshot LOAD) attaches the shared library, not the asprof binary.
+          echo "ASPROF_LIB=$PWD/${dir}/lib/libasyncProfiler.so" >> "$GITHUB_ENV"
+
+      - name: Enable profiling kernel access
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=1
+          sudo sysctl -w kernel.kptr_restrict=0
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+
+      - name: ${{ inputs.label }}
+        env:
+          MODULE: ${{ inputs.module }}
+          GRADLE_ARGS: ${{ inputs.gradleArgs }}
+        run: |
+          set -euo pipefail
+          # Word-split the knobs deliberately: each is a single -Pname=value token without spaces.
+          # shellcheck disable=SC2086
+          ./gradlew ":cache-profiling:${MODULE}:test" \
+            -PskipIntegrationTests=false \
+            ${GRADLE_ARGS} \
+            "-Pprofile.asprof=${ASPROF}" \
+            "-Pprofile.asprofLib=${ASPROF_LIB}"
+
+      - name: Upload profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifactName }}
+          path: |
+            cache-profiling/${{ inputs.module }}/build/reports/profiling/
+            cache-profiling/${{ inputs.module }}/build/reports/tests/
+          if-no-files-found: warn

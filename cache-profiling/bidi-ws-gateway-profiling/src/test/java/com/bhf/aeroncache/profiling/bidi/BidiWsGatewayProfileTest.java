@@ -8,6 +8,8 @@ import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
+import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.Workload;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -38,16 +41,11 @@ class BidiWsGatewayProfileTest {
 
     @Test
     void profileBidiWsGateway() throws Exception {
-        var durationSeconds = ProfileProps.longProp("profile.durationSeconds", 120);
-        var warmupSeconds = ProfileProps.longProp("profile.warmupSeconds", 30);
-        var backendName = ProfileProps.str("profile.backend", "clustered");
+        var scenario = ProfileScenario.read("bidi-ws");
+        var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var gatewayHeap = ProfileProps.str("profile.gatewayMaxHeap", "1g");
-        var cacheCount = ProfileProps.intProp("profile.cacheCount", 8);
-        var keySpace = ProfileProps.intProp("profile.keySpace", 256);
-        var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
-        var mutationsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
         // How many independent bidi websocket clients drive the load. Each subscribes to every cache and shares
         // the write load, so the aggregate write rate above is split across them (not multiplied) while every
         // write fans out to all N connections. Default 1 keeps the historical single-client behaviour.
@@ -78,7 +76,7 @@ class BidiWsGatewayProfileTest {
             var gatewayEnv = new HashMap<>(backend.gatewayEnv());
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
-            gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            gatewayEnv.put("NEAR_CACHE_ENABLED", scenario.nearCacheEnv());
             // Select the gateway's bidi JSON codec (jackson | dsljson) for the allocation A/B.
             gatewayEnv.put("BIDI_JSON_IMPL", bidiJsonImpl);
             log.info("Profiling bidi-ws gateway with BIDI_JSON_IMPL={}", bidiJsonImpl);
@@ -87,20 +85,23 @@ class BidiWsGatewayProfileTest {
 
             driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(cacheCount);
-            log.info("Driving bidi-ws load with {} client(s)", clientCount);
+            driver.setupCaches(scenario.cacheCount());
+            log.info("Driving bidi-ws {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
+                    scenario.nearCache());
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            long warmupWrites = driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long warmupWrites = drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
-            long captureWrites = driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long captureWrites = drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
 
-            driver.assertFanOutHealthy(warmupWrites + captureWrites);
+            if (scenario.workload() == Workload.STREAM_FANOUT) {
+                driver.assertFanOutHealthy(warmupWrites + captureWrites);
+            }
 
-            new ProfileReport("bidi-ws", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    java.util.Map.of("bidiJsonImpl", bidiJsonImpl, "clientCount", clientCount))
+            new ProfileReport("bidi-ws", backendName, scenario.warmupSeconds(), scenario.durationSeconds(), gateway.pid(),
+                    jfr.toString(), scenario.params(Map.of("bidiJsonImpl", bidiJsonImpl, "clientCount", clientCount)))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);
@@ -111,5 +112,14 @@ class BidiWsGatewayProfileTest {
             // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown); closing it here races
             // still-live Aeron client conductors, whose default error handler calls System.exit(255).
         }
+    }
+
+    /** Drive one window of the scenario's workload; returns the writes issued. */
+    private static long drive(BidiLoadDriver driver, ProfileScenario scenario, long seconds) {
+        return switch (scenario.workload()) {
+            case STREAM_FANOUT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
+                    scenario.valueSizeBytes(), scenario.ratePerSecond());
+            default -> throw new IllegalStateException("No bidi-ws driver for workload " + scenario.workload());
+        };
     }
 }

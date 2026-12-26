@@ -51,25 +51,6 @@ tasks.test {
     // Make the orchestrator's own run progress (gateway launch, warm-up, throughput) visible on the console.
     systemProperty("log4j2.configurationFile", "log4j2.xml")
 
-    // Run parameters overridable via -Pprofile.* so the manually triggered workflow can set the capture at
-    // dispatch time. Blank values are ignored so the test's defaults apply.
-    fun profileProp(name: String) = (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
-    listOf(
-        "profile.durationSeconds",
-        "profile.warmupSeconds",
-        "profile.backend",
-        "profile.asprof",
-        "profile.allocInterval",
-        "profile.gatewayMaxHeap",
-        "profile.cacheCount",
-        "profile.keySpace",
-        "profile.valueSizeBytes",
-        "profile.mutationsPerSecond",
-        "profile.readRatio",
-        "profile.clientCount",
-        "aeron.cache.term.length"
-    ).forEach { prop -> profileProp(prop)?.let { systemProperty(prop, it) } }
-
     failOnNoDiscoveredTests = true
     testLogging {
         events("passed", "skipped", "failed")

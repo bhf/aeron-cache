@@ -1,0 +1,41 @@
+{
+  "_comment": "Which workload presets each profiling target implements. Single source of truth for both the Operation Profiling workflow's plan job (which drops unsupported target x workload pairs before fanning out) and ProfileScenario (which rejects an unsupported preset at run time). 'module' is the :cache-profiling:<module> Gradle project; 'nearCache' says whether the target has a gateway near cache to toggle (the backend cache itself does not).",
+  "targets": {
+    "cache": {
+      "module": "backend-cache-profiling",
+      "nearCache": false,
+      "defaultWorkload": "KV_POINT",
+      "workloads": ["KV_POINT", "STREAM_FANOUT"]
+    },
+    "http": {
+      "module": "http-gateway-profiling",
+      "nearCache": true,
+      "defaultWorkload": "KV_POINT",
+      "workloads": ["KV_POINT"]
+    },
+    "aeron": {
+      "module": "aeron-gateway-profiling",
+      "nearCache": true,
+      "defaultWorkload": "KV_POINT",
+      "workloads": ["KV_POINT"]
+    },
+    "bidi-ws": {
+      "module": "bidi-ws-gateway-profiling",
+      "nearCache": true,
+      "defaultWorkload": "STREAM_FANOUT",
+      "workloads": ["STREAM_FANOUT"]
+    },
+    "streaming-ws": {
+      "module": "streaming-ws-gateway-profiling",
+      "nearCache": true,
+      "defaultWorkload": "STREAM_FANOUT",
+      "workloads": ["STREAM_FANOUT"]
+    },
+    "sse": {
+      "module": "sse-gateway-profiling",
+      "nearCache": true,
+      "defaultWorkload": "STREAM_FANOUT",
+      "workloads": ["STREAM_FANOUT"]
+    }
+  }
+}
