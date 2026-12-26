@@ -139,10 +139,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     private final HydratingPublicationConsumer responseConsumer = new HydratingPublicationConsumer() {
         @Override
         public void accept(MutableDirectBuffer mutableDirectBuffer) {
+            // sendMessage already idles while the offer is back-pressured; idling after a successful send
+            // would park the service once per frame of every batched response.
             sendMessage(responseSession, mutableDirectBuffer, this.getLength());
-            if (idleStrategy != null) {
-                idleStrategy.idle();
-            }
         }
     };
 
