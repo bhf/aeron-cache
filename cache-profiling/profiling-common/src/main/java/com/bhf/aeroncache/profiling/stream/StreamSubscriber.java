@@ -10,6 +10,16 @@ public interface StreamSubscriber extends AutoCloseable {
     /** Number of stream updates received so far on this subscription. */
     long updateCount();
 
+    /**
+     * Wait up to {@code timeoutMillis} for the subscription to be acknowledged or to fail. Subscriptions opened
+     * without an answer callback are treated as answered.
+     *
+     * @return whether it was answered in time.
+     */
+    default boolean awaitAnswer(long timeoutMillis) {
+        return true;
+    }
+
     @Override
     void close();
 }

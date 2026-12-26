@@ -114,20 +114,35 @@ public abstract class AbstractStreamingGatewayProfileTest {
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             subscribers = newSubscriberFactory("localhost", gatewayPort());
-            for (int i = 0; i < cacheCount; i++) {
-                for (int s = 0; s < subscribersPerCache; s++) {
-                    opened.add(counters ? subscribers.subscribeCounters(cacheId(i)) : subscribers.subscribePatch(cacheId(i)));
+            if (scenario.workload().churnsSubscriptions()) {
+                // The subscriptions are the workload: they are opened and closed by the churn, not held open.
+                churn = new SubscriptionChurn(subscribers, mutation, scenario, AbstractStreamingGatewayProfileTest::cacheId);
+            } else {
+                for (int i = 0; i < cacheCount; i++) {
+                    for (int s = 0; s < subscribersPerCache; s++) {
+                        opened.add(counters ? subscribers.subscribeCounters(cacheId(i)) : subscribers.subscribePatch(cacheId(i)));
+                    }
                 }
+                log.info("Opened {} {} subscriptions ({} caches x {} subscribers/cache)",
+                        opened.size(), gatewayName(), cacheCount, subscribersPerCache);
             }
-            log.info("Opened {} {} subscriptions ({} caches x {} subscribers/cache)",
-                    opened.size(), gatewayName(), cacheCount, subscribersPerCache);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
             long warmupWrites = drive(mutation, scenario, scenario.warmupSeconds());
 
+            if (churn != null) {
+                churn.tally().start();
+            }
             profiler.start(gateway.pid(), jfr);
             long captureWrites = drive(mutation, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
+            if (churn != null) {
+                churn.tally().stop();
+                churn.drain();
+                if (scenario.expectsAllSuccess()) {
+                    churn.tally().assertHealthy(gatewayName() + " " + scenario.workload(), "SUCCESS");
+                }
+            }
 
             long updates = opened.stream().mapToLong(StreamSubscriber::updateCount).sum();
             log.info("{} capture complete: {} stream updates received across {} subscriptions",
@@ -168,6 +183,9 @@ public abstract class AbstractStreamingGatewayProfileTest {
     /** Counter-lifecycle position, carried across warm-up and capture so the lifecycle never restarts mid-wave. */
     private long counterSeq;
 
+    /** Drives the subscription presets; {@code null} for the others. */
+    private SubscriptionChurn churn;
+
     /** Drive one window of the scenario's workload through the mutation gateway; returns the writes issued. */
     private long drive(MutationGateway mutation, ProfileScenario scenario, long seconds) {
         return switch (scenario.workload()) {
@@ -182,6 +200,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
                 log.info("Drove {} counter operations in {}s ({}/s target)", issued, seconds, scenario.ratePerSecond());
                 yield issued;
             }
+            case SUB_SNAPSHOT, SUB_CHURN -> churn.drive(seconds, scenario);
             case STREAM_FANOUT -> driveWrites(mutation, seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
             default -> throw new IllegalStateException("No streaming driver for workload " + scenario.workload());

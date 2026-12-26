@@ -29,13 +29,13 @@
       "module": "streaming-ws-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "STREAM_FANOUT",
-      "workloads": ["STREAM_FANOUT", "COUNTERS"]
+      "workloads": ["STREAM_FANOUT", "COUNTERS", "SUB_SNAPSHOT", "SUB_CHURN"]
     },
     "sse": {
       "module": "sse-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "STREAM_FANOUT",
-      "workloads": ["STREAM_FANOUT", "COUNTERS"]
+      "workloads": ["STREAM_FANOUT", "COUNTERS", "SUB_SNAPSHOT", "SUB_CHURN"]
     }
   }
 }
