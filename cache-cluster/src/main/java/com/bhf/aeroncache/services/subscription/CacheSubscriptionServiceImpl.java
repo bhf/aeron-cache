@@ -128,6 +128,7 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     }
 
     void sendMessage(final ClientSession session, MutableDirectBuffer msgBuffer, int len) {
+        idleStrategy.reset();
         while (session.offer(msgBuffer, 0, len) < 0) {
             idleStrategy.idle();
         }

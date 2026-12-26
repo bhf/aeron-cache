@@ -196,10 +196,6 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
             ++entriesSnapshotted;
             var value = allEntries.get(key);
             offerCacheEntry(snapshotPublication, key, value, cluster);
-
-            if (entriesSnapshotted % 100 == 0) {
-                cluster.idleStrategy().idle();
-            }
         }
 
         log.info("Snapshot for cache {} sent successfully with {} entries", cacheId, entriesSnapshotted);
@@ -221,6 +217,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
     }
 
     private void offerRecord(ExclusivePublication snapshotPublication, int length, Cluster cluster) {
+        cluster.idleStrategy().reset();
         while (snapshotPublication.offer(buffer, 0, length) < 0) {
             cluster.idleStrategy().idle();
         }

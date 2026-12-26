@@ -82,12 +82,7 @@ public class ReusableBytesTimersCodec implements CacheTimersCodec<ReusableBytes,
             }
 
             PendingRemove<ReusableBytes, ReusableBytes> pendingRemove = new PendingRemove<>(timerCorrelationId, cacheId, key, deadline);
-
             pendingRemoves.put(timerCorrelationId, pendingRemove);
-
-            if (i % 100 == 0) {
-                cluster.idleStrategy().idle();
-            }
         }
     }
 }

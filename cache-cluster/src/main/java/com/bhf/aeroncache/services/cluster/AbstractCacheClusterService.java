@@ -1974,6 +1974,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      */
     void sendMessage(final ClientSession session, MutableDirectBuffer msgBuffer, int len) {
         long offered = 0;
+        idleStrategy.reset();
         while (session!=null && (offered = session.offer(msgBuffer, 0, len)) < 0) {
             publicationFailureHandler.handleOfferFailure(offered);
             idleStrategy.idle();

@@ -67,6 +67,7 @@ public class MapCacheManager<I extends Reusable, K extends Reusable, V extends R
 
     private void offerManagerEnd(ExclusivePublication snapshotPublication, Cluster cluster) {
         endMarkerBuffer.putInt(0, SnapshotRecords.MANAGER_END);
+        cluster.idleStrategy().reset();
         while (snapshotPublication.offer(endMarkerBuffer, 0, SnapshotRecords.TYPE_LENGTH) < 0) {
             cluster.idleStrategy().idle();
         }
