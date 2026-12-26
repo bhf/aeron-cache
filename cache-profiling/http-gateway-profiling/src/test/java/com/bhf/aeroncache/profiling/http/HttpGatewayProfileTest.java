@@ -95,6 +95,7 @@ class HttpGatewayProfileTest {
             drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
             driver.tally().stop();
+            driver.drainSchedule();
             if (scenario.expectsAllSuccess()) {
                 driver.tally().assertHealthy("http " + scenario.workload(), "200");
             }

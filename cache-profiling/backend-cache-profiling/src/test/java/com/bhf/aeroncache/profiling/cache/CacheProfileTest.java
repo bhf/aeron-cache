@@ -135,6 +135,7 @@ class CacheProfileTest {
             profiler.stop(cache.pid());
             if (scheduled) {
                 driver.tally().stop();
+                driver.drainSchedule();
                 if (scenario.expectsAllSuccess()) {
                     driver.tally().assertHealthy("cache " + scenario.workload(), "SUCCESS");
                 }

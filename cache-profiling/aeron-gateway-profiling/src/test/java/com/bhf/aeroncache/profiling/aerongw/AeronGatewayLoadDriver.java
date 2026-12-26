@@ -6,6 +6,7 @@ import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.load.InFlightWindow;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.gateway.MutationGateway;
 import com.bhf.aeroncache.profiling.load.GatewayClientOps;
@@ -55,6 +56,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
     private final ResponseTally tally = new ResponseTally();
+    private InFlightWindow window;
 
     private Aeron aeron;
     private GatewayClient[] clients;
@@ -173,13 +175,29 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     private long scheduleSeq;
 
     /**
+     * After a scheduled capture, wait until every scheduled request has been answered so the target is idle
+     * before teardown.
+     */
+    void drainSchedule() {
+        if (window != null) {
+            window.drain();
+        }
+    }
+
+    /**
      * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
      * the clients, recording every response status into {@link #tally()}. Returns the number of requests issued.
      */
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
+        // One window for the driver's lifetime (seed, warm-up and capture alike), so its outstanding count stays
+        // exact across calls and a drain really leaves nothing queued.
+        if (window == null) {
+            window = new InFlightWindow(scenario.workload() + " schedule", completed::get);
+        }
         java.util.function.LongConsumer issue = seq -> {
+            window.acquire();
             var client = clients[(int) (seq % clients.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
@@ -198,6 +216,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
+        window.logThrottling();
         log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} responses observed", issued,
                 scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
                 completed.get() - completedAtStart);
@@ -295,6 +314,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onError(String correlationId, OperationStatus status, String message) {
+            completed.incrementAndGet();
             tally.record(status == null ? "ERROR" : "ERROR:" + status);
         }
     }

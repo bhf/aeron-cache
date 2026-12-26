@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.http;
 
+import com.bhf.aeroncache.profiling.load.InFlightWindow;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.profiling.load.PacedLoop;
@@ -18,6 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -42,6 +44,7 @@ final class HttpLoadDriver implements AutoCloseable {
     private final AtomicLong completed = new AtomicLong();
     private final AtomicLong errors = new AtomicLong();
     private final ResponseTally tally = new ResponseTally();
+    private InFlightWindow window;
 
     // One independent client per driving connection. Each has its own dispatcher and connection pool, so the
     // gateway sees clientCount distinct client connection sets rather than one. Warm-up and cache creation use
@@ -62,7 +65,10 @@ final class HttpLoadDriver implements AutoCloseable {
             var dispatcher = new Dispatcher();
             dispatcher.setMaxRequests(512);
             dispatcher.setMaxRequestsPerHost(512);
-            this.clients[i] = new OkHttpClient.Builder().dispatcher(dispatcher).build();
+            // A slow operation queues up to an in-flight window of requests; time it out generously so a deep but
+            // bounded backlog reads as slow, not failed.
+            this.clients[i] = new OkHttpClient.Builder().dispatcher(dispatcher)
+                    .readTimeout(Duration.ofSeconds(120)).build();
         }
         this.base = baseUrl + "/api/v1/cache/";
         this.countersBase = baseUrl + "/api/v1/counters/";
@@ -153,6 +159,16 @@ final class HttpLoadDriver implements AutoCloseable {
     private long scheduleSeq;
 
     /**
+     * After a scheduled capture, wait until every scheduled request has been answered so the target is idle
+     * before teardown.
+     */
+    void drainSchedule() {
+        if (window != null) {
+            window.drain();
+        }
+    }
+
+    /**
      * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
      * the clients, recording every response's HTTP status code into {@link #tally()}. Timed adds use the
      * {@code /cache/timed/{cacheId}} route; cancels use {@code /cache/{cacheId}/{key}/cancel-removal}. Returns the
@@ -162,7 +178,13 @@ final class HttpLoadDriver implements AutoCloseable {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
         var errorsAtStart = errors.get();
+        // One window for the driver's lifetime (seed, warm-up and capture alike), so its outstanding count stays
+        // exact across calls and a drain really leaves nothing queued.
+        if (window == null) {
+            window = new InFlightWindow(scenario.workload() + " schedule", () -> completed.get() + errors.get());
+        }
         java.util.function.LongConsumer issue = seq -> {
+            window.acquire();
             var client = clients[(int) (seq % clients.length)];
             enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()));
         };
@@ -179,6 +201,7 @@ final class HttpLoadDriver implements AutoCloseable {
         var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
+        window.logThrottling();
         log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} completed, {} errors", issued,
                 scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
                 completed.get() - completedAtStart, errors.get() - errorsAtStart);

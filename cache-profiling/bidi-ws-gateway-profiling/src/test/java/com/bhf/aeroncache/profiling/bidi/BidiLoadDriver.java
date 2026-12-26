@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.bidi;
 
+import com.bhf.aeroncache.profiling.load.InFlightWindow;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.profiling.load.PacedLoop;
@@ -50,8 +51,12 @@ final class BidiLoadDriver implements AutoCloseable {
     private static final long MAX_QUEUED_BYTES = 8L * 1024 * 1024;
 
     private final ResponseTally tally = new ResponseTally();
+    private InFlightWindow window;
     /** Every command response received across all connections, for the seed barrier. */
     private final AtomicLong commandResponses = new AtomicLong();
+    // Answers to scheduled commands only (correlation ids "s<seq>"), so setup and warm-up replies arriving late
+    // cannot make the in-flight window under-count what is still queued.
+    private final AtomicLong scheduleAnswers = new AtomicLong();
 
     private Connection[] connections;
 
@@ -63,7 +68,7 @@ final class BidiLoadDriver implements AutoCloseable {
         var count = Math.max(1, clientCount);
         connections = new Connection[count];
         for (int i = 0; i < count; i++) {
-            connections[i] = new Connection(uri, i, tally, commandResponses);
+            connections[i] = new Connection(uri, i, tally, commandResponses, scheduleAnswers);
         }
         return this;
     }
@@ -157,13 +162,29 @@ final class BidiLoadDriver implements AutoCloseable {
     private long scheduleSeq;
 
     /**
+     * After a scheduled capture, wait until every scheduled request has been answered so the target is idle
+     * before teardown.
+     */
+    void drainSchedule() {
+        if (window != null) {
+            window.drain();
+        }
+    }
+
+    /**
      * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
      * the connections, recording every command response's status into {@link #tally()}. Returns the number of
      * commands issued.
      */
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
+        // One window for the driver's lifetime (seed, warm-up and capture alike), so its outstanding count stays
+        // exact across calls and a drain really leaves nothing queued.
+        if (window == null) {
+            window = new InFlightWindow(scenario.workload() + " schedule", scheduleAnswers::get);
+        }
         java.util.function.LongConsumer issue = seq -> {
+            window.acquire();
             var connection = connections[(int) (seq % connections.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var key = schedule.key(seq);
@@ -217,6 +238,7 @@ final class BidiLoadDriver implements AutoCloseable {
         var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
+        window.logThrottling();
         log.info("Issued {} {} commands in {}s ({}/s target) across {} connections", issued, scenario.workload(),
                 seconds, scenario.ratePerSecond(), connections.length);
         return issued;
@@ -280,6 +302,7 @@ final class BidiLoadDriver implements AutoCloseable {
         private final AtomicLong streamUpdates = new AtomicLong();
         private final ResponseTally tally;
         private final AtomicLong responsesSeen;
+        private final AtomicLong scheduleAnswers;
         private volatile boolean capturing;
         private volatile boolean failed;
 
@@ -287,10 +310,11 @@ final class BidiLoadDriver implements AutoCloseable {
         private final OkHttpClient client;
         private final WebSocket webSocket;
 
-        private Connection(String uri, int index, ResponseTally tally, AtomicLong responsesSeen) {
+        private Connection(String uri, int index, ResponseTally tally, AtomicLong responsesSeen, AtomicLong scheduleAnswers) {
             this.index = index;
             this.tally = tally;
             this.responsesSeen = responsesSeen;
+            this.scheduleAnswers = scheduleAnswers;
             this.client = new OkHttpClient.Builder()
                     .pingInterval(30, TimeUnit.SECONDS)
                     .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -408,7 +432,7 @@ final class BidiLoadDriver implements AutoCloseable {
             switch (node.path("type").asText("")) {
                 case BidiServerMessage.STREAM_UPDATE -> streamUpdates.incrementAndGet();
                 case BidiServerMessage.COMMAND_RESPONSE -> {
-                    responsesSeen.incrementAndGet();
+                    answered(node);
                     tally.record(node.path("status").asText("UNKNOWN"));
                     if (capturing) {
                         var corr = node.path("correlationId").asText(null);
@@ -420,17 +444,29 @@ final class BidiLoadDriver implements AutoCloseable {
                 case BidiServerMessage.ENTRIES, BidiServerMessage.STATS, BidiServerMessage.TIMERS -> {
                     // Batched reads answer once per request on the final batch.
                     if (node.path("endOfBatch").asBoolean(false)) {
-                        responsesSeen.incrementAndGet();
+                        answered(node);
                         tally.record(node.path("status").asText("UNKNOWN"));
                     }
                 }
+                case BidiServerMessage.ERROR -> {
+                    answered(node);
+                    tally.record("ERROR");
+                }
                 case BidiServerMessage.HASH -> {
-                    responsesSeen.incrementAndGet();
+                    answered(node);
                     tally.record(node.path("status").asText("UNKNOWN"));
                 }
                 default -> {
                     // subscribe acks, errors etc. are not needed by the load driver.
                 }
+            }
+        }
+
+        private void answered(JsonNode node) {
+            responsesSeen.incrementAndGet();
+            var corr = node.path("correlationId").asText("");
+            if (corr.length() > 1 && corr.charAt(0) == 's' && Character.isDigit(corr.charAt(1))) {
+                scheduleAnswers.incrementAndGet();
             }
         }
 

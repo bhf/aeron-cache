@@ -58,6 +58,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
     private final ResponseTally tally = new ResponseTally();
+    private InFlightWindow window;
 
     private Aeron aeron;
     private GatewayClient client;
@@ -284,6 +285,16 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     private long scheduleSeq;
 
     /**
+     * After a scheduled capture, wait until every scheduled request has been answered so the target is idle
+     * before teardown.
+     */
+    public void drainSchedule() {
+        if (window != null) {
+            window.drain();
+        }
+    }
+
+    /**
      * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, recording every
      * response status into {@link #tally()} so the caller can prove the operations succeeded. Returns the number
      * of requests issued.
@@ -291,7 +302,13 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     public long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
+        // One window for the driver's lifetime (seed, warm-up and capture alike), so its outstanding count stays
+        // exact across calls and a drain really leaves nothing queued.
+        if (window == null) {
+            window = new InFlightWindow(scenario.workload() + " schedule", completed::get);
+        }
         java.util.function.LongConsumer issue = seq -> {
+            window.acquire();
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
@@ -309,6 +326,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
+        window.logThrottling();
         log.info("Issued {} {} requests in {}s ({}/s target); {} responses observed", issued, scenario.workload(),
                 seconds, scenario.ratePerSecond(), completed.get() - completedAtStart);
         return issued;
@@ -504,6 +522,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onError(String correlationId, OperationStatus status, String message) {
+            completed.incrementAndGet();
             tally.record(status == null ? "ERROR" : "ERROR:" + status);
         }
     }

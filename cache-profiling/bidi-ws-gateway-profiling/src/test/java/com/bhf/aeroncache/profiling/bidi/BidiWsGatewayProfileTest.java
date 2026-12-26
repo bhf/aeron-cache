@@ -102,6 +102,7 @@ class BidiWsGatewayProfileTest {
             long captureWrites = drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
             driver.tally().stop();
+            driver.drainSchedule();
 
             if (scenario.workload() == Workload.STREAM_FANOUT) {
                 driver.assertFanOutHealthy(warmupWrites + captureWrites);
