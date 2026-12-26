@@ -23,7 +23,10 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li>{@link Workload#COUNTERS}: add a counter (initial value), increment, increment, decrement, set, remove.
  *       Counter operations target counter caches, which live in their own namespace, so drivers create counter
  *       caches under the usual cache ids for this preset.</li>
+ *   <li>{@link Workload#COUNTER_TTL}: as {@link Workload#TTL}, on counters.</li>
  * </ul>
+ * {@link Workload#COUNTER_POINT} seeds with one wave of counter adds (so increments and gets find their counter),
+ * then each operation is a random counter get or increment by {@code readRatio} over the same slot walk.
  * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
  * caches and keys independently.
  */
@@ -51,7 +54,15 @@ public final class KeyOpSchedule {
         /** Set a counter to {@link #counterValue}. */
         COUNTER_SET,
         /** Remove a counter. */
-        COUNTER_REMOVE;
+        COUNTER_REMOVE,
+        /** Read a counter. */
+        COUNTER_GET,
+        /** Counter add whose scheduled removal is cancelled by the following {@link #COUNTER_CANCEL_REMOVAL}. */
+        COUNTER_ADD_HELD,
+        /** Cancel the scheduled removal set up by {@link #COUNTER_ADD_HELD}. */
+        COUNTER_CANCEL_REMOVAL,
+        /** Counter add with the short TTL; its timer fires and removes the counter. */
+        COUNTER_ADD_EXPIRING;
 
         /** Whether this is an add (with or without a TTL). */
         public boolean isAdd() {
@@ -60,8 +71,16 @@ public final class KeyOpSchedule {
 
         /** Whether this operation targets a counter cache rather than a key-value cache. */
         public boolean isCounter() {
-            return this == COUNTER_ADD || this == INCREMENT || this == DECREMENT || this == COUNTER_SET
-                    || this == COUNTER_REMOVE;
+            return switch (this) {
+                case COUNTER_ADD, INCREMENT, DECREMENT, COUNTER_SET, COUNTER_REMOVE, COUNTER_GET, COUNTER_ADD_HELD,
+                     COUNTER_CANCEL_REMOVAL, COUNTER_ADD_EXPIRING -> true;
+                default -> false;
+            };
+        }
+
+        /** Whether this is a counter add (with or without a TTL). */
+        public boolean isCounterAdd() {
+            return this == COUNTER_ADD || this == COUNTER_ADD_HELD || this == COUNTER_ADD_EXPIRING;
         }
     }
 
@@ -75,6 +94,8 @@ public final class KeyOpSchedule {
     private static final Op[] TTL_LIFECYCLE = {Op.ADD_HELD, Op.CANCEL_REMOVAL, Op.ADD_EXPIRING};
     private static final Op[] COUNTERS_LIFECYCLE = {
             Op.COUNTER_ADD, Op.INCREMENT, Op.INCREMENT, Op.DECREMENT, Op.COUNTER_SET, Op.COUNTER_REMOVE};
+    private static final Op[] COUNTER_TTL_LIFECYCLE = {
+            Op.COUNTER_ADD_HELD, Op.COUNTER_CANCEL_REMOVAL, Op.COUNTER_ADD_EXPIRING};
 
     private final Workload workload;
     private final int cacheCount;
@@ -95,27 +116,43 @@ public final class KeyOpSchedule {
             case KV_WRITES -> KV_WRITES_LIFECYCLE;
             case TTL -> TTL_LIFECYCLE;
             case COUNTERS -> COUNTERS_LIFECYCLE;
-            case KV_POINT -> null;
+            case COUNTER_TTL -> COUNTER_TTL_LIFECYCLE;
+            case KV_POINT, COUNTER_POINT -> null;
             default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
         };
     }
 
     /** The operation to issue at sequence number {@code seq}. */
     public Op op(long seq) {
-        if (lifecycle == null) {
+        if (workload == Workload.KV_POINT) {
             return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.GET : Op.ADD;
+        }
+        if (workload == Workload.COUNTER_POINT) {
+            if (seq < slots) {
+                return Op.COUNTER_ADD;
+            }
+            return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.COUNTER_GET : Op.INCREMENT;
         }
         return lifecycle[(int) ((seq / slots) % lifecycle.length)];
     }
 
     /** Index of the cache the operation at {@code seq} targets. */
     public int cacheIndex(long seq) {
-        return lifecycle == null ? (int) (seq % cacheCount) : (int) ((seq % slots) % cacheCount);
+        return workload == Workload.KV_POINT ? (int) (seq % cacheCount) : (int) ((seq % slots) % cacheCount);
     }
 
     /** Key the operation at {@code seq} targets. */
     public String key(long seq) {
-        return "k" + (lifecycle == null ? seq % keySpace : (seq % slots) / cacheCount);
+        return "k" + (workload == Workload.KV_POINT ? seq % keySpace : (seq % slots) / cacheCount);
+    }
+
+    /**
+     * How many leading operations are a seed that must be issued before any other operation: for
+     * {@link Workload#COUNTER_POINT}, one counter add per slot, because a counter must exist before it can be
+     * incremented or read. Drivers issue the seed in full on their first drive call, whatever the window length.
+     */
+    public long seedOps() {
+        return workload == Workload.COUNTER_POINT ? slots : 0;
     }
 
     /** Number of (cache, key) slots a lifecycle wave covers: {@code cacheCount x keySpace}. */
@@ -147,8 +184,8 @@ public final class KeyOpSchedule {
     /** TTL (milliseconds) to send with an add; {@code 0} for no TTL. */
     public long ttlMillis(Op op) {
         return switch (op) {
-            case ADD_HELD -> HELD_TTL_MILLIS;
-            case ADD_EXPIRING -> expiringTtlMillis;
+            case ADD_HELD, COUNTER_ADD_HELD -> HELD_TTL_MILLIS;
+            case ADD_EXPIRING, COUNTER_ADD_EXPIRING -> expiringTtlMillis;
             default -> 0L;
         };
     }

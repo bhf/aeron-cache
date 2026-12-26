@@ -5,25 +5,25 @@
       "module": "backend-cache-profiling",
       "nearCache": false,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "STREAM_FANOUT", "KV_WRITES", "TTL", "COUNTERS"]
+      "workloads": ["KV_POINT", "STREAM_FANOUT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
     },
     "http": {
       "module": "http-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
     },
     "aeron": {
       "module": "aeron-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
     },
     "bidi-ws": {
       "module": "bidi-ws-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "STREAM_FANOUT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT", "COUNTERS"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
     },
     "streaming-ws": {
       "module": "streaming-ws-gateway-profiling",

@@ -98,7 +98,7 @@ class CacheProfileTest {
             cache = CacheLauncher.launch(ProfiledCacheBackend.CACHE_MAIN, backend.childEnv(aeronDir, dataDir), cacheHeap);
 
             driver = new CacheGatewayLoadDriver().start(aeronDir, backend.clustered(), GATEWAY_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS, scenario.workload() == Workload.COUNTERS);
+            driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS, scenario.workload().usesCounterCaches());
 
             var subscribing = !"NONE".equals(subscriptionMode);
             if (subscribing) {
@@ -111,7 +111,7 @@ class CacheProfileTest {
 
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
             var scheduled = switch (scenario.workload()) {
-                case KV_WRITES, TTL, COUNTERS -> true;
+                case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL -> true;
                 default -> false;
             };
             if (scheduled) {
@@ -130,8 +130,10 @@ class CacheProfileTest {
             profiler.stop(cache.pid());
             if (scheduled) {
                 driver.tally().stop();
-                driver.tally().assertHealthy("cache " + scenario.workload(), "SUCCESS");
-                if (scenario.workload() == Workload.TTL) {
+                if (scenario.expectsAllSuccess()) {
+                    driver.tally().assertHealthy("cache " + scenario.workload(), "SUCCESS");
+                }
+                if (scenario.workload().usesTtl()) {
                     driver.verifyTtlExpiry(scenario, TTL_VERIFY_TIMEOUT_SECONDS);
                 }
             }

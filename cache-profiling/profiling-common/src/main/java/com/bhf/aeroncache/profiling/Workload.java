@@ -31,6 +31,18 @@ public enum Workload {
     COUNTERS(false),
 
     /**
+     * Counter point operations: one seed wave adds every counter, then each operation is a counter get or an
+     * increment, mixed by {@code profile.readRatio}.
+     */
+    COUNTER_POINT(true),
+
+    /**
+     * Timed counters, mirroring {@link #TTL}: add a counter with a long TTL, cancel its scheduled removal, then add
+     * it with the short {@code profile.ttlMillis} TTL whose timer fires and removes it.
+     */
+    COUNTER_TTL(false),
+
+    /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.
      */
@@ -40,6 +52,16 @@ public enum Workload {
 
     Workload(boolean mixesReads) {
         this.mixesReads = mixesReads;
+    }
+
+    /** Whether this preset operates on counter caches (so drivers create counter caches for it). */
+    public boolean usesCounterCaches() {
+        return this == COUNTERS || this == COUNTER_POINT || this == COUNTER_TTL;
+    }
+
+    /** Whether this preset schedules expiring TTLs (so {@code profile.ttlMillis} belongs in its report). */
+    public boolean usesTtl() {
+        return this == TTL || this == COUNTER_TTL;
     }
 
     /** Whether {@code profile.readRatio} shapes this preset's load (and so belongs in its report). */
