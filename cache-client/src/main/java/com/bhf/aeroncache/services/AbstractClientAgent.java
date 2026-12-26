@@ -52,32 +52,36 @@ public abstract class AbstractClientAgent implements Agent {
      */
     @Override
     public int doWork() throws Exception {
-        while (isEnabled) {
-            runSingleCycle();
+        if(isEnabled) {
+            return runSingleCycle();
         }
 
         return 0;
     }
 
-    public void runSingleCycle() {
+    public int runSingleCycle() {
         if (keepAliveEnabled) {
             handleKeepAlive(cluster);
         }
-        processInboundMessages(inboundRequestSource);
+
+        int workCount = processInboundMessages(inboundRequestSource);
         if (pollEgressEnabled) {
-            cluster.pollEgress();
+            workCount+=cluster.pollEgress();
         }
-        processResponses();
+        workCount+=processResponses();
+
+        return workCount;
     }
 
-    public abstract void processInboundMessages(InboundCacheRequestSource inboundRequestSource);
+    public abstract int processInboundMessages(InboundCacheRequestSource inboundRequestSource);
 
     /**
      * Process any responses from the cluster that are not decoded inline during egress polling. The default
      * is a no-op (variants whose egress listener decodes inline need nothing here); the queued variant uses
      * this to drain and decode the egress response ring buffer on the agent thread.
      */
-    protected void processResponses() {
+    protected int processResponses() {
+        return 0;
     }
 
     private void handleKeepAlive(AeronCache cluster) {

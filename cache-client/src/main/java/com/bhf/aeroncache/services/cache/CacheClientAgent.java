@@ -29,7 +29,7 @@ public class CacheClientAgent extends AbstractClientAgent {
     }
 
     @Override
-    public void processInboundMessages(InboundCacheRequestSource inboundRequestSource) {
-        inboundRequestSource.poll();
+    public int processInboundMessages(InboundCacheRequestSource inboundRequestSource) {
+        return inboundRequestSource.poll();
     }
 }
