@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.streamingws;
 
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriber;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
 import okhttp3.OkHttpClient;
@@ -18,6 +19,7 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
 
     private final OkHttpClient client;
     private final String base;
+    private final String multiBase;
     private final String countersBase;
 
     WsStreamSubscriberFactory(String host, int port) {
@@ -31,12 +33,8 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
         client.dispatcher().setMaxRequests(MAX_CONCURRENT_SUBSCRIPTIONS);
         client.dispatcher().setMaxRequestsPerHost(MAX_CONCURRENT_SUBSCRIPTIONS);
         this.base = "ws://" + host + ":" + port + "/api/ws/v1/cache/";
+        this.multiBase = "ws://" + host + ":" + port + "/api/ws/v1/caches/";
         this.countersBase = "ws://" + host + ":" + port + "/api/ws/v1/counter/";
-    }
-
-    @Override
-    public StreamSubscriber subscribePatch(String cacheId) {
-        return new WsStreamSubscriber(client, base + cacheId + "?mode=patch");
     }
 
     @Override
@@ -47,6 +45,12 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
     @Override
     public StreamSubscriber subscribeFull(String cacheId, boolean hydrate, Consumer<String> onAnswer) {
         return new WsStreamSubscriber(client, base + (hydrate ? "hydrate/" : "") + cacheId, onAnswer);
+    }
+
+    @Override
+    public StreamSubscriber subscribe(FanoutSpec.Group group, boolean patch) {
+        var prefix = StreamSubscriberFactory.isMulti(group) ? multiBase : base;
+        return new WsStreamSubscriber(client, prefix + StreamSubscriberFactory.fanoutPath(group, patch));
     }
 
     @Override

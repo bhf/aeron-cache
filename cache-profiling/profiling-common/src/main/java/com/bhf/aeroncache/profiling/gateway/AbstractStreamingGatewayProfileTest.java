@@ -117,14 +117,28 @@ public abstract class AbstractStreamingGatewayProfileTest {
             if (scenario.workload().churnsSubscriptions()) {
                 // The subscriptions are the workload: they are opened and closed by the churn, not held open.
                 churn = new SubscriptionChurn(subscribers, mutation, scenario, AbstractStreamingGatewayProfileTest::cacheId);
-            } else {
+            } else if (counters) {
                 for (int i = 0; i < cacheCount; i++) {
                     for (int s = 0; s < subscribersPerCache; s++) {
-                        opened.add(counters ? subscribers.subscribeCounters(cacheId(i)) : subscribers.subscribePatch(cacheId(i)));
+                        opened.add(subscribers.subscribeCounters(cacheId(i)));
                     }
                 }
-                log.info("Opened {} {} subscriptions ({} caches x {} subscribers/cache)",
+                log.info("Opened {} {} counter subscriptions ({} caches x {} subscribers/cache)",
                         opened.size(), gatewayName(), cacheCount, subscribersPerCache);
+            } else {
+                var fanout = FanoutSpec.read(scenario);
+                var cacheIds = new ArrayList<String>();
+                for (int i = 0; i < cacheCount; i++) {
+                    cacheIds.add(cacheId(i));
+                }
+                var groups = fanout.groups(cacheIds);
+                for (var group : groups) {
+                    for (int s = 0; s < subscribersPerCache; s++) {
+                        opened.add(subscribers.subscribe(group, fanout.patch()));
+                    }
+                }
+                log.info("Opened {} {} {} {} subscriptions ({} subscriptions x {} subscribers each)", opened.size(),
+                        gatewayName(), fanout.selector(), fanout.modeName(), groups.size(), subscribersPerCache);
             }
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.

@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.bidi;
 
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.util.AsyncProfilerControl;
 import com.bhf.aeroncache.profiling.backend.Backend;
 import com.bhf.aeroncache.profiling.backend.Backends;
@@ -86,10 +87,11 @@ class BidiWsGatewayProfileTest {
             driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
             if (scenario.workload().usesKeyValueCaches()) {
-                driver.setupCaches(scenario.cacheCount(), scenario.workload() == Workload.STREAM_FANOUT, false);
+                driver.setupCaches(scenario.cacheCount(),
+                        scenario.workload() == Workload.STREAM_FANOUT ? FanoutSpec.read(scenario) : null, false);
             }
             if (scenario.workload().usesCounterCaches()) {
-                driver.setupCaches(scenario.cacheCount(), false, true);
+                driver.setupCaches(scenario.cacheCount(), null, true);
             }
             log.info("Driving bidi-ws {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());

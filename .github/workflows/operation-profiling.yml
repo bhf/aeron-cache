@@ -78,12 +78,24 @@ on:
         type: string
         default: '16'
       fanoutMode:
-        description: 'Subscription mode for STREAM_FANOUT on the cache target (gateways fan out PATCH)'
+        description: 'STREAM_FANOUT subscription mode (PATCH or FULL updates)'
         type: choice
         options:
           - PATCH
           - FULL
         default: PATCH
+      fanoutSelector:
+        description: 'STREAM_FANOUT subscription shape: CACHE (one whole cache each), KEYS (first fanoutKeys keys of each cache), MULTI (all caches in one subscription)'
+        type: choice
+        options:
+          - CACHE
+          - KEYS
+          - MULTI
+        default: CACHE
+      fanoutKeys:
+        description: 'Keys per cache a KEYS subscription covers (capped at keySpace)'
+        type: string
+        default: '16'
       allocInterval:
         description: 'Allocation sampling interval (e.g. 512k)'
         type: string
@@ -196,4 +208,6 @@ jobs:
         -Pprofile.seedRate=${{ inputs.seedRate }}
         -Pprofile.bulkSize=${{ inputs.bulkSize }}
         -Pprofile.subscriptionMode=${{ inputs.fanoutMode }}
+        -Pprofile.fanoutSelector=${{ inputs.fanoutSelector }}
+        -Pprofile.fanoutKeys=${{ inputs.fanoutKeys }}
         -Pprofile.allocInterval=${{ inputs.allocInterval }}

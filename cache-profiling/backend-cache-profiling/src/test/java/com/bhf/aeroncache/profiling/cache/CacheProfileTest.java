@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.cache;
 
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.util.AsyncProfilerControl;
 import com.bhf.aeroncache.profiling.backend.CacheLauncher;
 import com.bhf.aeroncache.profiling.load.CacheGatewayLoadDriver;
@@ -107,8 +108,7 @@ class CacheProfileTest {
 
             var subscribing = !"NONE".equals(subscriptionMode);
             if (subscribing) {
-                var patch = "PATCH".equals(subscriptionMode);
-                driver.subscribeAll(cacheCount, patch, SUBSCRIBE_TIMEOUT_SECONDS);
+                driver.subscribeAll(cacheCount, FanoutSpec.read(scenario), SUBSCRIBE_TIMEOUT_SECONDS);
                 // Write-driven under subscription load: force all writes so every mutation fans out.
                 readRatio = 0.0;
                 log.info("Subscription profiling enabled (mode={}): driving write-only load for fan-out", subscriptionMode);
