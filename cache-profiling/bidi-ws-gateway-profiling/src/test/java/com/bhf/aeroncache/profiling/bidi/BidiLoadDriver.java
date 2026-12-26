@@ -77,9 +77,15 @@ final class BidiLoadDriver implements AutoCloseable {
      * presets leave {@code subscribe} off so the capture holds the command path alone.
      */
     void setupCaches(int cacheCount, boolean subscribe) {
+        setupCaches(cacheCount, subscribe, false);
+    }
+
+    /** As {@link #setupCaches(int, boolean)}, creating counter caches (same ids) when {@code counters} is set. */
+    void setupCaches(int cacheCount, boolean subscribe, boolean counters) {
         var creator = connections[0];
         for (int i = 0; i < cacheCount; i++) {
-            creator.command(WsOp.CREATE_CACHE, "create-" + i, cacheId(i), null, null, 0L);
+            creator.command(counters ? WsOp.CREATE_COUNTER_CACHE : WsOp.CREATE_CACHE, "create-" + i, cacheId(i),
+                    null, null, 0L);
         }
         if (!subscribe) {
             return;
@@ -152,9 +158,9 @@ final class BidiLoadDriver implements AutoCloseable {
      */
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
-        var base = scheduleSeq;
+        var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = base + n;
+            var seq = seqBase + n;
             var connection = connections[(int) (seq % connections.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var key = schedule.key(seq);
@@ -168,6 +174,15 @@ final class BidiLoadDriver implements AutoCloseable {
                         KeyOpSchedule.patch(seq), 0L);
                 case REMOVE -> connection.command(WsOp.REMOVE_CACHE_ENTRY, corr, cacheId, key, null, 0L);
                 case CANCEL_REMOVAL -> connection.command(WsOp.CANCEL_CACHE_ITEM_REMOVAL, corr, cacheId, key, null, 0L);
+                case COUNTER_ADD -> connection.command(WsOp.ADD_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
+                        KeyOpSchedule.counterValue(seq));
+                case INCREMENT -> connection.command(WsOp.INCREMENT_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
+                        KeyOpSchedule.COUNTER_DELTA);
+                case DECREMENT -> connection.command(WsOp.DECREMENT_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
+                        KeyOpSchedule.COUNTER_DELTA);
+                case COUNTER_SET -> connection.command(WsOp.SET_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
+                        KeyOpSchedule.counterValue(seq));
+                case COUNTER_REMOVE -> connection.command(WsOp.REMOVE_COUNTER_ENTRY, corr, cacheId, key, null, 0L);
             }
             for (var c : connections) {
                 if (c.failed) {
@@ -302,6 +317,11 @@ final class BidiLoadDriver implements AutoCloseable {
         }
 
         private void command(WsOp op, String correlationId, String cacheId, String key, String value, long ttl) {
+            command(op, correlationId, cacheId, key, value, ttl, 0L);
+        }
+
+        private void command(WsOp op, String correlationId, String cacheId, String key, String value, long ttl,
+                             long counterValue) {
             var frame = MAPPER.createObjectNode();
             frame.put("type", BidiClientMessage.COMMAND);
             frame.put("op", op.name());
@@ -316,7 +336,7 @@ final class BidiLoadDriver implements AutoCloseable {
                 frame.put("value", value);
             }
             frame.put("ttl", ttl);
-            frame.put("counterValue", 0L);
+            frame.put("counterValue", counterValue);
             webSocket.send(frame.toString());
         }
 

@@ -133,6 +133,14 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
      * repeat create of an existing cache is acknowledged (already-exists), so re-sending is safe.
      */
     public void setupCaches(int cacheCount, long timeoutSeconds) {
+        setupCaches(cacheCount, timeoutSeconds, false);
+    }
+
+    /**
+     * As {@link #setupCaches(int, long)}, creating counter caches (under the same ids) instead of key-value caches
+     * when {@code counters} is set, for the {@link com.bhf.aeroncache.profiling.Workload#COUNTERS} preset.
+     */
+    public void setupCaches(int cacheCount, long timeoutSeconds, boolean counters) {
         // Re-enable response capture so this is safe to call again after a backend bounce (a repeat create of an
         // existing cache is acknowledged already-exists), which the snapshot load profile uses as its post-
         // recovery serves check.
@@ -140,7 +148,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         for (int i = 0; i < cacheCount; i++) {
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             var corr = next();
-            client.createCache(corr, cacheId(i));
+            create(corr, cacheId(i), counters);
             var lastSend = System.nanoTime();
             while (listener.responses.remove(corr) == null) {
                 if (System.nanoTime() > deadline) {
@@ -148,7 +156,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
                 }
                 if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
                     corr = next();
-                    client.createCache(corr, cacheId(i));
+                    create(corr, cacheId(i), counters);
                     lastSend = System.nanoTime();
                 }
                 LockSupport.parkNanos(5_000_000L);
@@ -281,9 +289,9 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     public long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
-        var base = scheduleSeq;
+        var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = base + n;
+            var seq = seqBase + n;
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
@@ -378,6 +386,14 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         }
         log.info("Seeded {} entries ({} caches x {} keys, {}B values)", written, cacheCount, keySpace, valueSizeBytes);
         return written;
+    }
+
+    private void create(String correlationId, String cacheId, boolean counters) {
+        if (counters) {
+            client.createCounterCache(correlationId, cacheId);
+        } else {
+            client.createCache(correlationId, cacheId);
+        }
     }
 
     /** Best-effort offer: a few retries absorb transient backpressure without blocking the target rate. */

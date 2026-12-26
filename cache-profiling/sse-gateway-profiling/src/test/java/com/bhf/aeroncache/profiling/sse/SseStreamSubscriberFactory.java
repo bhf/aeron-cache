@@ -20,6 +20,7 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     private final OkHttpClient client;
     private final EventSource.Factory factory;
     private final String base;
+    private final String countersBase;
 
     SseStreamSubscriberFactory(String host, int port) {
         this.client = new OkHttpClient.Builder()
@@ -32,11 +33,17 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
         client.dispatcher().setMaxRequestsPerHost(MAX_CONCURRENT_SUBSCRIPTIONS);
         this.factory = EventSources.createFactory(client);
         this.base = "http://" + host + ":" + port + "/api/sse/v1/cache/";
+        this.countersBase = "http://" + host + ":" + port + "/api/sse/v1/counter/";
     }
 
     @Override
     public StreamSubscriber subscribePatch(String cacheId) {
         return new SseStreamSubscriber(factory, base + cacheId + "?mode=patch");
+    }
+
+    @Override
+    public StreamSubscriber subscribeCounters(String cacheId) {
+        return new SseStreamSubscriber(factory, countersBase + cacheId);
     }
 
     @Override

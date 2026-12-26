@@ -45,6 +45,7 @@ final class HttpLoadDriver implements AutoCloseable {
     // client 0; the steady drive round-robins requests across all of them.
     private OkHttpClient[] clients;
     private String base;
+    private String countersBase;
 
     HttpLoadDriver connect(String baseUrl) {
         return connect(baseUrl, 1);
@@ -60,6 +61,7 @@ final class HttpLoadDriver implements AutoCloseable {
             this.clients[i] = new OkHttpClient.Builder().dispatcher(dispatcher).build();
         }
         this.base = baseUrl + "/api/v1/cache/";
+        this.countersBase = baseUrl + "/api/v1/counters/";
         return this;
     }
 
@@ -82,8 +84,16 @@ final class HttpLoadDriver implements AutoCloseable {
 
     /** Create {@code cacheCount} caches to drive load against. */
     void setupCaches(int cacheCount) {
+        setupCaches(cacheCount, false);
+    }
+
+    /** As {@link #setupCaches(int)}, creating counter caches (same ids) when {@code counters} is set. */
+    void setupCaches(int cacheCount, boolean counters) {
         for (int i = 0; i < cacheCount; i++) {
-            try (var response = clients[0].newCall(putCache(cacheId(i))).execute()) {
+            var create = counters
+                    ? new Request.Builder().url(countersBase + cacheId(i)).put(EMPTY_BODY).build()
+                    : putCache(cacheId(i));
+            try (var response = clients[0].newCall(create).execute()) {
                 if (!response.isSuccessful() && response.code() != 409) {
                     throw new IllegalStateException("Could not create cache " + cacheId(i) + ": HTTP " + response.code());
                 }
@@ -147,9 +157,9 @@ final class HttpLoadDriver implements AutoCloseable {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
         var errorsAtStart = errors.get();
-        var base = scheduleSeq;
+        var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = base + n;
+            var seq = seqBase + n;
             var client = clients[(int) (seq % clients.length)];
             enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()));
         });
@@ -183,6 +193,23 @@ final class HttpLoadDriver implements AutoCloseable {
                     .patch(jsonBody(body -> body.put("value", KeyOpSchedule.patch(seq)))).build();
             case REMOVE -> new Request.Builder().url(itemUrl).delete().build();
             case CANCEL_REMOVAL -> new Request.Builder().url(itemUrl + "/cancel-removal").post(EMPTY_BODY).build();
+            case COUNTER_ADD -> new Request.Builder().url(countersBase + cacheId)
+                    .post(jsonBody(body -> {
+                        body.put("key", key);
+                        body.put("value", KeyOpSchedule.counterValue(seq));
+                    })).build();
+            case INCREMENT, DECREMENT -> new Request.Builder()
+                    .url(countersBase + (op == KeyOpSchedule.Op.INCREMENT ? "increment/" : "decrement/") + cacheId)
+                    .post(jsonBody(body -> {
+                        body.put("key", key);
+                        body.put("amount", KeyOpSchedule.COUNTER_DELTA);
+                    })).build();
+            case COUNTER_SET -> new Request.Builder().url(countersBase + "set/" + cacheId)
+                    .post(jsonBody(body -> {
+                        body.put("key", key);
+                        body.put("value", KeyOpSchedule.counterValue(seq));
+                    })).build();
+            case COUNTER_REMOVE -> new Request.Builder().url(countersBase + cacheId + "/" + key).delete().build();
         };
     }
 

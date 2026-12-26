@@ -3,6 +3,8 @@ package com.bhf.aeroncache.profiling.gateway;
 import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.profiling.load.GatewayClientOps;
+import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
@@ -66,8 +68,21 @@ public final class MutationGateway implements AutoCloseable {
 
     /** Create a cache and block until the gateway acknowledges it (SUCCESS or already-exists). */
     public void createCache(String cacheId, long timeoutSeconds) {
+        create(cacheId, timeoutSeconds, false);
+    }
+
+    /** Create a counter cache and block until the gateway acknowledges it (SUCCESS or already-exists). */
+    public void createCounterCache(String cacheId, long timeoutSeconds) {
+        create(cacheId, timeoutSeconds, true);
+    }
+
+    private void create(String cacheId, long timeoutSeconds, boolean counters) {
         var corr = next();
-        client.createCache(corr, cacheId);
+        if (counters) {
+            client.createCounterCache(corr, cacheId);
+        } else {
+            client.createCache(corr, cacheId);
+        }
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (System.nanoTime() < deadline) {
             if (listener.responses.remove(corr) != null) {
@@ -88,6 +103,17 @@ public final class MutationGateway implements AutoCloseable {
     public void addEntry(String cacheId, String key, String value) {
         for (int attempt = 0; attempt < 8; attempt++) {
             if (client.addEntry(next(), cacheId, key, value, 0L) >= 0) {
+                return;
+            }
+            LockSupport.parkNanos(1_000_000L);
+        }
+    }
+
+    /** Best-effort paced issue of the schedule's operation at {@code seq} against {@code cacheId}. */
+    public void issue(KeyOpSchedule schedule, long seq, String cacheId, int valueSizeBytes) {
+        var corr = next();
+        for (int attempt = 0; attempt < 8; attempt++) {
+            if (GatewayClientOps.issue(client, schedule, seq, corr, cacheId, valueSizeBytes) >= 0) {
                 return;
             }
             LockSupport.parkNanos(1_000_000L);

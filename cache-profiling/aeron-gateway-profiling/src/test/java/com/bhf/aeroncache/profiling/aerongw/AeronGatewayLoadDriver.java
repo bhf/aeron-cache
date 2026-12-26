@@ -95,11 +95,20 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
     /** Create {@code cacheCount} caches on the first client, blocking on each acknowledgement so the drive phase has real caches. */
     void setupCaches(int cacheCount, long timeoutSeconds) {
+        setupCaches(cacheCount, timeoutSeconds, false);
+    }
+
+    /** As {@link #setupCaches(int, long)}, creating counter caches (same ids) when {@code counters} is set. */
+    void setupCaches(int cacheCount, long timeoutSeconds, boolean counters) {
         var client = clients[0];
         var listener = listeners[0];
         for (int i = 0; i < cacheCount; i++) {
             var corr = next();
-            client.createCache(corr, cacheId(i));
+            if (counters) {
+                client.createCounterCache(corr, cacheId(i));
+            } else {
+                client.createCache(corr, cacheId(i));
+            }
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             while (listener.responses.remove(corr) == null) {
                 if (System.nanoTime() > deadline) {
@@ -165,9 +174,9 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
-        var base = scheduleSeq;
+        var seqBase = scheduleSeq;
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = base + n;
+            var seq = seqBase + n;
             var client = clients[(int) (seq % clients.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
