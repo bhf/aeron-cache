@@ -140,9 +140,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         @Override
         public void accept(MutableDirectBuffer mutableDirectBuffer) {
             sendMessage(responseSession, mutableDirectBuffer, this.getLength());
-            if (idleStrategy != null) {
-                idleStrategy.idle();
-            }
         }
     };
 
