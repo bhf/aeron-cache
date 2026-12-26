@@ -34,9 +34,8 @@ final class HttpLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(HttpLoadDriver.class);
 
-    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
-    private static final long SEED_TIMEOUT_SECONDS = 120;
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private static final int MAX_QUEUED_CALLS = 4096;
     private static final RequestBody EMPTY_BODY = RequestBody.create(new byte[0], null);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -50,6 +49,7 @@ final class HttpLoadDriver implements AutoCloseable {
     private OkHttpClient[] clients;
     private String base;
     private String countersBase;
+    private String apiBase;
 
     HttpLoadDriver connect(String baseUrl) {
         return connect(baseUrl, 1);
@@ -66,6 +66,7 @@ final class HttpLoadDriver implements AutoCloseable {
         }
         this.base = baseUrl + "/api/v1/cache/";
         this.countersBase = baseUrl + "/api/v1/counters/";
+        this.apiBase = baseUrl + "/api/v1/";
         return this;
     }
 
@@ -169,8 +170,9 @@ final class HttpLoadDriver implements AutoCloseable {
         // increment can reach a counter that does not exist yet, however short the first window is.
         if (scheduleSeq < schedule.seedOps()) {
             var seedTarget = completed.get() + errors.get() + (schedule.seedOps() - scheduleSeq);
-            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
-            SeedBarrier.await(() -> completed.get() + errors.get(), seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.seedRatePerSecond(), issue);
+            SeedBarrier.await(() -> completed.get() + errors.get(), seedTarget, SeedBarrier.timeoutSeconds(schedule.seedOps(), scenario.seedRatePerSecond()),
+                    scenario.workload() + " seed");
             log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
             scheduleSeq = schedule.seedOps();
         }
@@ -232,6 +234,15 @@ final class HttpLoadDriver implements AutoCloseable {
                         body.put("value", KeyOpSchedule.counterValue(seq));
                     })).build();
             case COUNTER_REMOVE -> new Request.Builder().url(countersBase + cacheId + "/" + key).delete().build();
+            case GET_ALL -> new Request.Builder().url(base + cacheId).get().build();
+            case COUNTER_GET_ALL -> new Request.Builder().url(countersBase + cacheId).get().build();
+            case GET_HASH -> new Request.Builder().url(base + "hash/" + cacheId).get().build();
+            case COUNTER_GET_HASH -> new Request.Builder().url(countersBase + "hash/" + cacheId).get().build();
+            case STATS -> new Request.Builder().url(apiBase + "stats").get().build();
+            case COUNTER_STATS -> new Request.Builder().url(apiBase + "counters-stats").get().build();
+            case TIMERS -> new Request.Builder().url(apiBase + "timers").get().build();
+            case LIST_CACHES -> new Request.Builder().url(apiBase + "caches").get().build();
+            case LIST_COUNTER_CACHES -> new Request.Builder().url(apiBase + "counters-caches").get().build();
         };
     }
 
@@ -246,6 +257,11 @@ final class HttpLoadDriver implements AutoCloseable {
     }
 
     private void enqueue(OkHttpClient client, Request request) {
+        // Seeding runs far faster than steady load; cap the dispatcher's backlog so a large seed cannot queue
+        // unbounded calls (and their bodies) in memory ahead of the gateway.
+        while (client.dispatcher().queuedCallsCount() > MAX_QUEUED_CALLS) {
+            LockSupport.parkNanos(100_000);
+        }
         client.newCall(request).enqueue(new Callback() {
             @Override
             public void onResponse(Call call, Response response) {

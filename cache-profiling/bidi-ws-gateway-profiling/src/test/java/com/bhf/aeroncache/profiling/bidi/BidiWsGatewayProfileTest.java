@@ -85,8 +85,12 @@ class BidiWsGatewayProfileTest {
 
             driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(scenario.cacheCount(), scenario.workload() == Workload.STREAM_FANOUT,
-                    scenario.workload().usesCounterCaches());
+            if (scenario.workload().usesKeyValueCaches()) {
+                driver.setupCaches(scenario.cacheCount(), scenario.workload() == Workload.STREAM_FANOUT, false);
+            }
+            if (scenario.workload().usesCounterCaches()) {
+                driver.setupCaches(scenario.cacheCount(), false, true);
+            }
             log.info("Driving bidi-ws {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
 
@@ -124,7 +128,7 @@ class BidiWsGatewayProfileTest {
         return switch (scenario.workload()) {
             case STREAM_FANOUT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
-            case KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL -> driver.driveSchedule(seconds, scenario);
+            case KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No bidi-ws driver for workload " + scenario.workload());
         };
     }

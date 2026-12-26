@@ -31,6 +31,14 @@ public final class GatewayClientOps {
                     key, KeyOpSchedule.counterValue(seq), schedule.ttlMillis(op));
             case COUNTER_GET -> client.getCounterEntry(correlationId, cacheId, key);
             case COUNTER_CANCEL_REMOVAL -> client.cancelCounterItemRemoval(correlationId, cacheId, key);
+            case GET_ALL -> client.getEntries(correlationId, cacheId);
+            case COUNTER_GET_ALL -> client.getCounterEntries(correlationId, cacheId);
+            case GET_HASH -> client.getCacheHash(correlationId, cacheId);
+            case COUNTER_GET_HASH -> client.getCounterCacheHash(correlationId, cacheId);
+            // The binary gateway lists caches through the stats commands (see docs/gateway-feature-matrix.md).
+            case STATS, LIST_CACHES -> client.getStats(correlationId);
+            case COUNTER_STATS, LIST_COUNTER_CACHES -> client.getCounterStats(correlationId);
+            case TIMERS -> client.getTimers(correlationId);
             case INCREMENT -> client.incrementCounter(correlationId, cacheId, key, KeyOpSchedule.COUNTER_DELTA, 0L);
             case DECREMENT -> client.decrementCounter(correlationId, cacheId, key, KeyOpSchedule.COUNTER_DELTA, 0L);
             case COUNTER_SET -> client.setCounter(correlationId, cacheId, key, KeyOpSchedule.counterValue(seq), 0L);

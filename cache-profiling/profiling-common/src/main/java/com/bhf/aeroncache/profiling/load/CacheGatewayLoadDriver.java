@@ -4,6 +4,7 @@ import com.bhf.aeroncache.gateway.application.GatewayApplication;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.profiling.ProfileScenario;
@@ -46,8 +47,6 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(CacheGatewayLoadDriver.class);
 
-    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
-    private static final long SEED_TIMEOUT_SECONDS = 120;
 
     private static final int GATEWAY_HEALTH_PORT = 7073;
     private static final String REQUEST_ENDPOINT = "localhost:7075";
@@ -301,8 +300,9 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         // increment can reach a counter that does not exist yet, however short the first window is.
         if (scheduleSeq < schedule.seedOps()) {
             var seedTarget = completed.get() + (schedule.seedOps() - scheduleSeq);
-            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
-            SeedBarrier.await(completed::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.seedRatePerSecond(), issue);
+            SeedBarrier.await(completed::get, seedTarget, SeedBarrier.timeoutSeconds(schedule.seedOps(), scenario.seedRatePerSecond()),
+                    scenario.workload() + " seed");
             log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
             scheduleSeq = schedule.seedOps();
         }
@@ -461,11 +461,32 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
+        }
+
+        @Override
+        public void onHash(String correlationId, OperationStatus status, String cacheId, long hash) {
             completed.incrementAndGet();
+            tally.record(String.valueOf(status));
         }
 
         @Override
         public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
+        }
+
+        @Override
+        public void onTimers(String correlationId, OperationStatus status, List<GatewayTimer> timers, boolean endOfBatch) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
         }
 
         @Override

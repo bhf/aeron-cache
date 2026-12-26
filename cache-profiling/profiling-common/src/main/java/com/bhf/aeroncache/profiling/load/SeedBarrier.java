@@ -13,6 +13,15 @@ public final class SeedBarrier {
     private SeedBarrier() {
     }
 
+    /** Floor for {@link #timeoutSeconds}. */
+    public static final long MIN_TIMEOUT_SECONDS = 120;
+
+    /** A wait budget for a seed of {@code ops} operations issued at {@code ratePerSecond}: three times nominal. */
+    public static long timeoutSeconds(long ops, int ratePerSecond) {
+        var nominal = ratePerSecond > 0 ? ops / ratePerSecond : 0;
+        return Math.max(MIN_TIMEOUT_SECONDS, nominal * 3 + 60);
+    }
+
     /**
      * Wait until {@code responses} reaches {@code target}.
      *

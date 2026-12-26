@@ -45,10 +45,9 @@ final class BidiLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(BidiLoadDriver.class);
 
-    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
-    private static final long SEED_TIMEOUT_SECONDS = 120;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long IDLE_PARK_NANOS = 200_000_000L;
+    private static final long MAX_QUEUED_BYTES = 8L * 1024 * 1024;
 
     private final ResponseTally tally = new ResponseTally();
     /** Every command response received across all connections, for the seed barrier. */
@@ -190,6 +189,14 @@ final class BidiLoadDriver implements AutoCloseable {
                 case COUNTER_SET -> connection.command(WsOp.SET_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
                         KeyOpSchedule.counterValue(seq));
                 case COUNTER_REMOVE -> connection.command(WsOp.REMOVE_COUNTER_ENTRY, corr, cacheId, key, null, 0L);
+                case GET_ALL -> connection.command(WsOp.GET_CACHE_ENTRIES, corr, cacheId, null, null, 0L);
+                case COUNTER_GET_ALL -> connection.command(WsOp.GET_COUNTER_ENTRIES, corr, cacheId, null, null, 0L);
+                case GET_HASH -> connection.command(WsOp.GET_CACHE_HASH, corr, cacheId, null, null, 0L);
+                case COUNTER_GET_HASH -> connection.command(WsOp.GET_COUNTER_HASH, corr, cacheId, null, null, 0L);
+                case STATS, LIST_CACHES -> connection.command(WsOp.GET_CACHE_STATS, corr, null, null, null, 0L);
+                case COUNTER_STATS, LIST_COUNTER_CACHES -> connection.command(WsOp.GET_COUNTER_STATS, corr, null, null,
+                        null, 0L);
+                case TIMERS -> connection.command(WsOp.GET_TIMERS, corr, null, null, null, 0L);
             }
             for (var c : connections) {
                 if (c.failed) {
@@ -201,8 +208,9 @@ final class BidiLoadDriver implements AutoCloseable {
         // increment can reach a counter that does not exist yet, however short the first window is.
         if (scheduleSeq < schedule.seedOps()) {
             var seedTarget = commandResponses.get() + (schedule.seedOps() - scheduleSeq);
-            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
-            SeedBarrier.await(commandResponses::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.seedRatePerSecond(), issue);
+            SeedBarrier.await(commandResponses::get, seedTarget, SeedBarrier.timeoutSeconds(schedule.seedOps(), scenario.seedRatePerSecond()),
+                    scenario.workload() + " seed");
             log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
             scheduleSeq = schedule.seedOps();
         }
@@ -357,6 +365,11 @@ final class BidiLoadDriver implements AutoCloseable {
             }
             frame.put("ttl", ttl);
             frame.put("counterValue", counterValue);
+            // Seeding runs far faster than steady load and send() silently drops frames once OkHttp's 16 MiB
+            // outbound queue is full, so hold back while the queue is deep.
+            while (webSocket.queueSize() > MAX_QUEUED_BYTES && !failed) {
+                LockSupport.parkNanos(100_000);
+            }
             webSocket.send(frame.toString());
         }
 
@@ -404,8 +417,19 @@ final class BidiLoadDriver implements AutoCloseable {
                         }
                     }
                 }
+                case BidiServerMessage.ENTRIES, BidiServerMessage.STATS, BidiServerMessage.TIMERS -> {
+                    // Batched reads answer once per request on the final batch.
+                    if (node.path("endOfBatch").asBoolean(false)) {
+                        responsesSeen.incrementAndGet();
+                        tally.record(node.path("status").asText("UNKNOWN"));
+                    }
+                }
+                case BidiServerMessage.HASH -> {
+                    responsesSeen.incrementAndGet();
+                    tally.record(node.path("status").asText("UNKNOWN"));
+                }
                 default -> {
-                    // subscribe acks, entries, errors etc. are not needed by the load driver.
+                    // subscribe acks, errors etc. are not needed by the load driver.
                 }
             }
         }

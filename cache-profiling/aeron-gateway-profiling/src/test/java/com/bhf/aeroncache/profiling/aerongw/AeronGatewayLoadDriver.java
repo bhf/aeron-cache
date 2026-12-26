@@ -3,6 +3,7 @@ package com.bhf.aeroncache.profiling.aerongw;
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
+import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.profiling.ProfileScenario;
@@ -45,8 +46,6 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(AeronGatewayLoadDriver.class);
 
-    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
-    private static final long SEED_TIMEOUT_SECONDS = 120;
 
     private static final String REQUEST_ENDPOINT = "localhost:7075";
     private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
@@ -106,6 +105,8 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     void setupCaches(int cacheCount, long timeoutSeconds, boolean counters) {
         var client = clients[0];
         var listener = listeners[0];
+        // Re-enable capture so a second call (key-value then counter caches) still sees its acknowledgements.
+        listener.capture = true;
         for (int i = 0; i < cacheCount; i++) {
             var corr = next();
             if (counters) {
@@ -188,8 +189,9 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         // increment can reach a counter that does not exist yet, however short the first window is.
         if (scheduleSeq < schedule.seedOps()) {
             var seedTarget = completed.get() + (schedule.seedOps() - scheduleSeq);
-            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
-            SeedBarrier.await(completed::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.seedRatePerSecond(), issue);
+            SeedBarrier.await(completed::get, seedTarget, SeedBarrier.timeoutSeconds(schedule.seedOps(), scenario.seedRatePerSecond()),
+                    scenario.workload() + " seed");
             log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
             scheduleSeq = schedule.seedOps();
         }
@@ -259,11 +261,32 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onEntries(String correlationId, OperationStatus status, String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
+        }
+
+        @Override
+        public void onHash(String correlationId, OperationStatus status, String cacheId, long hash) {
             completed.incrementAndGet();
+            tally.record(String.valueOf(status));
         }
 
         @Override
         public void onStats(String correlationId, OperationStatus status, List<GatewayStat> stats, boolean endOfBatch) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
+        }
+
+        @Override
+        public void onTimers(String correlationId, OperationStatus status, List<GatewayTimer> timers, boolean endOfBatch) {
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                tally.record(String.valueOf(status));
+            }
         }
 
         @Override

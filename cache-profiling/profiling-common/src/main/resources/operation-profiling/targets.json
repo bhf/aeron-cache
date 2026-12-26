@@ -5,25 +5,25 @@
       "module": "backend-cache-profiling",
       "nearCache": false,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "STREAM_FANOUT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
+      "workloads": ["KV_POINT", "STREAM_FANOUT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS"]
     },
     "http": {
       "module": "http-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS"]
     },
     "aeron": {
       "module": "aeron-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS"]
     },
     "bidi-ws": {
       "module": "bidi-ws-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "STREAM_FANOUT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS"]
     },
     "streaming-ws": {
       "module": "streaming-ws-gateway-profiling",
