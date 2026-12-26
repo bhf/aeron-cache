@@ -5,6 +5,7 @@ import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
 import okhttp3.OkHttpClient;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Opens streaming-WebSocket patch subscriptions on the {@code /api/ws/v1/cache/<id>?mode=patch} routes (and counter
@@ -41,6 +42,11 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
     @Override
     public StreamSubscriber subscribeCounters(String cacheId) {
         return new WsStreamSubscriber(client, countersBase + cacheId);
+    }
+
+    @Override
+    public StreamSubscriber subscribeFull(String cacheId, boolean hydrate, Consumer<String> onAnswer) {
+        return new WsStreamSubscriber(client, base + (hydrate ? "hydrate/" : "") + cacheId, onAnswer);
     }
 
     @Override

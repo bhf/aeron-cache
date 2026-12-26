@@ -7,6 +7,7 @@ import okhttp3.sse.EventSource;
 import okhttp3.sse.EventSources;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Opens SSE patch subscriptions on the {@code /api/sse/v1/cache/<id>?mode=patch} routes via one shared OkHttp
@@ -44,6 +45,11 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     @Override
     public StreamSubscriber subscribeCounters(String cacheId) {
         return new SseStreamSubscriber(factory, countersBase + cacheId);
+    }
+
+    @Override
+    public StreamSubscriber subscribeFull(String cacheId, boolean hydrate, Consumer<String> onAnswer) {
+        return new SseStreamSubscriber(factory, base + (hydrate ? "hydrate/" : "") + cacheId, onAnswer);
     }
 
     @Override
