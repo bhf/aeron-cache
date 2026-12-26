@@ -185,8 +185,10 @@ final class BidiLoadDriver implements AutoCloseable {
             window = new InFlightWindow(scenario.workload() + " schedule", scheduleAnswers::get);
         }
         java.util.function.LongConsumer issue = seq -> {
-            window.acquire();
-            var connection = connections[(int) (seq % connections.length)];
+            if (schedule.op(seq).expectsAnswer()) {
+                window.acquire();
+            }
+            var connection = connections[schedule.connectionIndex(seq, connections.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var key = schedule.key(seq);
             var op = schedule.op(seq);
@@ -220,6 +222,12 @@ final class BidiLoadDriver implements AutoCloseable {
                         null, 0L);
                 case TIMERS -> connection.command(WsOp.GET_TIMERS, corr, null, null, null, 0L);
                 case BULK -> connection.bulk(corr, schedule.bulkSteps(seq), scenario.valueSizeBytes());
+                case SUBSCRIBE -> connection.subscribe(corr, cacheId, false);
+                case SUBSCRIBE_SNAPSHOT -> connection.subscribe(corr, cacheId, true);
+                case UNSUBSCRIBE -> connection.unsubscribe(corr, cacheId);
+                case CREATE_CACHE -> connection.command(WsOp.CREATE_CACHE, corr, cacheId, null, null, 0L);
+                case CLEAR_CACHE -> connection.command(WsOp.CLEAR_CACHE, corr, cacheId, null, null, 0L);
+                case DELETE_CACHE -> connection.command(WsOp.DELETE_CACHE, corr, cacheId, null, null, 0L);
             }
             for (var c : connections) {
                 if (c.failed) {
@@ -431,6 +439,27 @@ final class BidiLoadDriver implements AutoCloseable {
             send(frame.toString());
         }
 
+        private void subscribe(String correlationId, String cacheId, boolean sendSnapshot) {
+            var frame = MAPPER.createObjectNode();
+            frame.put("type", BidiClientMessage.SUBSCRIBE);
+            frame.put("correlationId", correlationId);
+            frame.put("counters", false);
+            frame.put("sendSnapshot", sendSnapshot);
+            var selector = frame.putArray("caches").addObject();
+            selector.put("cacheId", cacheId);
+            selector.put("mode", "FULL");
+            send(frame.toString());
+        }
+
+        private void unsubscribe(String correlationId, String cacheId) {
+            var frame = MAPPER.createObjectNode();
+            frame.put("type", BidiClientMessage.UNSUBSCRIBE);
+            frame.put("correlationId", correlationId);
+            frame.put("counters", false);
+            frame.put("cacheId", cacheId);
+            send(frame.toString());
+        }
+
         private void subscribePatch(String correlationId, String cacheId) {
             var frame = MAPPER.createObjectNode();
             frame.put("type", BidiClientMessage.SUBSCRIBE);
@@ -500,6 +529,11 @@ final class BidiLoadDriver implements AutoCloseable {
                         var failure = bulkFailures.remove(corr);
                         tally.record(failure == null ? "SUCCESS" : failure);
                     }
+                }
+                case BidiServerMessage.SUBSCRIBED -> {
+                    // The ack carries no status: a failed subscribe answers with an error frame instead.
+                    answered(node);
+                    tally.record("SUCCESS");
                 }
                 case BidiServerMessage.HASH -> {
                     answered(node);

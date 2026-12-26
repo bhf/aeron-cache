@@ -268,6 +268,11 @@ final class HttpLoadDriver implements AutoCloseable {
             case LIST_CACHES -> new Request.Builder().url(apiBase + "caches").get().build();
             case LIST_COUNTER_CACHES -> new Request.Builder().url(apiBase + "counters-caches").get().build();
             case BULK -> new Request.Builder().url(base + "bulkops").post(bulkBody(schedule, seq, valueSizeBytes)).build();
+            case CREATE_CACHE -> putCache(cacheId);
+            case CLEAR_CACHE -> new Request.Builder().url(base + cacheId).patch(EMPTY_BODY).build();
+            case DELETE_CACHE -> new Request.Builder().url(base + cacheId).delete().build();
+            case SUBSCRIBE, SUBSCRIBE_SNAPSHOT, UNSUBSCRIBE ->
+                    throw new IllegalStateException("The HTTP gateway has no subscriptions (" + op + ")");
         };
     }
 

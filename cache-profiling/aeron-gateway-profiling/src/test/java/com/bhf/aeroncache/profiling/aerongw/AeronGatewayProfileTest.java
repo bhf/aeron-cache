@@ -126,7 +126,7 @@ class AeronGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
-            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK -> driver.driveSchedule(seconds, scenario);
+            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN, CACHE_LIFECYCLE -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }
     }
