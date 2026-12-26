@@ -52,6 +52,7 @@ public abstract class AbstractSubscribeCacheTest<I extends Reusable, K extends R
     void setup() {
         tracingService = Mockito.mock(CacheTracingService.class);
         sut = new SBEDecodingCacheClusterService<>("node0", tracingService, cacheManagerFactory);
+        sut.onStart(TestUtils.getMockedCluster(), null);
         IdleStrategy idleStrategy = Mockito.mock(IdleStrategy.class);
         setupSubscriptionService(sut, idleStrategy);
         responseBuffer = new ExpandableArrayBuffer();

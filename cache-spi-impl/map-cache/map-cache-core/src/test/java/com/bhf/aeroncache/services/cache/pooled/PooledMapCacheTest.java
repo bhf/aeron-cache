@@ -134,6 +134,8 @@ class PooledMapCacheTest extends AbstractMapCacheContractTest<PooledMapCache<Reu
         var snapshotPublication = mock(ExclusivePublication.class);
         var cluster = Mockito.mock(Cluster.class);
 
+        when(cluster.idleStrategy()).thenReturn(mock(org.agrona.concurrent.IdleStrategy.class));
+
         // Capture the key of each CACHE_ENTRY record as it is offered. The snapshot buffer is reused
         // across offers, so each key is read out eagerly inside the stub.
         List<String> emittedKeys = new ArrayList<>();

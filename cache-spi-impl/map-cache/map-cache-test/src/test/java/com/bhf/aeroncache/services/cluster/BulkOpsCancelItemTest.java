@@ -51,7 +51,7 @@ class BulkOpsCancelItemTest {
     private BulkCacheOpsResult<ReusableString, ReusableString, ReusableString> result;
     private SBEDecodingCacheClusterService sut;
     private CacheTracingService tracingService;
-    private final Cluster cluster = Mockito.mock(Cluster.class);
+    private final Cluster cluster = TestUtils.getMockedCluster();
 
     @BeforeEach
     void setup() {

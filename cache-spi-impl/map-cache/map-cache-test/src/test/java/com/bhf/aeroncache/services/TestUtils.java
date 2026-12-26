@@ -32,6 +32,9 @@ import org.agrona.MutableDirectBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import io.aeron.cluster.service.Cluster;
+import org.agrona.concurrent.IdleStrategy;
+import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -39,6 +42,18 @@ public class TestUtils {
 
     private static final CacheRequestEncoder cacheRequestEncoder = new RegularStringCacheRequestEncoder();
     private static final Header header = new Header(0, 0);
+    /**
+     * A mocked cluster whose idle strategy is a mock, so services started against it can reset
+     * and idle without a real agent.
+     *
+     * @return The mocked cluster.
+     */
+    public static Cluster getMockedCluster() {
+        Cluster cluster = Mockito.mock(Cluster.class);
+        Mockito.when(cluster.idleStrategy()).thenReturn(Mockito.mock(IdleStrategy.class));
+        return cluster;
+    }
+
     /**
      * The mocked session copies response data over to the
      * response buffer.

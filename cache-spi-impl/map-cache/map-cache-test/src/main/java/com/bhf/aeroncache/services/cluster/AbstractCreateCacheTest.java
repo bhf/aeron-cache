@@ -45,6 +45,7 @@ public abstract class AbstractCreateCacheTest<I extends Reusable, K extends Reus
     void setup() {
         tracingService = Mockito.mock(CacheTracingService.class);
         sut = new SBEDecodingCacheClusterService("node0", tracingService, cacheManagerFactory);
+        sut.onStart(TestUtils.getMockedCluster(), null);
         responseBuffer = new ExpandableArrayBuffer();
         requestBuffer = new ExpandableArrayBuffer();
         result = new CreateCacheResult<>(cacheManagerFactory.getIndexSupplier().get());

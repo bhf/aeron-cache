@@ -49,7 +49,7 @@ public abstract class AbstractCancelItemRemovalTest<I extends Reusable, K extend
     private CancelItemRemovalResult<I, K> result;
     protected SBEDecodingCacheClusterService<I, K, FV> sut;
     private CacheTracingService tracingService;
-    private final Cluster cluster = Mockito.mock(Cluster.class);
+    private final Cluster cluster = TestUtils.getMockedCluster();
 
     @BeforeEach
     void setup() {
