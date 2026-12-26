@@ -125,10 +125,6 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
                 int length = codec.encodeCacheTimer(timersBuffer, cumulativeLength, correlationId, key, cacheId, deadline);
                 cumulativeLength += length;
                 timersSnapshotted++;
-
-                if (timersSnapshotted % 100 == 0) {
-                    cluster.idleStrategy().idle();
-                }
             }
         }
         return cumulativeLength;

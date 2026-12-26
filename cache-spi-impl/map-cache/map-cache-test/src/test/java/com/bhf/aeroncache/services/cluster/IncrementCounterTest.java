@@ -47,6 +47,7 @@ public class IncrementCounterTest {
     void setup() {
         tracingService = Mockito.mock(CacheTracingService.class);
         sut = new SBEDecodingCacheClusterService<>("node0", tracingService, cacheManagerFactory);
+        sut.onStart(TestUtils.getMockedCluster(), null);
         sut.subscriptionService = Mockito.mock(CacheSubscriptionService.class);
         sut.countersSubscriptionService = Mockito.mock(CacheSubscriptionService.class);
         responseBuffer = new ExpandableArrayBuffer();

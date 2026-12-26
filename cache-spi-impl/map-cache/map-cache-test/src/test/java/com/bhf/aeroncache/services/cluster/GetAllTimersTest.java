@@ -42,7 +42,7 @@ class GetAllTimersTest {
     private final Header header = new Header(0, 0);
     private final CacheResponseDecoder<ReusableString, ReusableString, ReusableString> cacheResponseDecoder = new ReusableStringCacheResponseDecoder();
     private final CacheRequestEncoder<ReusableString, ReusableString, ReusableString> cacheRequestEncoder = new ReusableStringCacheRequestEncoder();
-    private final Cluster cluster = Mockito.mock(Cluster.class);
+    private final Cluster cluster = TestUtils.getMockedCluster();
     private static final long CLUSTER_TIME = 1_000L;
     private MutableDirectBuffer requestBuffer;
     private MutableDirectBuffer responseBuffer;

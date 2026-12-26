@@ -68,7 +68,6 @@ public abstract class AbstractClientAgent implements Agent {
             cluster.pollEgress();
         }
         processResponses();
-        idleStrategy.idle();
     }
 
     public abstract void processInboundMessages(InboundCacheRequestSource inboundRequestSource);

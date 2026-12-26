@@ -56,6 +56,7 @@ class BulkOpsUnknownCacheTest {
     void setup() {
         tracingService = Mockito.mock(CacheTracingService.class);
         sut = new SBEDecodingCacheClusterService("node0", tracingService, TestUtils.getCacheManagerFactory());
+        sut.onStart(TestUtils.getMockedCluster(), null);
         sut.subscriptionService = Mockito.mock(CacheSubscriptionService.class);
         sut.countersSubscriptionService = Mockito.mock(CacheSubscriptionService.class);
         responseBuffer = new ExpandableArrayBuffer();

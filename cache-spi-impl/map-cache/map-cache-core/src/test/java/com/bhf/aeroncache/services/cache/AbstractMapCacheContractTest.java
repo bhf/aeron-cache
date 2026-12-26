@@ -194,8 +194,11 @@ public abstract class AbstractMapCacheContractTest<C extends Cache<ReusableStrin
             return 100L;
         });
 
+        Cluster cluster = mock(Cluster.class);
+        when(cluster.idleStrategy()).thenReturn(mock(org.agrona.concurrent.IdleStrategy.class));
+
         // Act
-        cache.takeSnapshot(snapshotPublication, reusable("testCacheId"), Mockito.mock(Cluster.class));
+        cache.takeSnapshot(snapshotPublication, reusable("testCacheId"), cluster);
 
         // Assert - one CACHE_BEGIN then one CACHE_ENTRY for the single seeded entry
         assertEquals(List.of(SnapshotRecords.CACHE_BEGIN, SnapshotRecords.CACHE_ENTRY), recordTypes);

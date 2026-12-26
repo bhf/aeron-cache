@@ -42,7 +42,6 @@ class QueuedCacheClientAgentTest {
         inOrder.verify(inboundRequestSource).poll();
         inOrder.verify(cluster).pollEgress();
         inOrder.verify(responseSource).poll();
-        inOrder.verify(idleStrategy).idle();
     }
 
     @Test

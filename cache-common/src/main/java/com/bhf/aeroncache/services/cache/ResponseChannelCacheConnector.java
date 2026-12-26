@@ -330,6 +330,7 @@ public final class ResponseChannelCacheConnector {
             // Hand the frame to the agent thread (the sole publication writer) through the ring buffer.
             // Returns a positive value on success (the caller's while (offer < 0) loop treats it as
             // sent) or a negative under backpressure so the caller retries.
+            offerIdleStrategy.reset();
             while (!commandRingBuffer.write(COMMAND_MSG_TYPE_ID, msgBuffer, msgBufferOffset, length)) {
                 offerIdleStrategy.idle();
             }
