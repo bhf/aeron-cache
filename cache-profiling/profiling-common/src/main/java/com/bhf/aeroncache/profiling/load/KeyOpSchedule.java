@@ -36,6 +36,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * {@link Workload#BULK} seeds the same way, then every operation is one {@link Op#BULK} request whose
  * {@code bulkSize} steps ({@link #bulkSteps}) walk the slots, giving each slot an add item, get item, increment
  * counter and get counter in turn.
+ * {@link Workload#CACHE_LIFECYCLE} walks every slot as its own cache through create, add, clear, add, delete.
+ * The subscription presets alternate waves over the caches: one subscribes every cache (with a snapshot over seeded
+ * state for {@link Workload#SUB_SNAPSHOT}), the next unsubscribes them; see {@link #connectionIndex}.
  * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
  * caches and keys independently.
  */
@@ -91,7 +94,24 @@ public final class KeyOpSchedule {
         /** List counter caches (HTTP's dedicated route; the counter stats command elsewhere). */
         LIST_COUNTER_CACHES,
         /** One bulk request of {@link #bulkSteps} (atomic batch, mixing key-value and counter operations). */
-        BULK;
+        BULK,
+        /** Subscribe to a whole cache (FULL mode) without a snapshot. */
+        SUBSCRIBE,
+        /** Subscribe to a whole cache (FULL mode) with a snapshot of its current entries. */
+        SUBSCRIBE_SNAPSHOT,
+        /** Unsubscribe from a cache. Gateways send no reply, so it is not counted as an answered request. */
+        UNSUBSCRIBE,
+        /** Create a key-value cache. */
+        CREATE_CACHE,
+        /** Clear every entry of a key-value cache. */
+        CLEAR_CACHE,
+        /** Delete a key-value cache. */
+        DELETE_CACHE;
+
+        /** Whether the target answers this operation, so it counts against an in-flight window. */
+        public boolean expectsAnswer() {
+            return this != UNSUBSCRIBE;
+        }
 
         /** Whether this is an add (with or without a TTL). */
         public boolean isAdd() {
@@ -139,6 +159,8 @@ public final class KeyOpSchedule {
             Op.COUNTER_ADD, Op.INCREMENT, Op.INCREMENT, Op.DECREMENT, Op.COUNTER_SET, Op.COUNTER_REMOVE};
     private static final Op[] COUNTER_TTL_LIFECYCLE = {
             Op.COUNTER_ADD_HELD, Op.COUNTER_CANCEL_REMOVAL, Op.COUNTER_ADD_EXPIRING};
+    private static final Op[] CACHE_LIFECYCLE = {
+            Op.CREATE_CACHE, Op.ADD, Op.CLEAR_CACHE, Op.ADD, Op.DELETE_CACHE};
 
     private final Workload workload;
     private final int cacheCount;
@@ -162,7 +184,8 @@ public final class KeyOpSchedule {
             case TTL -> TTL_LIFECYCLE;
             case COUNTERS -> COUNTERS_LIFECYCLE;
             case COUNTER_TTL -> COUNTER_TTL_LIFECYCLE;
-            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS, BULK -> null;
+            case CACHE_LIFECYCLE -> CACHE_LIFECYCLE;
+            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN -> null;
             default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
         };
     }
@@ -177,6 +200,17 @@ public final class KeyOpSchedule {
                 return Op.COUNTER_ADD;
             }
             return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.COUNTER_GET : Op.INCREMENT;
+        }
+        if (workload.churnsSubscriptions()) {
+            var seed = seedOps();
+            if (seq < seed) {
+                return Op.ADD;
+            }
+            // A wave subscribes every cache, the next unsubscribes them, on the cache's own connection.
+            if (((seq - seed) / cacheCount) % 2 == 0) {
+                return workload == Workload.SUB_SNAPSHOT ? Op.SUBSCRIBE_SNAPSHOT : Op.SUBSCRIBE;
+            }
+            return Op.UNSUBSCRIBE;
         }
         if (workload.seedsKeysAndCounters()) {
             if (seq < slots) {
@@ -201,7 +235,19 @@ public final class KeyOpSchedule {
 
     /** Index of the cache the operation at {@code seq} targets. */
     public int cacheIndex(long seq) {
+        if (workload == Workload.CACHE_LIFECYCLE) {
+            // Every slot is its own cache, created and deleted by the lifecycle.
+            return (int) (seq % slots);
+        }
         return workload == Workload.KV_POINT ? (int) (seq % cacheCount) : (int) ((seq % slots) % cacheCount);
+    }
+
+    /**
+     * Which of {@code connections} should issue the operation at {@code seq}: round-robin, except for subscription
+     * churn, where a subscription belongs to its session, so a cache's subscribe and unsubscribe share a connection.
+     */
+    public int connectionIndex(long seq, int connections) {
+        return (int) ((workload.churnsSubscriptions() ? cacheIndex(seq) : seq) % connections);
     }
 
     /** Key the operation at {@code seq} targets. */
@@ -216,7 +262,7 @@ public final class KeyOpSchedule {
      * Drivers issue the seed in full on their first drive call, whatever the window length.
      */
     public long seedOps() {
-        if (workload == Workload.COUNTER_POINT) {
+        if (workload == Workload.COUNTER_POINT || workload == Workload.SUB_SNAPSHOT) {
             return slots;
         }
         return workload.seedsKeysAndCounters() ? 2 * slots : 0;

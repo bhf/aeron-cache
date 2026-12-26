@@ -5,6 +5,7 @@ import com.bhf.aeroncache.gateway.client.model.GatewayBulkOp;
 import com.bhf.aeroncache.gateway.messages.BulkOperationType;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntFunction;
 
 /**
@@ -78,6 +79,12 @@ public final class GatewayClientOps {
             case COUNTER_SET -> client.setCounter(correlationId, cacheId, key, KeyOpSchedule.counterValue(seq), 0L);
             case COUNTER_REMOVE -> client.removeCounterEntry(correlationId, cacheId, key);
             case BULK -> throw new IllegalStateException("A bulk request spans caches; use the cache-naming overload");
+            case SUBSCRIBE -> client.subscribe(correlationId, List.of(cacheId), false, false);
+            case SUBSCRIBE_SNAPSHOT -> client.subscribe(correlationId, List.of(cacheId), true, false);
+            case UNSUBSCRIBE -> client.unsubscribe(correlationId, cacheId, false);
+            case CREATE_CACHE -> client.createCache(correlationId, cacheId);
+            case CLEAR_CACHE -> client.clearCache(correlationId, cacheId);
+            case DELETE_CACHE -> client.deleteCache(correlationId, cacheId);
         };
     }
 }

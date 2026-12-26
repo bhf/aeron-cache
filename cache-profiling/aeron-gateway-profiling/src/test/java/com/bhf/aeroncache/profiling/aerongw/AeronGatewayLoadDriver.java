@@ -56,6 +56,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
+    private final AtomicLong streamUpdates = new AtomicLong();
     private final ResponseTally tally = new ResponseTally();
     private InFlightWindow window;
 
@@ -198,8 +199,10 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
             window = new InFlightWindow(scenario.workload() + " schedule", completed::get);
         }
         java.util.function.LongConsumer issue = seq -> {
-            window.acquire();
-            var client = clients[(int) (seq % clients.length)];
+            if (schedule.op(seq).expectsAnswer()) {
+                window.acquire();
+            }
+            var client = clients[schedule.connectionIndex(seq, clients.length)];
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, AeronGatewayLoadDriver::cacheId,
                     scenario.valueSizeBytes()));
@@ -218,9 +221,9 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
         window.logThrottling();
-        log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} responses observed", issued,
-                scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
-                completed.get() - completedAtStart);
+        log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} responses, {} stream updates observed",
+                issued, scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
+                completed.get() - completedAtStart, streamUpdates.get());
         return issued;
     }
 
@@ -312,6 +315,13 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+            streamUpdates.incrementAndGet();
+        }
+
+        @Override
+        public void onSubscribeAck(String correlationId, OperationStatus status, List<String> cacheIds) {
+            completed.incrementAndGet();
+            tally.record(String.valueOf(status));
         }
 
         @Override

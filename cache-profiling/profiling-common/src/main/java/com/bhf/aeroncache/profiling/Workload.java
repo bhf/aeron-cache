@@ -65,6 +65,21 @@ public enum Workload {
     BULK(false),
 
     /**
+     * Subscriptions with a snapshot over seeded state: every key is seeded first, then each cache is repeatedly
+     * subscribed with a snapshot (whole cache, FULL mode) and unsubscribed again.
+     */
+    SUB_SNAPSHOT(false),
+
+    /** Subscription churn: each cache is repeatedly subscribed (no snapshot) and unsubscribed. */
+    SUB_CHURN(false),
+
+    /**
+     * Cache lifecycle churn: each cache is created, written, cleared, written and deleted, over
+     * {@code cacheCount x keySpace} caches of the preset's own.
+     */
+    CACHE_LIFECYCLE(false),
+
+    /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.
      */
@@ -83,12 +98,17 @@ public enum Workload {
 
     /** Whether this preset operates on key-value caches (so drivers create key-value caches for it). */
     public boolean usesKeyValueCaches() {
-        return this != COUNTERS && this != COUNTER_POINT && this != COUNTER_TTL;
+        return this != COUNTERS && this != COUNTER_POINT && this != COUNTER_TTL && this != CACHE_LIFECYCLE;
     }
 
     /** Whether this preset only reads state that a seed wrote first (range reads, hash, admin reads). */
     public boolean readsSeededState() {
         return this == RANGE_READS || this == HASH || this == ADMIN_READS;
+    }
+
+    /** Whether this preset repeatedly subscribes to and unsubscribes from each cache. */
+    public boolean churnsSubscriptions() {
+        return this == SUB_SNAPSHOT || this == SUB_CHURN;
     }
 
     /** Whether this preset first seeds every slot with both a key-value entry and a counter. */

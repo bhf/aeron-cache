@@ -58,6 +58,8 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     private final CommandResponseListener listener = new CommandResponseListener();
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
+    // Stream updates count as observed work but are not answers to a request, so the in-flight window excludes them.
+    private final AtomicLong streamUpdates = new AtomicLong();
     private final ResponseTally tally = new ResponseTally();
     private InFlightWindow window;
 
@@ -306,10 +308,12 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         // One window for the driver's lifetime (seed, warm-up and capture alike), so its outstanding count stays
         // exact across calls and a drain really leaves nothing queued.
         if (window == null) {
-            window = new InFlightWindow(scenario.workload() + " schedule", completed::get);
+            window = new InFlightWindow(scenario.workload() + " schedule", () -> completed.get() - streamUpdates.get());
         }
         java.util.function.LongConsumer issue = seq -> {
-            window.acquire();
+            if (schedule.op(seq).expectsAnswer()) {
+                window.acquire();
+            }
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, CacheGatewayLoadDriver::cacheId,
                     scenario.valueSizeBytes()));
@@ -514,10 +518,13 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
             if (cacheIds != null) {
                 ackedCaches.addAll(cacheIds);
             }
+            completed.incrementAndGet();
+            tally.record(String.valueOf(status));
         }
 
         @Override
         public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+            streamUpdates.incrementAndGet();
             completed.incrementAndGet();
             updatesPerCache.computeIfAbsent(cacheId, k -> new AtomicLong()).incrementAndGet();
         }
