@@ -148,7 +148,9 @@ class CacheProfileTest {
             if (cache != null) {
                 cache.close();
             }
-            CloseHelper.quietClose(mediaDriver);
+            // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown), as in the gateway profiles: closing
+            // it here races the in-orchestrator gateway's still-live Aeron client conductors, whose default error
+            // handler calls System.exit(255) and fails an otherwise passed run.
         }
     }
 }
