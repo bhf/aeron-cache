@@ -57,6 +57,7 @@ on:
 
 jobs:
   profile:
+    name: ${{ matrix.gateway }} (${{ matrix.backend }})
     strategy:
       fail-fast: false
       matrix:

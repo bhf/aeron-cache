@@ -5,7 +5,12 @@ import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.gateway.MutationGateway;
+import com.bhf.aeroncache.profiling.load.GatewayClientOps;
+import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
+import com.bhf.aeroncache.profiling.load.PacedLoop;
+import com.bhf.aeroncache.profiling.load.ResponseTally;
 import io.aeron.Aeron;
 import org.agrona.CloseHelper;
 import org.agrona.concurrent.AgentRunner;
@@ -46,6 +51,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
+    private final ResponseTally tally = new ResponseTally();
 
     private Aeron aeron;
     private GatewayClient[] clients;
@@ -146,6 +152,39 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         return issued;
     }
 
+    /**
+     * Running schedule position, carried across drive windows (warm-up then capture) so the per-key lifecycle
+     * continues where it left off instead of restarting mid-wave.
+     */
+    private long scheduleSeq;
+
+    /**
+     * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
+     * the clients, recording every response status into {@link #tally()}. Returns the number of requests issued.
+     */
+    long driveSchedule(long seconds, ProfileScenario scenario) {
+        var schedule = new KeyOpSchedule(scenario);
+        var completedAtStart = completed.get();
+        var base = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+            var seq = base + n;
+            var client = clients[(int) (seq % clients.length)];
+            var cacheId = cacheId(schedule.cacheIndex(seq));
+            var corr = next();
+            offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
+        });
+        scheduleSeq += issued;
+        log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} responses observed", issued,
+                scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
+                completed.get() - completedAtStart);
+        return issued;
+    }
+
+    /** Response statuses recorded while {@link ResponseTally#start() started}. */
+    ResponseTally tally() {
+        return tally;
+    }
+
     /** Best-effort offer: a few retries absorb transient backpressure without blocking the target rate. */
     private void offer(java.util.function.LongSupplier op) {
         for (int attempt = 0; attempt < 8; attempt++) {
@@ -190,6 +229,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         @Override
         public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
             completed.incrementAndGet();
+            tally.record(String.valueOf(status));
             if (capture && correlationId != null) {
                 responses.put(correlationId, status);
             }
@@ -210,6 +250,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onError(String correlationId, OperationStatus status, String message) {
+            tally.record(status == null ? "ERROR" : "ERROR:" + status);
         }
     }
 }

@@ -6,6 +6,7 @@ import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.ProfileScenario;
 import io.aeron.Aeron;
 import org.agrona.CloseHelper;
 import org.agrona.concurrent.AgentRunner;
@@ -54,6 +55,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     private final CommandResponseListener listener = new CommandResponseListener();
     private final AtomicLong correlation = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
+    private final ResponseTally tally = new ResponseTally();
 
     private Aeron aeron;
     private GatewayClient client;
@@ -266,6 +268,88 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     }
 
     /**
+     * Running schedule position, carried across drive windows (warm-up then capture) so the per-key lifecycle
+     * continues where it left off instead of restarting mid-wave.
+     */
+    private long scheduleSeq;
+
+    /**
+     * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, recording every
+     * response status into {@link #tally()} so the caller can prove the operations succeeded. Returns the number
+     * of requests issued.
+     */
+    public long driveSchedule(long seconds, ProfileScenario scenario) {
+        var schedule = new KeyOpSchedule(scenario);
+        var completedAtStart = completed.get();
+        var base = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+            var seq = base + n;
+            var cacheId = cacheId(schedule.cacheIndex(seq));
+            var corr = next();
+            offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
+        });
+        scheduleSeq += issued;
+        log.info("Issued {} {} requests in {}s ({}/s target); {} responses observed", issued, scenario.workload(),
+                seconds, scenario.ratePerSecond(), completed.get() - completedAtStart);
+        return issued;
+    }
+
+    /**
+     * Prove the {@link com.bhf.aeroncache.profiling.Workload#TTL} timers really fired, not just that they were
+     * scheduled and cancelled. Call after the profiler has stopped: it first finishes the schedule up to the end
+     * of the next expiring-add wave (so every slot's last operation is the short-TTL add, whatever point the
+     * capture stopped at), waits out the TTL, then reads back every (cache, key) slot and requires each to be gone
+     * ({@code UNKNOWN_KEY}). Reads reach the backend directly (the gateway's near cache is off), so this checks
+     * the backend's timer service itself.
+     */
+    public void verifyTtlExpiry(ProfileScenario scenario, long timeoutSeconds) {
+        var schedule = new KeyOpSchedule(scenario);
+        var end = schedule.endOfNextWave(scheduleSeq, KeyOpSchedule.Op.ADD_EXPIRING);
+        PacedLoop.runRange(scheduleSeq, end, scenario.ratePerSecond(), seq -> {
+            var cacheId = cacheId(schedule.cacheIndex(seq));
+            var corr = next();
+            offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
+        });
+        log.info("TTL expiry check: finished the schedule from {} to {} so every slot ends on an expiring add",
+                scheduleSeq, end);
+        scheduleSeq = end;
+
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(scenario.ttlMillis() + 2_000));
+        listener.responses.clear();
+        listener.capture = true;
+        var reads = new ArrayList<String>();
+        for (long slot = 0; slot < schedule.slots(); slot++) {
+            var corr = next();
+            var cacheId = cacheId((int) (slot % scenario.cacheCount()));
+            var key = "k" + (slot / scenario.cacheCount());
+            reads.add(corr);
+            offer(() -> client.getEntry(corr, cacheId, key));
+        }
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (!listener.responses.keySet().containsAll(reads)) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("TTL expiry check: " + listener.responses.size() + " of "
+                        + reads.size() + " reads answered within " + timeoutSeconds + "s");
+            }
+            LockSupport.parkNanos(10_000_000L);
+        }
+        long present = reads.stream().filter(c -> listener.responses.get(c) != OperationStatus.UNKNOWN_KEY).count();
+        listener.capture = false;
+        listener.responses.clear();
+        log.info("TTL expiry check: {} slots read, {} expired, {} still present", reads.size(),
+                reads.size() - present, present);
+        if (present > 0) {
+            throw new IllegalStateException("TTL timers did not fire: " + present + " of " + reads.size()
+                    + " entries are still present " + scenario.ttlMillis() + "ms + 2s after their expiring add");
+        }
+    }
+
+    /** Response statuses recorded while {@link ResponseTally#start() started}. */
+    public ResponseTally tally() {
+        return tally;
+    }
+
+    /**
      * Write {@code keySpace} distinct keys into every one of {@code cacheCount} caches, blocking until the
      * whole fill round-trips, so a subsequent snapshot has real state to serialize. Unlike {@link #drive} this
      * is a one-shot bounded fill (not rate-paced), used to seed the snapshot profiles. Returns the number of
@@ -338,6 +422,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         @Override
         public void onCommandResponse(String correlationId, OperationStatus status, String cacheId, String key, String value) {
             completed.incrementAndGet();
+            tally.record(String.valueOf(status));
             if (capture && correlationId != null) {
                 responses.put(correlationId, status);
             }
@@ -367,6 +452,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onError(String correlationId, OperationStatus status, String message) {
+            tally.record(status == null ? "ERROR" : "ERROR:" + status);
         }
     }
 }

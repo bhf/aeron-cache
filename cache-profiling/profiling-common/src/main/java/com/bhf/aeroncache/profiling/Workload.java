@@ -14,6 +14,15 @@ public enum Workload {
     /** Single-key reads and writes ({@code getEntry} / {@code addEntry}), mixed by {@code profile.readRatio}. */
     KV_POINT(true),
 
+    /** Single-key write lifecycle per key: add, patch (JSON merge patch), patch, remove. */
+    KV_WRITES(false),
+
+    /**
+     * Timed entries: add with a long TTL, cancel its scheduled removal, then add with the short
+     * {@code profile.ttlMillis} TTL whose timer fires and removes the entry.
+     */
+    TTL(false),
+
     /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.

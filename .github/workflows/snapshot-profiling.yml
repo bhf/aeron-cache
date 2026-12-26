@@ -53,6 +53,7 @@ on:
 
 jobs:
   profile:
+    name: snapshot ${{ inputs.snapshotMode }}
     uses: ./.github/workflows/profiling-run.yml
     with:
       module: snapshot-profiling

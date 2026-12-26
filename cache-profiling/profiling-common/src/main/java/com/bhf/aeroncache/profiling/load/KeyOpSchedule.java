@@ -1,0 +1,143 @@
+package com.bhf.aeroncache.profiling.load;
+
+import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.Workload;
+
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * Transport-neutral plan of which single-key operation a profile issues at each sequence number, so every
+ * load driver (Aeron binary, HTTP, bidi WS) drives exactly the same operation mix for a preset and only maps each
+ * {@link Op} onto its own transport.
+ * <p>
+ * Lifecycle presets walk every (cache, key) slot through a fixed per-key lifecycle in <em>waves</em>: each step of
+ * the lifecycle is applied to every slot before the next step starts. A wave is {@code cacheCount x keySpace}
+ * operations apart from the previous step on the same key, so even with several driving connections an operation
+ * cannot overtake its predecessor on the same key, and the expected outcome of every operation is SUCCESS:
+ * <ul>
+ *   <li>{@link Workload#KV_WRITES}: add, patch, patch, remove.</li>
+ *   <li>{@link Workload#TTL}: add with a long TTL, cancel its scheduled removal, add with the short
+ *       {@code profile.ttlMillis} TTL whose timer then fires and removes the entry. This exercises timer
+ *       scheduling, cancellation and expiry. Keep {@code ttlMillis} below the wave duration
+ *       ({@code cacheCount x keySpace / rate}) so the expiry lands before the slot's next long-TTL add.</li>
+ * </ul>
+ * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
+ * caches and keys independently.
+ */
+public final class KeyOpSchedule {
+
+    /** The single-key operations a profile can issue. */
+    public enum Op {
+        GET,
+        /** Plain add, no TTL. */
+        ADD,
+        /** Add whose scheduled removal is cancelled by the following {@link #CANCEL_REMOVAL}. */
+        ADD_HELD,
+        /** Cancel the scheduled removal set up by {@link #ADD_HELD}. */
+        CANCEL_REMOVAL,
+        /** Add with the short TTL; its timer fires and removes the entry. */
+        ADD_EXPIRING,
+        PATCH,
+        REMOVE;
+
+        /** Whether this is an add (with or without a TTL). */
+        public boolean isAdd() {
+            return this == ADD || this == ADD_HELD || this == ADD_EXPIRING;
+        }
+    }
+
+    /** TTL for {@link Op#ADD_HELD}: long enough that it is always cancelled before firing. */
+    public static final long HELD_TTL_MILLIS = 600_000L;
+
+    private static final Op[] KV_WRITES_LIFECYCLE = {Op.ADD, Op.PATCH, Op.PATCH, Op.REMOVE};
+    private static final Op[] TTL_LIFECYCLE = {Op.ADD_HELD, Op.CANCEL_REMOVAL, Op.ADD_EXPIRING};
+
+    private final Workload workload;
+    private final int cacheCount;
+    private final int keySpace;
+    private final long slots;
+    private final double readRatio;
+    private final long expiringTtlMillis;
+    private final Op[] lifecycle;
+
+    public KeyOpSchedule(ProfileScenario scenario) {
+        this.workload = scenario.workload();
+        this.cacheCount = scenario.cacheCount();
+        this.keySpace = scenario.keySpace();
+        this.slots = (long) cacheCount * keySpace;
+        this.readRatio = scenario.readRatio();
+        this.expiringTtlMillis = scenario.ttlMillis();
+        this.lifecycle = switch (workload) {
+            case KV_WRITES -> KV_WRITES_LIFECYCLE;
+            case TTL -> TTL_LIFECYCLE;
+            case KV_POINT -> null;
+            default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
+        };
+    }
+
+    /** The operation to issue at sequence number {@code seq}. */
+    public Op op(long seq) {
+        if (lifecycle == null) {
+            return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.GET : Op.ADD;
+        }
+        return lifecycle[(int) ((seq / slots) % lifecycle.length)];
+    }
+
+    /** Index of the cache the operation at {@code seq} targets. */
+    public int cacheIndex(long seq) {
+        return lifecycle == null ? (int) (seq % cacheCount) : (int) ((seq % slots) % cacheCount);
+    }
+
+    /** Key the operation at {@code seq} targets. */
+    public String key(long seq) {
+        return "k" + (lifecycle == null ? seq % keySpace : (seq % slots) / cacheCount);
+    }
+
+    /** Number of (cache, key) slots a lifecycle wave covers: {@code cacheCount x keySpace}. */
+    public long slots() {
+        return slots;
+    }
+
+    /**
+     * The first sequence number at or after {@code seq} that ends a complete wave of {@code op}, so issuing every
+     * operation up to (excluding) it leaves {@code op} as the last operation applied to every slot. Only
+     * meaningful for lifecycle presets whose lifecycle contains {@code op}.
+     */
+    public long endOfNextWave(long seq, Op op) {
+        if (lifecycle == null) {
+            throw new IllegalStateException("No lifecycle for workload " + workload);
+        }
+        var wave = seq / slots;
+        if (seq % slots == 0 && wave > 0 && lifecycle[(int) ((wave - 1) % lifecycle.length)] == op) {
+            return seq;
+        }
+        for (long w = wave; w < wave + lifecycle.length; w++) {
+            if (lifecycle[(int) (w % lifecycle.length)] == op) {
+                return (w + 1) * slots;
+            }
+        }
+        throw new IllegalArgumentException(op + " is not part of the " + workload + " lifecycle");
+    }
+
+    /** TTL (milliseconds) to send with an add; {@code 0} for no TTL. */
+    public long ttlMillis(Op op) {
+        return switch (op) {
+            case ADD_HELD -> HELD_TTL_MILLIS;
+            case ADD_EXPIRING -> expiringTtlMillis;
+            default -> 0L;
+        };
+    }
+
+    /** The value written at {@code seq}: changes every write so each overwrite is a real change. */
+    public static String value(int valueSizeBytes, long seq) {
+        if (valueSizeBytes <= 0) {
+            return "{\"v\":" + seq + "}";
+        }
+        return "{\"v\":\"" + "x".repeat(valueSizeBytes) + "\",\"n\":" + seq + "}";
+    }
+
+    /** A JSON merge patch that changes one field, so every patch is a real merge. */
+    public static String patch(long seq) {
+        return "{\"n\":" + seq + "}";
+    }
+}

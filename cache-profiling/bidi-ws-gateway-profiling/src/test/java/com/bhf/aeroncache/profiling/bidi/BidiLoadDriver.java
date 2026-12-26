@@ -1,5 +1,9 @@
 package com.bhf.aeroncache.profiling.bidi;
 
+import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
+import com.bhf.aeroncache.profiling.load.PacedLoop;
+import com.bhf.aeroncache.profiling.load.ResponseTally;
 import com.bhf.aeroncache.ws.bidi.messages.BidiClientMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiServerMessage;
 import com.bhf.aeroncache.ws.bidi.messages.WsOp;
@@ -42,6 +46,8 @@ final class BidiLoadDriver implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long IDLE_PARK_NANOS = 200_000_000L;
 
+    private final ResponseTally tally = new ResponseTally();
+
     private Connection[] connections;
 
     BidiLoadDriver connect(String uri) {
@@ -52,7 +58,7 @@ final class BidiLoadDriver implements AutoCloseable {
         var count = Math.max(1, clientCount);
         connections = new Connection[count];
         for (int i = 0; i < count; i++) {
-            connections[i] = new Connection(uri, i);
+            connections[i] = new Connection(uri, i, tally);
         }
         return this;
     }
@@ -66,13 +72,17 @@ final class BidiLoadDriver implements AutoCloseable {
     }
 
     /**
-     * Create {@code cacheCount} caches once, then open a whole-cache patch subscription on each cache from every
-     * connection, so each write fans out to all connections.
+     * Create {@code cacheCount} caches once and, when {@code subscribe} is set, open a whole-cache patch
+     * subscription on each cache from every connection, so each write fans out to all connections. Command-only
+     * presets leave {@code subscribe} off so the capture holds the command path alone.
      */
-    void setupCaches(int cacheCount) {
+    void setupCaches(int cacheCount, boolean subscribe) {
         var creator = connections[0];
         for (int i = 0; i < cacheCount; i++) {
-            creator.command(WsOp.CREATE_CACHE, "create-" + i, cacheId(i), null, null);
+            creator.command(WsOp.CREATE_CACHE, "create-" + i, cacheId(i), null, null, 0L);
+        }
+        if (!subscribe) {
+            return;
         }
         for (var connection : connections) {
             for (int i = 0; i < cacheCount; i++) {
@@ -105,7 +115,7 @@ final class BidiLoadDriver implements AutoCloseable {
             var key = "k" + (writes % keySpace);
             // A changing value each write so every overwrite is a real merge-patch (a constant value would be a
             // no-op patch and stream nothing after the first baseline), keeping the near-cache patch path hot.
-            connection.command(WsOp.ADD_CACHE_ENTRY, "w" + writes, cacheId, key, value(valueSizeBytes, writes));
+            connection.command(WsOp.ADD_CACHE_ENTRY, "w" + writes, cacheId, key, value(valueSizeBytes, writes), 0L);
             writes++;
             for (var c : connections) {
                 if (c.failed) {
@@ -127,6 +137,53 @@ final class BidiLoadDriver implements AutoCloseable {
         log.info("Drove {} writes in {}s ({}/s target) across {} connections; {} stream updates observed",
                 writes, seconds, ratePerSecond, connections.length, totalUpdates);
         return writes;
+    }
+
+    /**
+     * Running schedule position, carried across drive windows (warm-up then capture) so the per-key lifecycle
+     * continues where it left off instead of restarting mid-wave.
+     */
+    private long scheduleSeq;
+
+    /**
+     * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
+     * the connections, recording every command response's status into {@link #tally()}. Returns the number of
+     * commands issued.
+     */
+    long driveSchedule(long seconds, ProfileScenario scenario) {
+        var schedule = new KeyOpSchedule(scenario);
+        var base = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+            var seq = base + n;
+            var connection = connections[(int) (seq % connections.length)];
+            var cacheId = cacheId(schedule.cacheIndex(seq));
+            var key = schedule.key(seq);
+            var op = schedule.op(seq);
+            var corr = "s" + seq;
+            switch (op) {
+                case GET -> connection.command(WsOp.GET_CACHE_ENTRY, corr, cacheId, key, null, 0L);
+                case ADD, ADD_HELD, ADD_EXPIRING -> connection.command(WsOp.ADD_CACHE_ENTRY, corr, cacheId, key,
+                        KeyOpSchedule.value(scenario.valueSizeBytes(), seq), schedule.ttlMillis(op));
+                case PATCH -> connection.command(WsOp.PATCH_CACHE_ENTRY, corr, cacheId, key,
+                        KeyOpSchedule.patch(seq), 0L);
+                case REMOVE -> connection.command(WsOp.REMOVE_CACHE_ENTRY, corr, cacheId, key, null, 0L);
+                case CANCEL_REMOVAL -> connection.command(WsOp.CANCEL_CACHE_ITEM_REMOVAL, corr, cacheId, key, null, 0L);
+            }
+            for (var c : connections) {
+                if (c.failed) {
+                    throw new IllegalStateException("Load driver socket " + c.index + " failed during drive");
+                }
+            }
+        });
+        scheduleSeq += issued;
+        log.info("Issued {} {} commands in {}s ({}/s target) across {} connections", issued, scenario.workload(),
+                seconds, scenario.ratePerSecond(), connections.length);
+        return issued;
+    }
+
+    /** Command-response statuses recorded while {@link ResponseTally#start() started}. */
+    ResponseTally tally() {
+        return tally;
     }
 
     /**
@@ -180,6 +237,7 @@ final class BidiLoadDriver implements AutoCloseable {
         // Only populated while capturing is on (warm-up), so nothing accumulates during the steady load.
         private final Map<String, String> commandResponses = new ConcurrentHashMap<>();
         private final AtomicLong streamUpdates = new AtomicLong();
+        private final ResponseTally tally;
         private volatile boolean capturing;
         private volatile boolean failed;
 
@@ -187,8 +245,9 @@ final class BidiLoadDriver implements AutoCloseable {
         private final OkHttpClient client;
         private final WebSocket webSocket;
 
-        private Connection(String uri, int index) {
+        private Connection(String uri, int index, ResponseTally tally) {
             this.index = index;
+            this.tally = tally;
             this.client = new OkHttpClient.Builder()
                     .pingInterval(30, TimeUnit.SECONDS)
                     .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -227,10 +286,10 @@ final class BidiLoadDriver implements AutoCloseable {
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             while (System.nanoTime() < deadline) {
                 var corr = "warmup-" + System.nanoTime();
-                command(WsOp.CREATE_CACHE, corr, warmupCache, null, null);
+                command(WsOp.CREATE_CACHE, corr, warmupCache, null, null, 0L);
                 var status = awaitResponse(corr, 2);
                 if ("SUCCESS".equals(status) || "CACHE_EXISTS".equals(status)) {
-                    command(WsOp.DELETE_CACHE, "warmup-del-" + System.nanoTime(), warmupCache, null, null);
+                    command(WsOp.DELETE_CACHE, "warmup-del-" + System.nanoTime(), warmupCache, null, null, 0L);
                     capturing = false;
                     commandResponses.clear();
                     log.info("Bidi gateway ready after warm-up");
@@ -242,7 +301,7 @@ final class BidiLoadDriver implements AutoCloseable {
             throw new IllegalStateException("Bidi gateway not ready within " + timeoutSeconds + "s");
         }
 
-        private void command(WsOp op, String correlationId, String cacheId, String key, String value) {
+        private void command(WsOp op, String correlationId, String cacheId, String key, String value, long ttl) {
             var frame = MAPPER.createObjectNode();
             frame.put("type", BidiClientMessage.COMMAND);
             frame.put("op", op.name());
@@ -256,7 +315,7 @@ final class BidiLoadDriver implements AutoCloseable {
             if (value != null) {
                 frame.put("value", value);
             }
-            frame.put("ttl", 0L);
+            frame.put("ttl", ttl);
             frame.put("counterValue", 0L);
             webSocket.send(frame.toString());
         }
@@ -296,6 +355,7 @@ final class BidiLoadDriver implements AutoCloseable {
             switch (node.path("type").asText("")) {
                 case BidiServerMessage.STREAM_UPDATE -> streamUpdates.incrementAndGet();
                 case BidiServerMessage.COMMAND_RESPONSE -> {
+                    tally.record(node.path("status").asText("UNKNOWN"));
                     if (capturing) {
                         var corr = node.path("correlationId").asText(null);
                         if (corr != null) {
