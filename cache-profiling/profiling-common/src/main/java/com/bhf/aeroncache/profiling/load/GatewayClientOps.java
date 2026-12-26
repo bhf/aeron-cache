@@ -27,7 +27,10 @@ public final class GatewayClientOps {
             case PATCH -> client.patchEntry(correlationId, cacheId, key, KeyOpSchedule.patch(seq));
             case REMOVE -> client.removeEntry(correlationId, cacheId, key);
             case CANCEL_REMOVAL -> client.cancelItemRemoval(correlationId, cacheId, key);
-            case COUNTER_ADD -> client.addCounterEntry(correlationId, cacheId, key, KeyOpSchedule.counterValue(seq), 0L);
+            case COUNTER_ADD, COUNTER_ADD_HELD, COUNTER_ADD_EXPIRING -> client.addCounterEntry(correlationId, cacheId,
+                    key, KeyOpSchedule.counterValue(seq), schedule.ttlMillis(op));
+            case COUNTER_GET -> client.getCounterEntry(correlationId, cacheId, key);
+            case COUNTER_CANCEL_REMOVAL -> client.cancelCounterItemRemoval(correlationId, cacheId, key);
             case INCREMENT -> client.incrementCounter(correlationId, cacheId, key, KeyOpSchedule.COUNTER_DELTA, 0L);
             case DECREMENT -> client.decrementCounter(correlationId, cacheId, key, KeyOpSchedule.COUNTER_DELTA, 0L);
             case COUNTER_SET -> client.setCounter(correlationId, cacheId, key, KeyOpSchedule.counterValue(seq), 0L);

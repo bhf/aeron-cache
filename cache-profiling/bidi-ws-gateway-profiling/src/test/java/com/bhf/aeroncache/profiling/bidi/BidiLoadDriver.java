@@ -4,6 +4,7 @@ import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.profiling.load.PacedLoop;
 import com.bhf.aeroncache.profiling.load.ResponseTally;
+import com.bhf.aeroncache.profiling.load.SeedBarrier;
 import com.bhf.aeroncache.ws.bidi.messages.BidiClientMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiServerMessage;
 import com.bhf.aeroncache.ws.bidi.messages.WsOp;
@@ -43,10 +44,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 final class BidiLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(BidiLoadDriver.class);
+
+    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
+    private static final long SEED_TIMEOUT_SECONDS = 120;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long IDLE_PARK_NANOS = 200_000_000L;
 
     private final ResponseTally tally = new ResponseTally();
+    /** Every command response received across all connections, for the seed barrier. */
+    private final AtomicLong commandResponses = new AtomicLong();
 
     private Connection[] connections;
 
@@ -58,7 +64,7 @@ final class BidiLoadDriver implements AutoCloseable {
         var count = Math.max(1, clientCount);
         connections = new Connection[count];
         for (int i = 0; i < count; i++) {
-            connections[i] = new Connection(uri, i, tally);
+            connections[i] = new Connection(uri, i, tally, commandResponses);
         }
         return this;
     }
@@ -158,9 +164,7 @@ final class BidiLoadDriver implements AutoCloseable {
      */
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
-        var seqBase = scheduleSeq;
-        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = seqBase + n;
+        java.util.function.LongConsumer issue = seq -> {
             var connection = connections[(int) (seq % connections.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var key = schedule.key(seq);
@@ -174,8 +178,11 @@ final class BidiLoadDriver implements AutoCloseable {
                         KeyOpSchedule.patch(seq), 0L);
                 case REMOVE -> connection.command(WsOp.REMOVE_CACHE_ENTRY, corr, cacheId, key, null, 0L);
                 case CANCEL_REMOVAL -> connection.command(WsOp.CANCEL_CACHE_ITEM_REMOVAL, corr, cacheId, key, null, 0L);
-                case COUNTER_ADD -> connection.command(WsOp.ADD_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
-                        KeyOpSchedule.counterValue(seq));
+                case COUNTER_ADD, COUNTER_ADD_HELD, COUNTER_ADD_EXPIRING -> connection.command(WsOp.ADD_COUNTER_ENTRY,
+                        corr, cacheId, key, null, schedule.ttlMillis(op), KeyOpSchedule.counterValue(seq));
+                case COUNTER_GET -> connection.command(WsOp.GET_COUNTER_ENTRY, corr, cacheId, key, null, 0L);
+                case COUNTER_CANCEL_REMOVAL -> connection.command(WsOp.CANCEL_COUNTER_ITEM_REMOVAL, corr, cacheId, key,
+                        null, 0L);
                 case INCREMENT -> connection.command(WsOp.INCREMENT_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
                         KeyOpSchedule.COUNTER_DELTA);
                 case DECREMENT -> connection.command(WsOp.DECREMENT_COUNTER_ENTRY, corr, cacheId, key, null, 0L,
@@ -189,7 +196,18 @@ final class BidiLoadDriver implements AutoCloseable {
                     throw new IllegalStateException("Load driver socket " + c.index + " failed during drive");
                 }
             }
-        });
+        };
+        // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
+        // increment can reach a counter that does not exist yet, however short the first window is.
+        if (scheduleSeq < schedule.seedOps()) {
+            var seedTarget = commandResponses.get() + (schedule.seedOps() - scheduleSeq);
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
+            SeedBarrier.await(commandResponses::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
+            scheduleSeq = schedule.seedOps();
+        }
+        var seqBase = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
         log.info("Issued {} {} commands in {}s ({}/s target) across {} connections", issued, scenario.workload(),
                 seconds, scenario.ratePerSecond(), connections.length);
@@ -253,6 +271,7 @@ final class BidiLoadDriver implements AutoCloseable {
         private final Map<String, String> commandResponses = new ConcurrentHashMap<>();
         private final AtomicLong streamUpdates = new AtomicLong();
         private final ResponseTally tally;
+        private final AtomicLong responsesSeen;
         private volatile boolean capturing;
         private volatile boolean failed;
 
@@ -260,9 +279,10 @@ final class BidiLoadDriver implements AutoCloseable {
         private final OkHttpClient client;
         private final WebSocket webSocket;
 
-        private Connection(String uri, int index, ResponseTally tally) {
+        private Connection(String uri, int index, ResponseTally tally, AtomicLong responsesSeen) {
             this.index = index;
             this.tally = tally;
+            this.responsesSeen = responsesSeen;
             this.client = new OkHttpClient.Builder()
                     .pingInterval(30, TimeUnit.SECONDS)
                     .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -375,6 +395,7 @@ final class BidiLoadDriver implements AutoCloseable {
             switch (node.path("type").asText("")) {
                 case BidiServerMessage.STREAM_UPDATE -> streamUpdates.incrementAndGet();
                 case BidiServerMessage.COMMAND_RESPONSE -> {
+                    responsesSeen.incrementAndGet();
                     tally.record(node.path("status").asText("UNKNOWN"));
                     if (capturing) {
                         var corr = node.path("correlationId").asText(null);

@@ -101,11 +101,24 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
         if (workload.mixesReads()) {
             params.put("readRatio", readRatio);
         }
-        if (workload == Workload.TTL) {
+        if (workload.usesTtl()) {
             params.put("ttlMillis", ttlMillis);
         }
         params.putAll(extra);
         return params;
+    }
+
+    /**
+     * Whether every response in this scenario is expected to be SUCCESS, so the run should enforce
+     * {@link com.bhf.aeroncache.profiling.load.ResponseTally}. Read-mixing presets are exempt when the near cache
+     * is on, because a near-cache read miss legitimately answers UNKNOWN_KEY / 404 (prime-and-return).
+     * {@link Workload#KV_POINT} is always exempt, keeping the baseline workflows' behaviour unchanged.
+     */
+    public boolean expectsAllSuccess() {
+        if (workload == Workload.KV_POINT || workload == Workload.STREAM_FANOUT) {
+            return false;
+        }
+        return !(workload.mixesReads() && nearCache);
     }
 
     /** The {@code NEAR_CACHE_ENABLED} value to hand the gateway under test. */

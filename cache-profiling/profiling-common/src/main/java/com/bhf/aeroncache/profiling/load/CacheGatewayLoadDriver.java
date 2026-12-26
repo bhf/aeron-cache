@@ -46,6 +46,9 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(CacheGatewayLoadDriver.class);
 
+    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
+    private static final long SEED_TIMEOUT_SECONDS = 120;
+
     private static final int GATEWAY_HEALTH_PORT = 7073;
     private static final String REQUEST_ENDPOINT = "localhost:7075";
     private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
@@ -289,13 +292,22 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     public long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
-        var seqBase = scheduleSeq;
-        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = seqBase + n;
+        java.util.function.LongConsumer issue = seq -> {
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
-        });
+        };
+        // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
+        // increment can reach a counter that does not exist yet, however short the first window is.
+        if (scheduleSeq < schedule.seedOps()) {
+            var seedTarget = completed.get() + (schedule.seedOps() - scheduleSeq);
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
+            SeedBarrier.await(completed::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
+            scheduleSeq = schedule.seedOps();
+        }
+        var seqBase = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
         log.info("Issued {} {} requests in {}s ({}/s target); {} responses observed", issued, scenario.workload(),
                 seconds, scenario.ratePerSecond(), completed.get() - completedAtStart);
@@ -303,7 +315,8 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
     }
 
     /**
-     * Prove the {@link com.bhf.aeroncache.profiling.Workload#TTL} timers really fired, not just that they were
+     * Prove the {@link com.bhf.aeroncache.profiling.Workload#TTL} / {@link com.bhf.aeroncache.profiling.Workload#COUNTER_TTL}
+     * timers really fired, not just that they were
      * scheduled and cancelled. Call after the profiler has stopped: it first finishes the schedule up to the end
      * of the next expiring-add wave (so every slot's last operation is the short-TTL add, whatever point the
      * capture stopped at), waits out the TTL, then reads back every (cache, key) slot and requires each to be gone
@@ -312,7 +325,9 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
      */
     public void verifyTtlExpiry(ProfileScenario scenario, long timeoutSeconds) {
         var schedule = new KeyOpSchedule(scenario);
-        var end = schedule.endOfNextWave(scheduleSeq, KeyOpSchedule.Op.ADD_EXPIRING);
+        var counters = scenario.workload().usesCounterCaches();
+        var end = schedule.endOfNextWave(scheduleSeq,
+                counters ? KeyOpSchedule.Op.COUNTER_ADD_EXPIRING : KeyOpSchedule.Op.ADD_EXPIRING);
         PacedLoop.runRange(scheduleSeq, end, scenario.ratePerSecond(), seq -> {
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
@@ -331,7 +346,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
             var cacheId = cacheId((int) (slot % scenario.cacheCount()));
             var key = "k" + (slot / scenario.cacheCount());
             reads.add(corr);
-            offer(() -> client.getEntry(corr, cacheId, key));
+            offer(() -> counters ? client.getCounterEntry(corr, cacheId, key) : client.getEntry(corr, cacheId, key));
         }
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (!listener.responses.keySet().containsAll(reads)) {

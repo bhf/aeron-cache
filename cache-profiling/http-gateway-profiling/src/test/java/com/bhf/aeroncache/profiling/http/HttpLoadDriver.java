@@ -4,6 +4,7 @@ import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.profiling.load.PacedLoop;
 import com.bhf.aeroncache.profiling.load.ResponseTally;
+import com.bhf.aeroncache.profiling.load.SeedBarrier;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -32,6 +33,9 @@ import java.util.concurrent.locks.LockSupport;
 final class HttpLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(HttpLoadDriver.class);
+
+    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
+    private static final long SEED_TIMEOUT_SECONDS = 120;
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final RequestBody EMPTY_BODY = RequestBody.create(new byte[0], null);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -157,12 +161,21 @@ final class HttpLoadDriver implements AutoCloseable {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
         var errorsAtStart = errors.get();
-        var seqBase = scheduleSeq;
-        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = seqBase + n;
+        java.util.function.LongConsumer issue = seq -> {
             var client = clients[(int) (seq % clients.length)];
             enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()));
-        });
+        };
+        // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
+        // increment can reach a counter that does not exist yet, however short the first window is.
+        if (scheduleSeq < schedule.seedOps()) {
+            var seedTarget = completed.get() + errors.get() + (schedule.seedOps() - scheduleSeq);
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
+            SeedBarrier.await(() -> completed.get() + errors.get(), seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
+            scheduleSeq = schedule.seedOps();
+        }
+        var seqBase = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
         log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} completed, {} errors", issued,
                 scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
@@ -198,6 +211,15 @@ final class HttpLoadDriver implements AutoCloseable {
                         body.put("key", key);
                         body.put("value", KeyOpSchedule.counterValue(seq));
                     })).build();
+            case COUNTER_ADD_HELD, COUNTER_ADD_EXPIRING -> new Request.Builder().url(countersBase + "timed/" + cacheId)
+                    .post(jsonBody(body -> {
+                        body.put("key", key);
+                        body.put("value", KeyOpSchedule.counterValue(seq));
+                        body.put("ttl", schedule.ttlMillis(op));
+                    })).build();
+            case COUNTER_GET -> new Request.Builder().url(countersBase + cacheId + "/" + key).get().build();
+            case COUNTER_CANCEL_REMOVAL -> new Request.Builder().url(countersBase + cacheId + "/" + key + "/cancel-removal")
+                    .post(EMPTY_BODY).build();
             case INCREMENT, DECREMENT -> new Request.Builder()
                     .url(countersBase + (op == KeyOpSchedule.Op.INCREMENT ? "increment/" : "decrement/") + cacheId)
                     .post(jsonBody(body -> {

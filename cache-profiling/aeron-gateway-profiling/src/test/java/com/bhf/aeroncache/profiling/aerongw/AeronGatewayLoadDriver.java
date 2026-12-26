@@ -11,6 +11,7 @@ import com.bhf.aeroncache.profiling.load.GatewayClientOps;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
 import com.bhf.aeroncache.profiling.load.PacedLoop;
 import com.bhf.aeroncache.profiling.load.ResponseTally;
+import com.bhf.aeroncache.profiling.load.SeedBarrier;
 import io.aeron.Aeron;
 import org.agrona.CloseHelper;
 import org.agrona.concurrent.AgentRunner;
@@ -43,6 +44,9 @@ import java.util.concurrent.locks.LockSupport;
 final class AeronGatewayLoadDriver implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(AeronGatewayLoadDriver.class);
+
+    /** Upper bound on waiting for a seed (e.g. COUNTER_POINT's counter creates) to be acknowledged. */
+    private static final long SEED_TIMEOUT_SECONDS = 120;
 
     private static final String REQUEST_ENDPOINT = "localhost:7075";
     private static final String RESPONSE_CONTROL_ENDPOINT = "localhost:7076";
@@ -174,14 +178,23 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     long driveSchedule(long seconds, ProfileScenario scenario) {
         var schedule = new KeyOpSchedule(scenario);
         var completedAtStart = completed.get();
-        var seqBase = scheduleSeq;
-        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-            var seq = seqBase + n;
+        java.util.function.LongConsumer issue = seq -> {
             var client = clients[(int) (seq % clients.length)];
             var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
             offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
-        });
+        };
+        // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
+        // increment can reach a counter that does not exist yet, however short the first window is.
+        if (scheduleSeq < schedule.seedOps()) {
+            var seedTarget = completed.get() + (schedule.seedOps() - scheduleSeq);
+            PacedLoop.runRange(scheduleSeq, schedule.seedOps(), scenario.ratePerSecond(), issue);
+            SeedBarrier.await(completed::get, seedTarget, SEED_TIMEOUT_SECONDS, scenario.workload() + " seed");
+            log.info("Seeded {} {} operations before driving", schedule.seedOps() - scheduleSeq, scenario.workload());
+            scheduleSeq = schedule.seedOps();
+        }
+        var seqBase = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> issue.accept(seqBase + n));
         scheduleSeq += issued;
         log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} responses observed", issued,
                 scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
