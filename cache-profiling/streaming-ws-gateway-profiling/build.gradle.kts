@@ -41,22 +41,6 @@ tasks.test {
 
     systemProperty("log4j2.configurationFile", "log4j2.xml")
 
-    fun profileProp(name: String) = (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
-    listOf(
-        "profile.durationSeconds",
-        "profile.warmupSeconds",
-        "profile.backend",
-        "profile.asprof",
-        "profile.allocInterval",
-        "profile.gatewayMaxHeap",
-        "profile.cacheCount",
-        "profile.keySpace",
-        "profile.valueSizeBytes",
-        "profile.mutationsPerSecond",
-        "profile.subscribersPerCache",
-        "aeron.cache.term.length"
-    ).forEach { prop -> profileProp(prop)?.let { systemProperty(prop, it) } }
-
     failOnNoDiscoveredTests = true
     testLogging {
         events("passed", "skipped", "failed")

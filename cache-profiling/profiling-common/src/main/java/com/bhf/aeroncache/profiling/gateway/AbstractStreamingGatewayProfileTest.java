@@ -52,16 +52,12 @@ public abstract class AbstractStreamingGatewayProfileTest {
 
     @Test
     void profileStreamingGateway() throws Exception {
-        var durationSeconds = ProfileProps.longProp("profile.durationSeconds", 120);
-        var warmupSeconds = ProfileProps.longProp("profile.warmupSeconds", 30);
-        var backendName = ProfileProps.str("profile.backend", "clustered");
+        var scenario = ProfileScenario.read(gatewayName());
+        var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var gatewayHeap = ProfileProps.str("profile.gatewayMaxHeap", "1g");
-        var cacheCount = ProfileProps.intProp("profile.cacheCount", 8);
-        var keySpace = ProfileProps.intProp("profile.keySpace", 256);
-        var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
-        var mutationsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
+        var cacheCount = scenario.cacheCount();
         // How many independent reading clients subscribe to each cache. Raising this fans a single mutation out
         // to N connections on the gateway's (single-writer) egress path without changing the write load, which is
         // the knob for profiling read fan-out. Default 1 keeps the historical one-subscriber-per-cache behaviour.
@@ -100,10 +96,11 @@ public abstract class AbstractStreamingGatewayProfileTest {
             var gatewayEnv = new HashMap<>(backend.gatewayEnv());
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
-            gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            gatewayEnv.put("NEAR_CACHE_ENABLED", scenario.nearCacheEnv());
             // Select the gateway's streaming JSON codec (jackson | dsljson) for the allocation A/B.
             gatewayEnv.put("STREAM_JSON_IMPL", streamJsonImpl);
-            log.info("Profiling {} gateway with STREAM_JSON_IMPL={}", gatewayName(), streamJsonImpl);
+            log.info("Profiling {} gateway ({}) with STREAM_JSON_IMPL={}, near cache {}", gatewayName(),
+                    scenario.workload(), streamJsonImpl, scenario.nearCache());
             gateway = GatewayLauncher.launch(gatewayMainClass(), gatewayPort(), gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
@@ -117,10 +114,10 @@ public abstract class AbstractStreamingGatewayProfileTest {
                     opened.size(), gatewayName(), cacheCount, subscribersPerCache);
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            long warmupWrites = drive(mutation, warmupSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long warmupWrites = drive(mutation, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
-            long captureWrites = drive(mutation, durationSeconds, cacheCount, keySpace, valueSizeBytes, mutationsPerSecond);
+            long captureWrites = drive(mutation, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
 
             long updates = opened.stream().mapToLong(StreamSubscriber::updateCount).sum();
@@ -144,8 +141,9 @@ public abstract class AbstractStreamingGatewayProfileTest {
                                 + "limits (e.g. OkHttp maxRequestsPerHost) and orchestrator backpressure");
             }
 
-            new ProfileReport(gatewayName(), backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    Map.of("subscribersPerCache", subscribersPerCache, "streamJsonImpl", streamJsonImpl))
+            new ProfileReport(gatewayName(), backendName, scenario.warmupSeconds(), scenario.durationSeconds(),
+                    gateway.pid(), jfr.toString(),
+                    scenario.params(Map.of("subscribersPerCache", subscribersPerCache, "streamJsonImpl", streamJsonImpl)))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             opened.forEach(CloseHelper::quietClose);
@@ -158,8 +156,17 @@ public abstract class AbstractStreamingGatewayProfileTest {
         }
     }
 
-    private static long drive(MutationGateway mutation, long seconds, int cacheCount, int keySpace,
-                              int valueSizeBytes, int ratePerSecond) {
+    /** Drive one window of the scenario's workload through the mutation gateway; returns the writes issued. */
+    private static long drive(MutationGateway mutation, ProfileScenario scenario, long seconds) {
+        return switch (scenario.workload()) {
+            case STREAM_FANOUT -> driveWrites(mutation, seconds, scenario.cacheCount(), scenario.keySpace(),
+                    scenario.valueSizeBytes(), scenario.ratePerSecond());
+            default -> throw new IllegalStateException("No streaming driver for workload " + scenario.workload());
+        };
+    }
+
+    private static long driveWrites(MutationGateway mutation, long seconds, int cacheCount, int keySpace,
+                                    int valueSizeBytes, int ratePerSecond) {
         var intervalNanos = ratePerSecond > 0 ? 1_000_000_000L / ratePerSecond : 0L;
         var start = System.nanoTime();
         var deadline = start + TimeUnit.SECONDS.toNanos(seconds);

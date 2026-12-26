@@ -7,6 +7,8 @@ import com.bhf.aeroncache.profiling.util.ExternalMediaDriver;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
+import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.Workload;
 import com.bhf.aeroncache.profiling.ProfiledCacheBackend;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
@@ -53,21 +55,26 @@ class CacheProfileTest {
 
     @Test
     void profileBackendCache() throws Exception {
-        var durationSeconds = ProfileProps.longProp("profile.durationSeconds", 120);
-        var warmupSeconds = ProfileProps.longProp("profile.warmupSeconds", 30);
-        var backendName = ProfileProps.str("profile.backend", "clustered");
+        // Legacy knob from the Cache Profiling workflow: NONE drives the read/write command mix; FULL/PATCH opens
+        // one whole-cache subscription per cache in that mode and drives write-only load so the backend's
+        // subscription fan-out (and, for PATCH, the merge-patch compute) is what the profile captures. With no
+        // explicit profile.workload it picks the preset; under STREAM_FANOUT it picks the subscription mode.
+        var requestedMode = ProfileProps.str("profile.subscriptionMode", "NONE").toUpperCase();
+        var scenario = ProfileScenario.read("cache",
+                "NONE".equals(requestedMode) ? Workload.KV_POINT : Workload.STREAM_FANOUT);
+        var subscriptionMode = switch (scenario.workload()) {
+            case KV_POINT -> "NONE";
+            case STREAM_FANOUT -> "NONE".equals(requestedMode) ? "PATCH" : requestedMode;
+        };
+        var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var cacheHeap = ProfileProps.str("profile.cacheMaxHeap", "1g");
-        var cacheCount = ProfileProps.intProp("profile.cacheCount", 8);
-        var keySpace = ProfileProps.intProp("profile.keySpace", 256);
-        var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
-        var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
-        var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
-        // NONE (default) drives the read/write command mix; FULL/PATCH opens one whole-cache subscription per
-        // cache and drives write-only load so the backend's subscription fan-out (and, for PATCH, the merge-patch
-        // compute) is what the profile captures.
-        var subscriptionMode = ProfileProps.str("profile.subscriptionMode", "NONE").toUpperCase();
+        var cacheCount = scenario.cacheCount();
+        var keySpace = scenario.keySpace();
+        var valueSizeBytes = scenario.valueSizeBytes();
+        var requestsPerSecond = scenario.ratePerSecond();
+        var readRatio = scenario.readRatio();
 
         var aeronDir = System.getenv("AERON_DIR");
         assertNotNull(aeronDir, "AERON_DIR must be set (test.env) so the shared external media driver, the "
@@ -102,10 +109,10 @@ class CacheProfileTest {
             }
 
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
-            driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            driver.drive(scenario.warmupSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
 
             profiler.start(cache.pid(), jfr);
-            driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            driver.drive(scenario.durationSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
             profiler.stop(cache.pid());
 
             if (subscribing) {
@@ -115,8 +122,8 @@ class CacheProfileTest {
                         driver.totalStreamUpdates(), cacheCount);
             }
 
-            new ProfileReport("backend-cache", backend.label(), warmupSeconds, durationSeconds, cache.pid(),
-                    jfr.toString(), Map.of("subscriptionMode", subscriptionMode))
+            new ProfileReport("backend-cache", backend.label(), scenario.warmupSeconds(), scenario.durationSeconds(),
+                    cache.pid(), jfr.toString(), scenario.params(Map.of("subscriptionMode", subscriptionMode)))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);

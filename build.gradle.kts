@@ -112,6 +112,17 @@ subprojects {
             // integration suites, so they are off unless -PskipIntegrationTests=false (the "Gateway Profiling"
             // workflow sets it); the default push/PR unit-test run skips them.
             enabled = !skipIntegrationTests
+
+            // Forward every -Pprofile.* run parameter (plus the Aeron term-length override) to the profiling JVM
+            // as a system property, so the manually triggered workflows can set any knob at dispatch time without
+            // a per-module allowlist. Blank values are skipped so an empty dispatch input falls back to the
+            // test's default (see ProfileProps).
+            project.properties
+                .filter { (name, value) ->
+                    (name.startsWith("profile.") || name == "aeron.cache.term.length") &&
+                        value?.toString()?.isNotBlank() == true
+                }
+                .forEach { (name, value) -> systemProperty(name, value.toString()) }
         }
 
         if (project.path.startsWith(":cache-integration:clustered:") ||

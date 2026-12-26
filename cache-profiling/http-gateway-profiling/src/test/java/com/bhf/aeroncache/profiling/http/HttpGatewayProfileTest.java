@@ -8,6 +8,7 @@ import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
+import com.bhf.aeroncache.profiling.ProfileScenario;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -38,17 +40,11 @@ class HttpGatewayProfileTest {
 
     @Test
     void profileHttpGateway() throws Exception {
-        var durationSeconds = ProfileProps.longProp("profile.durationSeconds", 120);
-        var warmupSeconds = ProfileProps.longProp("profile.warmupSeconds", 30);
-        var backendName = ProfileProps.str("profile.backend", "clustered");
+        var scenario = ProfileScenario.read("http");
+        var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var gatewayHeap = ProfileProps.str("profile.gatewayMaxHeap", "1g");
-        var cacheCount = ProfileProps.intProp("profile.cacheCount", 8);
-        var keySpace = ProfileProps.intProp("profile.keySpace", 256);
-        var valueSizeBytes = ProfileProps.intProp("profile.valueSizeBytes", 0);
-        var requestsPerSecond = ProfileProps.intProp("profile.mutationsPerSecond", 2000);
-        var readRatio = ProfileProps.doubleProp("profile.readRatio", 0.5);
         // How many independent client connections drive the load. The aggregate request rate above is split
         // evenly across them (not multiplied), so this isolates the cost of client/connection count at a fixed
         // total load. Default 1 keeps the historical single-client behaviour.
@@ -75,24 +71,25 @@ class HttpGatewayProfileTest {
             var gatewayEnv = new HashMap<>(backend.gatewayEnv());
             gatewayEnv.put("AERON_DIR", aeronDir);
             gatewayEnv.put("LAUNCH_EMBEDDED", "false");
-            gatewayEnv.put("NEAR_CACHE_ENABLED", "true");
+            gatewayEnv.put("NEAR_CACHE_ENABLED", scenario.nearCacheEnv());
             gateway = GatewayLauncher.launch(GATEWAY_MAIN, GATEWAY_PORT, gatewayEnv, gatewayHeap,
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             driver = new HttpLoadDriver().connect("http://localhost:" + GATEWAY_PORT, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(cacheCount);
-            log.info("Driving HTTP load with {} client(s)", clientCount);
+            driver.setupCaches(scenario.cacheCount());
+            log.info("Driving HTTP {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
+                    scenario.nearCache());
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
-            driver.drive(warmupSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
-            driver.drive(durationSeconds, cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
 
-            new ProfileReport("http", backendName, warmupSeconds, durationSeconds, gateway.pid(), jfr.toString(),
-                    java.util.Map.of("clientCount", clientCount))
+            new ProfileReport("http", backendName, scenario.warmupSeconds(), scenario.durationSeconds(), gateway.pid(),
+                    jfr.toString(), scenario.params(Map.of("clientCount", clientCount)))
                     .writeTo(Path.of("build", "reports", "profiling", "summary.json"));
         } finally {
             CloseHelper.quietClose(driver);
@@ -102,6 +99,14 @@ class HttpGatewayProfileTest {
             CloseHelper.quietClose(backend);
             // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown); closing it here races
             // still-live Aeron client conductors, whose default error handler calls System.exit(255).
+        }
+    }
+
+    private static void drive(HttpLoadDriver driver, ProfileScenario scenario, long seconds) {
+        switch (scenario.workload()) {
+            case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
+                    scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
+            default -> throw new IllegalStateException("No HTTP driver for workload " + scenario.workload());
         }
     }
 }
