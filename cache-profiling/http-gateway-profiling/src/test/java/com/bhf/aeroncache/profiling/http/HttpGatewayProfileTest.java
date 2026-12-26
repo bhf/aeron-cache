@@ -78,7 +78,12 @@ class HttpGatewayProfileTest {
 
             driver = new HttpLoadDriver().connect("http://localhost:" + GATEWAY_PORT, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(scenario.cacheCount(), scenario.workload().usesCounterCaches());
+            if (scenario.workload().usesKeyValueCaches()) {
+                driver.setupCaches(scenario.cacheCount(), false);
+            }
+            if (scenario.workload().usesCounterCaches()) {
+                driver.setupCaches(scenario.cacheCount(), true);
+            }
             log.info("Driving HTTP {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
 
@@ -90,6 +95,7 @@ class HttpGatewayProfileTest {
             drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
             driver.tally().stop();
+            driver.drainSchedule();
             if (scenario.expectsAllSuccess()) {
                 driver.tally().assertHealthy("http " + scenario.workload(), "200");
             }
@@ -112,7 +118,7 @@ class HttpGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
-            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL -> driver.driveSchedule(seconds, scenario);
+            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No HTTP driver for workload " + scenario.workload());
         }
     }

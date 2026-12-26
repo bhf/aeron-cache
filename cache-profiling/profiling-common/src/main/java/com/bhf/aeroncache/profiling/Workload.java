@@ -43,6 +43,21 @@ public enum Workload {
     COUNTER_TTL(false),
 
     /**
+     * Range reads over seeded state: get all entries, alternating key-value caches and counter caches. Every
+     * cache is first seeded with {@code profile.keySpace} entries of {@code profile.valueSizeBytes} values.
+     */
+    RANGE_READS(false),
+
+    /** Content hash over seeded state: get hash, alternating key-value caches and counter caches. */
+    HASH(false),
+
+    /**
+     * Admin reads over seeded state: cache stats, counter stats, pending timers, list caches, list counter
+     * caches. The seeded key-value entries carry a long TTL so the timers listing has real timers to return.
+     */
+    ADMIN_READS(false),
+
+    /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.
      */
@@ -56,7 +71,17 @@ public enum Workload {
 
     /** Whether this preset operates on counter caches (so drivers create counter caches for it). */
     public boolean usesCounterCaches() {
-        return this == COUNTERS || this == COUNTER_POINT || this == COUNTER_TTL;
+        return this == COUNTERS || this == COUNTER_POINT || this == COUNTER_TTL || readsSeededState();
+    }
+
+    /** Whether this preset operates on key-value caches (so drivers create key-value caches for it). */
+    public boolean usesKeyValueCaches() {
+        return this != COUNTERS && this != COUNTER_POINT && this != COUNTER_TTL;
+    }
+
+    /** Whether this preset only reads state that a seed wrote first (range reads, hash, admin reads). */
+    public boolean readsSeededState() {
+        return this == RANGE_READS || this == HASH || this == ADMIN_READS;
     }
 
     /** Whether this preset schedules expiring TTLs (so {@code profile.ttlMillis} belongs in its report). */

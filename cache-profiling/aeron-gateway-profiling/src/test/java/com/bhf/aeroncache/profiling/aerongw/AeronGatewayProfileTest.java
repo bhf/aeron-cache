@@ -86,8 +86,12 @@ class AeronGatewayProfileTest {
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS, clientCount);
-            driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS,
-                    scenario.workload().usesCounterCaches());
+            if (scenario.workload().usesKeyValueCaches()) {
+                driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, false);
+            }
+            if (scenario.workload().usesCounterCaches()) {
+                driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, true);
+            }
             log.info("Driving aeron {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
 
@@ -99,6 +103,7 @@ class AeronGatewayProfileTest {
             drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
             driver.tally().stop();
+            driver.drainSchedule();
             if (scenario.expectsAllSuccess()) {
                 driver.tally().assertHealthy("aeron " + scenario.workload(), "SUCCESS");
             }
@@ -121,7 +126,7 @@ class AeronGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
-            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL -> driver.driveSchedule(seconds, scenario);
+            case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }
     }

@@ -32,10 +32,12 @@ import java.util.Set;
  * @param ratePerSecond   target aggregate request rate ({@code 0} = unbounded).
  * @param readRatio       fraction of requests that are reads, for presets that mix reads and writes.
  * @param ttlMillis       short TTL for the {@link Workload#TTL} preset's expiring adds.
+ * @param seedRatePerSecond rate at which a preset's seed state is written before driving ({@code 0} = unbounded).
  */
 public record ProfileScenario(String target, Workload workload, boolean nearCache, String backend,
                               long warmupSeconds, long durationSeconds, int cacheCount, int keySpace,
-                              int valueSizeBytes, int ratePerSecond, double readRatio, long ttlMillis) {
+                              int valueSizeBytes, int ratePerSecond, double readRatio, long ttlMillis,
+                              int seedRatePerSecond) {
 
     private static final String TARGETS_RESOURCE = "/operation-profiling/targets.json";
 
@@ -82,7 +84,8 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
                 ProfileProps.intProp("profile.valueSizeBytes", 0),
                 ProfileProps.intProp("profile.mutationsPerSecond", 2000),
                 ProfileProps.doubleProp("profile.readRatio", 0.5),
-                ProfileProps.longProp("profile.ttlMillis", 250));
+                ProfileProps.longProp("profile.ttlMillis", 250),
+                ProfileProps.intProp("profile.seedRate", 20_000));
     }
 
     /**
@@ -111,14 +114,15 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
     /**
      * Whether every response in this scenario is expected to be SUCCESS, so the run should enforce
      * {@link com.bhf.aeroncache.profiling.load.ResponseTally}. Read-mixing presets are exempt when the near cache
-     * is on, because a near-cache read miss legitimately answers UNKNOWN_KEY / 404 (prime-and-return).
+     * is on, because a near-cache read miss legitimately answers UNKNOWN_KEY / 404 (prime-and-return); so are the
+     * seeded-state read presets, whose reads a near cache serves the same way.
      * {@link Workload#KV_POINT} is always exempt, keeping the baseline workflows' behaviour unchanged.
      */
     public boolean expectsAllSuccess() {
         if (workload == Workload.KV_POINT || workload == Workload.STREAM_FANOUT) {
             return false;
         }
-        return !(workload.mixesReads() && nearCache);
+        return !((workload.mixesReads() || workload.readsSeededState()) && nearCache);
     }
 
     /** The {@code NEAR_CACHE_ENABLED} value to hand the gateway under test. */
