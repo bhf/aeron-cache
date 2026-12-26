@@ -21,6 +21,7 @@ import okhttp3.WebSocketListener;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -218,6 +219,7 @@ final class BidiLoadDriver implements AutoCloseable {
                 case COUNTER_STATS, LIST_COUNTER_CACHES -> connection.command(WsOp.GET_COUNTER_STATS, corr, null, null,
                         null, 0L);
                 case TIMERS -> connection.command(WsOp.GET_TIMERS, corr, null, null, null, 0L);
+                case BULK -> connection.bulk(corr, schedule.bulkSteps(seq), scenario.valueSizeBytes());
             }
             for (var c : connections) {
                 if (c.failed) {
@@ -299,6 +301,7 @@ final class BidiLoadDriver implements AutoCloseable {
         private final int index;
         // Only populated while capturing is on (warm-up), so nothing accumulates during the steady load.
         private final Map<String, String> commandResponses = new ConcurrentHashMap<>();
+        private final Map<String, String> bulkFailures = new ConcurrentHashMap<>();
         private final AtomicLong streamUpdates = new AtomicLong();
         private final ResponseTally tally;
         private final AtomicLong responsesSeen;
@@ -389,12 +392,43 @@ final class BidiLoadDriver implements AutoCloseable {
             }
             frame.put("ttl", ttl);
             frame.put("counterValue", counterValue);
+            send(frame.toString());
+        }
+
+        private void send(String frame) {
             // Seeding runs far faster than steady load and send() silently drops frames once OkHttp's 16 MiB
             // outbound queue is full, so hold back while the queue is deep.
             while (webSocket.queueSize() > MAX_QUEUED_BYTES && !failed) {
                 LockSupport.parkNanos(100_000);
             }
-            webSocket.send(frame.toString());
+            webSocket.send(frame);
+        }
+
+        private void bulk(String correlationId, List<KeyOpSchedule.BulkStep> steps, int valueSizeBytes) {
+            var frame = MAPPER.createObjectNode();
+            frame.put("type", BidiClientMessage.BULK);
+            frame.put("correlationId", correlationId);
+            var operations = frame.putArray("operations");
+            for (var step : steps) {
+                var operation = operations.addObject();
+                operation.put("operationType", switch (step.op()) {
+                    case ADD -> "ADD_ITEM";
+                    case GET -> "GET_ITEM";
+                    case INCREMENT -> "INCREMENT_COUNTER";
+                    case COUNTER_GET -> "GET_COUNTER";
+                    default -> throw new IllegalStateException("No bulk mapping for " + step.op());
+                });
+                operation.put("requestId", correlationId + "-" + operations.size());
+                operation.put("cacheId", cacheId(step.cacheIndex()));
+                operation.put("key", step.key());
+                if (step.op() == KeyOpSchedule.Op.ADD) {
+                    operation.put("value", KeyOpSchedule.value(valueSizeBytes, step.seq()));
+                }
+                if (step.op() == KeyOpSchedule.Op.INCREMENT) {
+                    operation.put("counterValue", KeyOpSchedule.COUNTER_DELTA);
+                }
+            }
+            send(frame.toString());
         }
 
         private void subscribePatch(String correlationId, String cacheId) {
@@ -451,6 +485,21 @@ final class BidiLoadDriver implements AutoCloseable {
                 case BidiServerMessage.ERROR -> {
                     answered(node);
                     tally.record("ERROR");
+                }
+                case BidiServerMessage.BULK_RESPONSE -> {
+                    // A bulk request answers in one or more batches; it succeeds only if every operation did.
+                    var corr = node.path("correlationId").asText("");
+                    for (var operation : node.path("operationResponses")) {
+                        var status = operation.path("status").asText("UNKNOWN");
+                        if (!"SUCCESS".equals(status)) {
+                            bulkFailures.putIfAbsent(corr, status);
+                        }
+                    }
+                    if (node.path("endOfBatch").asBoolean(false)) {
+                        answered(node);
+                        var failure = bulkFailures.remove(corr);
+                        tally.record(failure == null ? "SUCCESS" : failure);
+                    }
                 }
                 case BidiServerMessage.HASH -> {
                     answered(node);

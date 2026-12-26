@@ -58,6 +58,13 @@ public enum Workload {
     ADMIN_READS(false),
 
     /**
+     * Bulk (atomic batch) requests of {@code profile.bulkSize} operations each, mixing key-value and counter
+     * operations in one batch: add item, get item, increment counter, get counter, walking the slots. Every key
+     * and counter is seeded first, so each operation succeeds whatever order the batches arrive in.
+     */
+    BULK(false),
+
+    /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.
      */
@@ -71,7 +78,7 @@ public enum Workload {
 
     /** Whether this preset operates on counter caches (so drivers create counter caches for it). */
     public boolean usesCounterCaches() {
-        return this == COUNTERS || this == COUNTER_POINT || this == COUNTER_TTL || readsSeededState();
+        return this == COUNTERS || this == COUNTER_POINT || this == COUNTER_TTL || seedsKeysAndCounters();
     }
 
     /** Whether this preset operates on key-value caches (so drivers create key-value caches for it). */
@@ -82,6 +89,11 @@ public enum Workload {
     /** Whether this preset only reads state that a seed wrote first (range reads, hash, admin reads). */
     public boolean readsSeededState() {
         return this == RANGE_READS || this == HASH || this == ADMIN_READS;
+    }
+
+    /** Whether this preset first seeds every slot with both a key-value entry and a counter. */
+    public boolean seedsKeysAndCounters() {
+        return readsSeededState() || this == BULK;
     }
 
     /** Whether this preset schedules expiring TTLs (so {@code profile.ttlMillis} belongs in its report). */

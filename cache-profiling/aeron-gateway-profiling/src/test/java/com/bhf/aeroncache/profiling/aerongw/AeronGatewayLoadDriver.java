@@ -2,6 +2,7 @@ package com.bhf.aeroncache.profiling.aerongw;
 
 import com.bhf.aeroncache.gateway.client.application.GatewayClient;
 import com.bhf.aeroncache.gateway.client.application.GatewayClientListener;
+import com.bhf.aeroncache.gateway.client.model.GatewayBulkOpResult;
 import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
@@ -199,9 +200,9 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         java.util.function.LongConsumer issue = seq -> {
             window.acquire();
             var client = clients[(int) (seq % clients.length)];
-            var cacheId = cacheId(schedule.cacheIndex(seq));
             var corr = next();
-            offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, cacheId, scenario.valueSizeBytes()));
+            offer(() -> GatewayClientOps.issue(client, schedule, seq, corr, AeronGatewayLoadDriver::cacheId,
+                    scenario.valueSizeBytes()));
         };
         // A seed (e.g. COUNTER_POINT's counter creates) is issued in full before anything else, so no get or
         // increment can reach a counter that does not exist yet, however short the first window is.
@@ -267,6 +268,7 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
     private final class CommandResponseListener implements GatewayClientListener {
 
         private final Map<String, OperationStatus> responses = new ConcurrentHashMap<>();
+        private final Map<String, String> bulkFailures = new ConcurrentHashMap<>();
         private volatile boolean capture = true;
 
         @Override
@@ -310,6 +312,21 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         @Override
         public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
+        }
+
+        @Override
+        public void onBulkResponse(String correlationId, List<GatewayBulkOpResult> results, boolean endOfBatch) {
+            // A bulk request answers in one or more batches; it succeeds only if every operation in it did.
+            for (var result : results) {
+                if (result.status() != OperationStatus.SUCCESS && correlationId != null) {
+                    bulkFailures.putIfAbsent(correlationId, String.valueOf(result.status()));
+                }
+            }
+            if (endOfBatch) {
+                completed.incrementAndGet();
+                var failure = correlationId == null ? null : bulkFailures.remove(correlationId);
+                tally.record(failure == null ? "SUCCESS" : failure);
+            }
         }
 
         @Override

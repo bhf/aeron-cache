@@ -33,11 +33,12 @@ import java.util.Set;
  * @param readRatio       fraction of requests that are reads, for presets that mix reads and writes.
  * @param ttlMillis       short TTL for the {@link Workload#TTL} preset's expiring adds.
  * @param seedRatePerSecond rate at which a preset's seed state is written before driving ({@code 0} = unbounded).
+ * @param bulkSize        operations per bulk request, for the {@link Workload#BULK} preset.
  */
 public record ProfileScenario(String target, Workload workload, boolean nearCache, String backend,
                               long warmupSeconds, long durationSeconds, int cacheCount, int keySpace,
                               int valueSizeBytes, int ratePerSecond, double readRatio, long ttlMillis,
-                              int seedRatePerSecond) {
+                              int seedRatePerSecond, int bulkSize) {
 
     private static final String TARGETS_RESOURCE = "/operation-profiling/targets.json";
 
@@ -85,7 +86,15 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
                 ProfileProps.intProp("profile.mutationsPerSecond", 2000),
                 ProfileProps.doubleProp("profile.readRatio", 0.5),
                 ProfileProps.longProp("profile.ttlMillis", 250),
-                ProfileProps.intProp("profile.seedRate", 20_000));
+                ProfileProps.intProp("profile.seedRate", 20_000),
+                bulkSize(ProfileProps.intProp("profile.bulkSize", 16)));
+    }
+
+    private static int bulkSize(int bulkSize) {
+        if (bulkSize < 1) {
+            throw new IllegalArgumentException("profile.bulkSize must be at least 1, got " + bulkSize);
+        }
+        return bulkSize;
     }
 
     /**
@@ -106,6 +115,9 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
         }
         if (workload.usesTtl()) {
             params.put("ttlMillis", ttlMillis);
+        }
+        if (workload == Workload.BULK) {
+            params.put("bulkSize", bulkSize);
         }
         params.putAll(extra);
         return params;
