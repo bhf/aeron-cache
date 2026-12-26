@@ -20,6 +20,9 @@ import java.util.concurrent.ThreadLocalRandom;
  *       {@code profile.ttlMillis} TTL whose timer then fires and removes the entry. This exercises timer
  *       scheduling, cancellation and expiry. Keep {@code ttlMillis} below the wave duration
  *       ({@code cacheCount x keySpace / rate}) so the expiry lands before the slot's next long-TTL add.</li>
+ *   <li>{@link Workload#COUNTERS}: add a counter (initial value), increment, increment, decrement, set, remove.
+ *       Counter operations target counter caches, which live in their own namespace, so drivers create counter
+ *       caches under the usual cache ids for this preset.</li>
  * </ul>
  * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
  * caches and keys independently.
@@ -38,19 +41,40 @@ public final class KeyOpSchedule {
         /** Add with the short TTL; its timer fires and removes the entry. */
         ADD_EXPIRING,
         PATCH,
-        REMOVE;
+        REMOVE,
+        /** Add a counter with an initial value ({@link #counterValue}). */
+        COUNTER_ADD,
+        /** Increment a counter by {@link #COUNTER_DELTA}. */
+        INCREMENT,
+        /** Decrement a counter by {@link #COUNTER_DELTA}. */
+        DECREMENT,
+        /** Set a counter to {@link #counterValue}. */
+        COUNTER_SET,
+        /** Remove a counter. */
+        COUNTER_REMOVE;
 
         /** Whether this is an add (with or without a TTL). */
         public boolean isAdd() {
             return this == ADD || this == ADD_HELD || this == ADD_EXPIRING;
         }
+
+        /** Whether this operation targets a counter cache rather than a key-value cache. */
+        public boolean isCounter() {
+            return this == COUNTER_ADD || this == INCREMENT || this == DECREMENT || this == COUNTER_SET
+                    || this == COUNTER_REMOVE;
+        }
     }
+
+    /** Amount each {@link Op#INCREMENT} / {@link Op#DECREMENT} changes a counter by. */
+    public static final long COUNTER_DELTA = 1L;
 
     /** TTL for {@link Op#ADD_HELD}: long enough that it is always cancelled before firing. */
     public static final long HELD_TTL_MILLIS = 600_000L;
 
     private static final Op[] KV_WRITES_LIFECYCLE = {Op.ADD, Op.PATCH, Op.PATCH, Op.REMOVE};
     private static final Op[] TTL_LIFECYCLE = {Op.ADD_HELD, Op.CANCEL_REMOVAL, Op.ADD_EXPIRING};
+    private static final Op[] COUNTERS_LIFECYCLE = {
+            Op.COUNTER_ADD, Op.INCREMENT, Op.INCREMENT, Op.DECREMENT, Op.COUNTER_SET, Op.COUNTER_REMOVE};
 
     private final Workload workload;
     private final int cacheCount;
@@ -70,6 +94,7 @@ public final class KeyOpSchedule {
         this.lifecycle = switch (workload) {
             case KV_WRITES -> KV_WRITES_LIFECYCLE;
             case TTL -> TTL_LIFECYCLE;
+            case COUNTERS -> COUNTERS_LIFECYCLE;
             case KV_POINT -> null;
             default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
         };
@@ -134,6 +159,11 @@ public final class KeyOpSchedule {
             return "{\"v\":" + seq + "}";
         }
         return "{\"v\":\"" + "x".repeat(valueSizeBytes) + "\",\"n\":" + seq + "}";
+    }
+
+    /** The value a {@link Op#COUNTER_ADD} or {@link Op#COUNTER_SET} writes at {@code seq}. */
+    public static long counterValue(long seq) {
+        return seq;
     }
 
     /** A JSON merge patch that changes one field, so every patch is a real merge. */

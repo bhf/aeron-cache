@@ -7,8 +7,8 @@ import okhttp3.OkHttpClient;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Opens streaming-WebSocket patch subscriptions on the {@code /api/ws/v1/cache/<id>?mode=patch} routes over one
- * shared OkHttp client.
+ * Opens streaming-WebSocket patch subscriptions on the {@code /api/ws/v1/cache/<id>?mode=patch} routes (and counter
+ * subscriptions on {@code /api/ws/v1/counter/<id>}) over one shared OkHttp client.
  */
 final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
 
@@ -17,6 +17,7 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
 
     private final OkHttpClient client;
     private final String base;
+    private final String countersBase;
 
     WsStreamSubscriberFactory(String host, int port) {
         this.client = new OkHttpClient.Builder()
@@ -29,11 +30,17 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
         client.dispatcher().setMaxRequests(MAX_CONCURRENT_SUBSCRIPTIONS);
         client.dispatcher().setMaxRequestsPerHost(MAX_CONCURRENT_SUBSCRIPTIONS);
         this.base = "ws://" + host + ":" + port + "/api/ws/v1/cache/";
+        this.countersBase = "ws://" + host + ":" + port + "/api/ws/v1/counter/";
     }
 
     @Override
     public StreamSubscriber subscribePatch(String cacheId) {
         return new WsStreamSubscriber(client, base + cacheId + "?mode=patch");
+    }
+
+    @Override
+    public StreamSubscriber subscribeCounters(String cacheId) {
+        return new WsStreamSubscriber(client, countersBase + cacheId);
     }
 
     @Override

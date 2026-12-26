@@ -26,9 +26,9 @@ on:
         type: string
         default: '["clustered", "ephemeral"]'
       workloads:
-        description: 'JSON array of presets: KV_POINT, KV_WRITES, TTL, STREAM_FANOUT (unsupported target pairs are skipped)'
+        description: 'JSON array of presets: KV_POINT, KV_WRITES, TTL, COUNTERS, STREAM_FANOUT (unsupported pairs are skipped)'
         type: string
-        default: '["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT"]'
+        default: '["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "STREAM_FANOUT"]'
       nearCache:
         description: 'Gateway near cache: on, off, or both (adds a matrix dimension). Ignored for the cache target.'
         type: choice

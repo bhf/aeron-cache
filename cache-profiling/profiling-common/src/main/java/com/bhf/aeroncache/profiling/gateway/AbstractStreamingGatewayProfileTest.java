@@ -2,6 +2,8 @@ package com.bhf.aeroncache.profiling.gateway;
 
 import com.bhf.aeroncache.profiling.*;
 import com.bhf.aeroncache.profiling.backend.Backend;
+import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
+import com.bhf.aeroncache.profiling.load.PacedLoop;
 import com.bhf.aeroncache.profiling.backend.Backends;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriber;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
@@ -58,6 +60,9 @@ public abstract class AbstractStreamingGatewayProfileTest {
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
         var gatewayHeap = ProfileProps.str("profile.gatewayMaxHeap", "1g");
         var cacheCount = scenario.cacheCount();
+        // COUNTERS on a subscribe-only gateway profiles counter fan-out: readers subscribe to counter caches while
+        // the mutation gateway drives the counter lifecycle.
+        var counters = scenario.workload() == Workload.COUNTERS;
         // How many independent reading clients subscribe to each cache. Raising this fans a single mutation out
         // to N connections on the gateway's (single-writer) egress path without changing the write load, which is
         // the knob for profiling read fan-out. Default 1 keeps the historical one-subscriber-per-cache behaviour.
@@ -89,7 +94,11 @@ public abstract class AbstractStreamingGatewayProfileTest {
             mutation = new MutationGateway();
             mutation.start(aeronDir, MUTATION_CONNECT_TIMEOUT_SECONDS);
             for (int i = 0; i < cacheCount; i++) {
-                mutation.createCache(cacheId(i), CACHE_CREATE_TIMEOUT_SECONDS);
+                if (counters) {
+                    mutation.createCounterCache(cacheId(i), CACHE_CREATE_TIMEOUT_SECONDS);
+                } else {
+                    mutation.createCache(cacheId(i), CACHE_CREATE_TIMEOUT_SECONDS);
+                }
             }
             mutation.stopCapturing();
 
@@ -107,7 +116,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
             subscribers = newSubscriberFactory("localhost", gatewayPort());
             for (int i = 0; i < cacheCount; i++) {
                 for (int s = 0; s < subscribersPerCache; s++) {
-                    opened.add(subscribers.subscribePatch(cacheId(i)));
+                    opened.add(counters ? subscribers.subscribeCounters(cacheId(i)) : subscribers.subscribePatch(cacheId(i)));
                 }
             }
             log.info("Opened {} {} subscriptions ({} caches x {} subscribers/cache)",
@@ -156,9 +165,23 @@ public abstract class AbstractStreamingGatewayProfileTest {
         }
     }
 
+    /** Counter-lifecycle position, carried across warm-up and capture so the lifecycle never restarts mid-wave. */
+    private long counterSeq;
+
     /** Drive one window of the scenario's workload through the mutation gateway; returns the writes issued. */
-    private static long drive(MutationGateway mutation, ProfileScenario scenario, long seconds) {
+    private long drive(MutationGateway mutation, ProfileScenario scenario, long seconds) {
         return switch (scenario.workload()) {
+            case COUNTERS -> {
+                var schedule = new KeyOpSchedule(scenario);
+                var seqBase = counterSeq;
+                var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+                    var seq = seqBase + n;
+                    mutation.issue(schedule, seq, cacheId(schedule.cacheIndex(seq)), scenario.valueSizeBytes());
+                });
+                counterSeq += issued;
+                log.info("Drove {} counter operations in {}s ({}/s target)", issued, seconds, scenario.ratePerSecond());
+                yield issued;
+            }
             case STREAM_FANOUT -> driveWrites(mutation, seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
             default -> throw new IllegalStateException("No streaming driver for workload " + scenario.workload());

@@ -86,7 +86,8 @@ class AeronGatewayProfileTest {
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS, clientCount);
-            driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS);
+            driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS,
+                    scenario.workload() == Workload.COUNTERS);
             log.info("Driving aeron {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
 
@@ -120,7 +121,7 @@ class AeronGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
-            case KV_WRITES, TTL -> driver.driveSchedule(seconds, scenario);
+            case KV_WRITES, TTL, COUNTERS -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }
     }

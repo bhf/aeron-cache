@@ -24,6 +24,13 @@ public enum Workload {
     TTL(false),
 
     /**
+     * Counter lifecycle per key: add (initial value), increment, increment, decrement, set, remove. On the
+     * subscribe-only streaming gateways the same lifecycle is driven through the mutation gateway while readers
+     * subscribe to the counter streams, so it profiles counter fan-out instead.
+     */
+    COUNTERS(false),
+
+    /**
      * Writes fanned out to subscribers: whole-cache subscriptions are opened and write-only load is driven, so
      * the capture reflects the streaming/subscription push path.
      */
