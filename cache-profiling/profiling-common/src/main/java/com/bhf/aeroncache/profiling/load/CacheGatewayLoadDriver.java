@@ -8,6 +8,7 @@ import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import io.aeron.Aeron;
 import org.agrona.CloseHelper;
@@ -189,36 +190,40 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
      * @param patch          {@code true} for patch-mode subscriptions, {@code false} for full-mode.
      * @param timeoutSeconds how long to wait for every subscription to be acknowledged.
      */
-    public void subscribeAll(int cacheCount, boolean patch, long timeoutSeconds) {
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+    public void subscribeAll(int cacheCount, FanoutSpec fanout, long timeoutSeconds) {
+        var cacheIds = new ArrayList<String>();
         for (int i = 0; i < cacheCount; i++) {
-            subscribe(cacheId(i), patch);
+            cacheIds.add(cacheId(i));
         }
+        var groups = fanout.groups(cacheIds);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        groups.forEach(group -> subscribe(group, fanout.patch()));
         var lastSend = System.nanoTime();
         while (listener.ackedCaches.size() < cacheCount) {
             if (System.nanoTime() > deadline) {
                 throw new IllegalStateException("Only " + listener.ackedCaches.size() + " of " + cacheCount
-                        + " subscriptions acknowledged within " + timeoutSeconds + "s");
+                        + " caches' subscriptions acknowledged within " + timeoutSeconds + "s");
             }
             if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
-                for (int i = 0; i < cacheCount; i++) {
-                    if (!listener.ackedCaches.contains(cacheId(i))) {
-                        subscribe(cacheId(i), patch);
+                for (var group : groups) {
+                    if (!listener.ackedCaches.containsAll(group.cacheIds())) {
+                        subscribe(group, fanout.patch());
                     }
                 }
                 lastSend = System.nanoTime();
             }
             LockSupport.parkNanos(5_000_000L);
         }
-        log.info("Opened {} whole-cache {} subscriptions", cacheCount, patch ? "patch" : "full");
+        log.info("Opened {} {} {} subscriptions over {} caches", groups.size(), fanout.selector(), fanout.modeName(),
+                cacheCount);
     }
 
     /**
-     * Send one whole-cache subscription. {@code keys=null} denotes a whole-cache subscription; snapshot is off
-     * since the caches are freshly created and empty, so no snapshot work dominates the write-driven profile.
+     * Send one subscription request. Snapshot is off since the caches are freshly created and empty, so no snapshot
+     * work dominates the write-driven profile.
      */
-    private void subscribe(String cacheId, boolean patch) {
-        offer(() -> client.subscribe(next(), List.of(cacheId), null, patch, false, false));
+    private void subscribe(FanoutSpec.Group group, boolean patch) {
+        offer(() -> client.subscribe(next(), group.cacheIds(), group.keys(), patch, false, false));
     }
 
     /**

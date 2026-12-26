@@ -119,6 +119,9 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
         if (workload == Workload.BULK) {
             params.put("bulkSize", bulkSize);
         }
+        if (workload == Workload.STREAM_FANOUT) {
+            params.putAll(FanoutSpec.read(this).params());
+        }
         params.putAll(extra);
         return params;
     }

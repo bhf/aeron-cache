@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.sse;
 
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriber;
 import com.bhf.aeroncache.profiling.stream.StreamSubscriberFactory;
 import okhttp3.OkHttpClient;
@@ -21,6 +22,7 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     private final OkHttpClient client;
     private final EventSource.Factory factory;
     private final String base;
+    private final String multiBase;
     private final String countersBase;
 
     SseStreamSubscriberFactory(String host, int port) {
@@ -34,12 +36,8 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
         client.dispatcher().setMaxRequestsPerHost(MAX_CONCURRENT_SUBSCRIPTIONS);
         this.factory = EventSources.createFactory(client);
         this.base = "http://" + host + ":" + port + "/api/sse/v1/cache/";
+        this.multiBase = "http://" + host + ":" + port + "/api/sse/v1/caches/";
         this.countersBase = "http://" + host + ":" + port + "/api/sse/v1/counter/";
-    }
-
-    @Override
-    public StreamSubscriber subscribePatch(String cacheId) {
-        return new SseStreamSubscriber(factory, base + cacheId + "?mode=patch");
     }
 
     @Override
@@ -50,6 +48,12 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     @Override
     public StreamSubscriber subscribeFull(String cacheId, boolean hydrate, Consumer<String> onAnswer) {
         return new SseStreamSubscriber(factory, base + (hydrate ? "hydrate/" : "") + cacheId, onAnswer);
+    }
+
+    @Override
+    public StreamSubscriber subscribe(FanoutSpec.Group group, boolean patch) {
+        var prefix = StreamSubscriberFactory.isMulti(group) ? multiBase : base;
+        return new SseStreamSubscriber(factory, prefix + StreamSubscriberFactory.fanoutPath(group, patch));
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.profiling.bidi;
 
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.load.InFlightWindow;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
@@ -21,6 +22,7 @@ import okhttp3.WebSocketListener;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -87,25 +89,31 @@ final class BidiLoadDriver implements AutoCloseable {
      * subscription on each cache from every connection, so each write fans out to all connections. Command-only
      * presets leave {@code subscribe} off so the capture holds the command path alone.
      */
-    void setupCaches(int cacheCount, boolean subscribe) {
-        setupCaches(cacheCount, subscribe, false);
-    }
-
-    /** As {@link #setupCaches(int, boolean)}, creating counter caches (same ids) when {@code counters} is set. */
-    void setupCaches(int cacheCount, boolean subscribe, boolean counters) {
+    /**
+     * Create {@code cacheCount} caches (counter caches, under the same ids, when {@code counters} is set) and, when
+     * {@code fanout} is given, open its subscriptions on every connection.
+     */
+    void setupCaches(int cacheCount, FanoutSpec fanout, boolean counters) {
         var creator = connections[0];
         for (int i = 0; i < cacheCount; i++) {
             creator.command(counters ? WsOp.CREATE_COUNTER_CACHE : WsOp.CREATE_CACHE, "create-" + i, cacheId(i),
                     null, null, 0L);
         }
-        if (!subscribe) {
+        if (fanout == null) {
             return;
         }
+        var cacheIds = new ArrayList<String>();
+        for (int i = 0; i < cacheCount; i++) {
+            cacheIds.add(cacheId(i));
+        }
+        var groups = fanout.groups(cacheIds);
         for (var connection : connections) {
-            for (int i = 0; i < cacheCount; i++) {
-                connection.subscribePatch("sub-" + connection.index + "-" + i, cacheId(i));
+            for (int g = 0; g < groups.size(); g++) {
+                connection.subscribeFanout("sub-" + connection.index + "-" + g, groups.get(g), fanout.modeName());
             }
         }
+        log.info("Opened {} {} {} subscriptions on each of {} connections", groups.size(), fanout.selector(),
+                fanout.modeName(), connections.length);
     }
 
     /**
@@ -460,16 +468,21 @@ final class BidiLoadDriver implements AutoCloseable {
             send(frame.toString());
         }
 
-        private void subscribePatch(String correlationId, String cacheId) {
+        private void subscribeFanout(String correlationId, FanoutSpec.Group group, String mode) {
             var frame = MAPPER.createObjectNode();
             frame.put("type", BidiClientMessage.SUBSCRIBE);
             frame.put("correlationId", correlationId);
             frame.put("counters", false);
             frame.put("sendSnapshot", false);
             ArrayNode caches = frame.putArray("caches");
-            ObjectNode selector = caches.addObject();
-            selector.put("cacheId", cacheId);
-            selector.put("mode", "PATCH");
+            for (int i = 0; i < group.cacheIds().size(); i++) {
+                ObjectNode selector = caches.addObject();
+                selector.put("cacheId", group.cacheIds().get(i));
+                if (group.keys() != null) {
+                    selector.put("key", group.keys().get(i));
+                }
+                selector.put("mode", mode);
+            }
             webSocket.send(frame.toString());
         }
 
