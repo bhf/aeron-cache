@@ -26,9 +26,9 @@ on:
         type: string
         default: '["clustered", "ephemeral"]'
       workloads:
-        description: 'JSON array of workload presets (see targets.json for which target supports which)'
+        description: 'JSON array of presets: KV_POINT, KV_WRITES, TTL, STREAM_FANOUT (unsupported target pairs are skipped)'
         type: string
-        default: '["KV_POINT", "STREAM_FANOUT"]'
+        default: '["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT"]'
       nearCache:
         description: 'Gateway near cache: on, off, or both (adds a matrix dimension). Ignored for the cache target.'
         type: choice
@@ -65,6 +65,10 @@ on:
         description: 'Fraction of requests that are reads, for presets that mix reads and writes (0.0-1.0)'
         type: string
         default: '0.5'
+      ttlMillis:
+        description: 'TTL preset: short TTL (ms) of the expiring adds; keep below cacheCount x keySpace / rate'
+        type: string
+        default: '250'
       fanoutMode:
         description: 'Subscription mode for STREAM_FANOUT on the cache target (gateways fan out PATCH)'
         type: choice
@@ -159,6 +163,7 @@ jobs:
           PY
 
   profile:
+    name: ${{ matrix.label }}
     needs: plan
     strategy:
       fail-fast: false
@@ -179,5 +184,6 @@ jobs:
         -Pprofile.valueSizeBytes=${{ inputs.valueSizeBytes }}
         -Pprofile.mutationsPerSecond=${{ inputs.mutationsPerSecond }}
         -Pprofile.readRatio=${{ inputs.readRatio }}
+        -Pprofile.ttlMillis=${{ inputs.ttlMillis }}
         -Pprofile.subscriptionMode=${{ inputs.fanoutMode }}
         -Pprofile.allocInterval=${{ inputs.allocInterval }}

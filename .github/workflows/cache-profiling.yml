@@ -53,6 +53,7 @@ on:
 
 jobs:
   profile:
+    name: cache (${{ matrix.backend }})
     strategy:
       fail-fast: false
       matrix:

@@ -1,5 +1,9 @@
 package com.bhf.aeroncache.profiling.http;
 
+import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.load.KeyOpSchedule;
+import com.bhf.aeroncache.profiling.load.PacedLoop;
+import com.bhf.aeroncache.profiling.load.ResponseTally;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -34,6 +38,7 @@ final class HttpLoadDriver implements AutoCloseable {
 
     private final AtomicLong completed = new AtomicLong();
     private final AtomicLong errors = new AtomicLong();
+    private final ResponseTally tally = new ResponseTally();
 
     // One independent client per driving connection. Each has its own dispatcher and connection pool, so the
     // gateway sees clientCount distinct client connection sets rather than one. Warm-up and cache creation use
@@ -126,6 +131,71 @@ final class HttpLoadDriver implements AutoCloseable {
         return issued;
     }
 
+    /**
+     * Running schedule position, carried across drive windows (warm-up then capture) so the per-key lifecycle
+     * continues where it left off instead of restarting mid-wave.
+     */
+    private long scheduleSeq;
+
+    /**
+     * Drive the scenario's single-key schedule ({@link KeyOpSchedule}) for {@code seconds}, round-robined across
+     * the clients, recording every response's HTTP status code into {@link #tally()}. Timed adds use the
+     * {@code /cache/timed/{cacheId}} route; cancels use {@code /cache/{cacheId}/{key}/cancel-removal}. Returns the
+     * number of requests issued.
+     */
+    long driveSchedule(long seconds, ProfileScenario scenario) {
+        var schedule = new KeyOpSchedule(scenario);
+        var completedAtStart = completed.get();
+        var errorsAtStart = errors.get();
+        var base = scheduleSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+            var seq = base + n;
+            var client = clients[(int) (seq % clients.length)];
+            enqueue(client, scheduledRequest(schedule, seq, scenario.valueSizeBytes()));
+        });
+        scheduleSeq += issued;
+        log.info("Issued {} {} requests in {}s ({}/s target) across {} clients; {} completed, {} errors", issued,
+                scenario.workload(), seconds, scenario.ratePerSecond(), clients.length,
+                completed.get() - completedAtStart, errors.get() - errorsAtStart);
+        return issued;
+    }
+
+    /** HTTP status codes recorded while {@link ResponseTally#start() started}. */
+    ResponseTally tally() {
+        return tally;
+    }
+
+    private Request scheduledRequest(KeyOpSchedule schedule, long seq, int valueSizeBytes) {
+        var cacheId = cacheId(schedule.cacheIndex(seq));
+        var key = schedule.key(seq);
+        var op = schedule.op(seq);
+        var itemUrl = base + cacheId + "/" + key;
+        return switch (op) {
+            case GET -> new Request.Builder().url(itemUrl).get().build();
+            case ADD -> new Request.Builder().url(base + cacheId).post(itemBody(key, valueSizeBytes, seq)).build();
+            case ADD_HELD, ADD_EXPIRING -> new Request.Builder().url(base + "timed/" + cacheId)
+                    .post(jsonBody(body -> {
+                        body.put("key", key);
+                        body.put("value", KeyOpSchedule.value(valueSizeBytes, seq));
+                        body.put("ttl", schedule.ttlMillis(op));
+                    })).build();
+            case PATCH -> new Request.Builder().url(itemUrl)
+                    .patch(jsonBody(body -> body.put("value", KeyOpSchedule.patch(seq)))).build();
+            case REMOVE -> new Request.Builder().url(itemUrl).delete().build();
+            case CANCEL_REMOVAL -> new Request.Builder().url(itemUrl + "/cancel-removal").post(EMPTY_BODY).build();
+        };
+    }
+
+    private static RequestBody jsonBody(java.util.function.Consumer<com.fasterxml.jackson.databind.node.ObjectNode> fill) {
+        try {
+            var body = MAPPER.createObjectNode();
+            fill.accept(body);
+            return RequestBody.create(MAPPER.writeValueAsString(body), JSON);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not build request body", e);
+        }
+    }
+
     private void enqueue(OkHttpClient client, Request request) {
         client.newCall(request).enqueue(new Callback() {
             @Override
@@ -133,12 +203,14 @@ final class HttpLoadDriver implements AutoCloseable {
                 // A near-cache read miss answers 404 (prime-and-return); that is expected gateway work, not an error.
                 try (response) {
                     completed.incrementAndGet();
+                    tally.record(Integer.toString(response.code()));
                 }
             }
 
             @Override
             public void onFailure(Call call, IOException e) {
                 errors.incrementAndGet();
+                tally.record("IO_FAILURE");
             }
         });
     }

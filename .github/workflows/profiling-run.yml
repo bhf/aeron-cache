@@ -38,7 +38,7 @@ env:
 
 jobs:
   profile:
-    name: ${{ inputs.label }}
+    name: Profile
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeoutMinutes }}
 

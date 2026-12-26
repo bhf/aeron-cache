@@ -31,10 +31,11 @@ import java.util.Set;
  * @param valueSizeBytes  value payload size ({@code 0} = tiny single-field value).
  * @param ratePerSecond   target aggregate request rate ({@code 0} = unbounded).
  * @param readRatio       fraction of requests that are reads, for presets that mix reads and writes.
+ * @param ttlMillis       short TTL for the {@link Workload#TTL} preset's expiring adds.
  */
 public record ProfileScenario(String target, Workload workload, boolean nearCache, String backend,
                               long warmupSeconds, long durationSeconds, int cacheCount, int keySpace,
-                              int valueSizeBytes, int ratePerSecond, double readRatio) {
+                              int valueSizeBytes, int ratePerSecond, double readRatio, long ttlMillis) {
 
     private static final String TARGETS_RESOURCE = "/operation-profiling/targets.json";
 
@@ -80,7 +81,8 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
                 ProfileProps.intProp("profile.keySpace", 256),
                 ProfileProps.intProp("profile.valueSizeBytes", 0),
                 ProfileProps.intProp("profile.mutationsPerSecond", 2000),
-                ProfileProps.doubleProp("profile.readRatio", 0.5));
+                ProfileProps.doubleProp("profile.readRatio", 0.5),
+                ProfileProps.longProp("profile.ttlMillis", 250));
     }
 
     /**
@@ -98,6 +100,9 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
         params.put("mutationsPerSecond", ratePerSecond);
         if (workload.mixesReads()) {
             params.put("readRatio", readRatio);
+        }
+        if (workload == Workload.TTL) {
+            params.put("ttlMillis", ttlMillis);
         }
         params.putAll(extra);
         return params;

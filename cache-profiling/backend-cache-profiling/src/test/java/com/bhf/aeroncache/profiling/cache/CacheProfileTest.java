@@ -52,6 +52,7 @@ class CacheProfileTest {
     private static final long GATEWAY_READY_TIMEOUT_SECONDS = 120;
     private static final long CACHE_CREATE_TIMEOUT_SECONDS = 60;
     private static final long SUBSCRIBE_TIMEOUT_SECONDS = 60;
+    private static final long TTL_VERIFY_TIMEOUT_SECONDS = 60;
 
     @Test
     void profileBackendCache() throws Exception {
@@ -63,8 +64,8 @@ class CacheProfileTest {
         var scenario = ProfileScenario.read("cache",
                 "NONE".equals(requestedMode) ? Workload.KV_POINT : Workload.STREAM_FANOUT);
         var subscriptionMode = switch (scenario.workload()) {
-            case KV_POINT -> "NONE";
             case STREAM_FANOUT -> "NONE".equals(requestedMode) ? "PATCH" : requestedMode;
+            default -> "NONE";
         };
         var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
@@ -109,11 +110,28 @@ class CacheProfileTest {
             }
 
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
-            driver.drive(scenario.warmupSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            var scheduled = scenario.workload() == Workload.KV_WRITES || scenario.workload() == Workload.TTL;
+            if (scheduled) {
+                driver.driveSchedule(scenario.warmupSeconds(), scenario);
+            } else {
+                driver.drive(scenario.warmupSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            }
 
             profiler.start(cache.pid(), jfr);
-            driver.drive(scenario.durationSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            if (scheduled) {
+                driver.tally().start();
+                driver.driveSchedule(scenario.durationSeconds(), scenario);
+            } else {
+                driver.drive(scenario.durationSeconds(), cacheCount, keySpace, valueSizeBytes, requestsPerSecond, readRatio);
+            }
             profiler.stop(cache.pid());
+            if (scheduled) {
+                driver.tally().stop();
+                driver.tally().assertHealthy("cache " + scenario.workload(), "SUCCESS");
+                if (scenario.workload() == Workload.TTL) {
+                    driver.verifyTtlExpiry(scenario, TTL_VERIFY_TIMEOUT_SECONDS);
+                }
+            }
 
             if (subscribing) {
                 var silent = driver.silentCaches(cacheCount);
@@ -130,7 +148,9 @@ class CacheProfileTest {
             if (cache != null) {
                 cache.close();
             }
-            CloseHelper.quietClose(mediaDriver);
+            // Driver is left for JVM shutdown to reclaim (dirDeleteOnShutdown), as in the gateway profiles: closing
+            // it here races the in-orchestrator gateway's still-live Aeron client conductors, whose default error
+            // handler calls System.exit(255) and fails an otherwise passed run.
         }
     }
 }

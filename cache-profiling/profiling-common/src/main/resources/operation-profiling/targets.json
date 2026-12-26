@@ -5,25 +5,25 @@
       "module": "backend-cache-profiling",
       "nearCache": false,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "STREAM_FANOUT"]
+      "workloads": ["KV_POINT", "STREAM_FANOUT", "KV_WRITES", "TTL"]
     },
     "http": {
       "module": "http-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL"]
     },
     "aeron": {
       "module": "aeron-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL"]
     },
     "bidi-ws": {
       "module": "bidi-ws-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "STREAM_FANOUT",
-      "workloads": ["STREAM_FANOUT"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT"]
     },
     "streaming-ws": {
       "module": "streaming-ws-gateway-profiling",

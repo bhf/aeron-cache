@@ -9,6 +9,7 @@ import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
 import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.Workload;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -85,8 +86,14 @@ class HttpGatewayProfileTest {
             drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
+            driver.tally().start();
             drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
+            driver.tally().stop();
+            // KV_POINT is exempt: with the near cache on, a read miss legitimately answers 404 (prime-and-return).
+            if (scenario.workload() != Workload.KV_POINT) {
+                driver.tally().assertHealthy("http " + scenario.workload(), "200");
+            }
 
             new ProfileReport("http", backendName, scenario.warmupSeconds(), scenario.durationSeconds(), gateway.pid(),
                     jfr.toString(), scenario.params(Map.of("clientCount", clientCount)))
@@ -106,6 +113,7 @@ class HttpGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
+            case KV_WRITES, TTL -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No HTTP driver for workload " + scenario.workload());
         }
     }

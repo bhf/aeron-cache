@@ -85,7 +85,7 @@ class BidiWsGatewayProfileTest {
 
             driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            driver.setupCaches(scenario.cacheCount());
+            driver.setupCaches(scenario.cacheCount(), scenario.workload() == Workload.STREAM_FANOUT);
             log.info("Driving bidi-ws {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
 
@@ -93,11 +93,16 @@ class BidiWsGatewayProfileTest {
             long warmupWrites = drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
+            driver.tally().start();
             long captureWrites = drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
+            driver.tally().stop();
 
-            if (scenario.workload() == Workload.STREAM_FANOUT) {
-                driver.assertFanOutHealthy(warmupWrites + captureWrites);
+            switch (scenario.workload()) {
+                case STREAM_FANOUT -> driver.assertFanOutHealthy(warmupWrites + captureWrites);
+                // KV_POINT is exempt: with the near cache on, a read miss legitimately answers UNKNOWN_KEY.
+                case KV_POINT -> { }
+                default -> driver.tally().assertHealthy("bidi-ws " + scenario.workload(), "SUCCESS");
             }
 
             new ProfileReport("bidi-ws", backendName, scenario.warmupSeconds(), scenario.durationSeconds(), gateway.pid(),
@@ -119,6 +124,7 @@ class BidiWsGatewayProfileTest {
         return switch (scenario.workload()) {
             case STREAM_FANOUT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
+            case KV_POINT, KV_WRITES, TTL -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No bidi-ws driver for workload " + scenario.workload());
         };
     }

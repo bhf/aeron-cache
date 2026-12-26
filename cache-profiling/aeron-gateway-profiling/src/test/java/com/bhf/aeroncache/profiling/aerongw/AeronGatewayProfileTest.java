@@ -9,6 +9,7 @@ import com.bhf.aeroncache.profiling.util.JavaProcess;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
 import com.bhf.aeroncache.profiling.ProfileScenario;
+import com.bhf.aeroncache.profiling.Workload;
 import org.agrona.CloseHelper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -93,8 +94,13 @@ class AeronGatewayProfileTest {
             drive(driver, scenario, scenario.warmupSeconds());
 
             profiler.start(gateway.pid(), jfr);
+            driver.tally().start();
             drive(driver, scenario, scenario.durationSeconds());
             profiler.stop(gateway.pid());
+            driver.tally().stop();
+            if (scenario.workload() != Workload.KV_POINT) {
+                driver.tally().assertHealthy("aeron " + scenario.workload(), "SUCCESS");
+            }
 
             new ProfileReport("aeron-gateway", backendName, scenario.warmupSeconds(), scenario.durationSeconds(),
                     gateway.pid(), jfr.toString(), scenario.params(Map.of("clientCount", clientCount)))
@@ -114,6 +120,7 @@ class AeronGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
+            case KV_WRITES, TTL -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }
     }

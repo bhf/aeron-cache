@@ -1,0 +1,32 @@
+package com.bhf.aeroncache.profiling.load;
+
+import com.bhf.aeroncache.gateway.client.application.GatewayClient;
+
+/**
+ * Maps a {@link KeyOpSchedule.Op} onto the binary Aeron {@link GatewayClient}, shared by the drivers that speak
+ * SBE to an Aeron gateway (the backend-cache profile's in-orchestrator gateway, and the aeron gateway profile).
+ */
+public final class GatewayClientOps {
+
+    private GatewayClientOps() {
+    }
+
+    /**
+     * Offer the operation at {@code seq} on {@code client}.
+     *
+     * @return the client's offer result: negative when the publication refused it (back-pressure etc.).
+     */
+    public static long issue(GatewayClient client, KeyOpSchedule schedule, long seq, String correlationId,
+                             String cacheId, int valueSizeBytes) {
+        var op = schedule.op(seq);
+        var key = schedule.key(seq);
+        return switch (op) {
+            case GET -> client.getEntry(correlationId, cacheId, key);
+            case ADD, ADD_HELD, ADD_EXPIRING -> client.addEntry(correlationId, cacheId, key,
+                    KeyOpSchedule.value(valueSizeBytes, seq), schedule.ttlMillis(op));
+            case PATCH -> client.patchEntry(correlationId, cacheId, key, KeyOpSchedule.patch(seq));
+            case REMOVE -> client.removeEntry(correlationId, cacheId, key);
+            case CANCEL_REMOVAL -> client.cancelItemRemoval(correlationId, cacheId, key);
+        };
+    }
+}
