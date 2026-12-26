@@ -64,10 +64,10 @@ class CacheProfileTest {
         var requestedMode = ProfileProps.str("profile.subscriptionMode", "NONE").toUpperCase();
         var scenario = ProfileScenario.read("cache",
                 "NONE".equals(requestedMode) ? Workload.KV_POINT : Workload.STREAM_FANOUT);
-        var subscriptionMode = switch (scenario.workload()) {
-            case STREAM_FANOUT -> "NONE".equals(requestedMode) ? "PATCH" : requestedMode;
-            default -> "NONE";
-        };
+        var fanout = scenario.workload() == Workload.STREAM_FANOUT ? FanoutSpec.read(scenario) : null;
+        // Counter fan-out drives increments through the schedule; key-value fan-out drives write-only load.
+        var counterFanout = fanout != null && fanout.counters();
+        var subscriptionMode = fanout != null ? fanout.modeName() : "NONE";
         var backendName = scenario.backend();
         var asprof = ProfileProps.str("profile.asprof", null);
         var allocInterval = ProfileProps.str("profile.allocInterval", "512k");
@@ -99,24 +99,26 @@ class CacheProfileTest {
             cache = CacheLauncher.launch(ProfiledCacheBackend.CACHE_MAIN, backend.childEnv(aeronDir, dataDir), cacheHeap);
 
             driver = new CacheGatewayLoadDriver().start(aeronDir, backend.clustered(), GATEWAY_READY_TIMEOUT_SECONDS);
-            if (scenario.workload().usesKeyValueCaches()) {
+            if (scenario.workload().usesKeyValueCaches() && !counterFanout) {
                 driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS, false);
             }
-            if (scenario.workload().usesCounterCaches()) {
+            if (scenario.workload().usesCounterCaches() || counterFanout) {
                 driver.setupCaches(cacheCount, CACHE_CREATE_TIMEOUT_SECONDS, true);
             }
 
-            var subscribing = !"NONE".equals(subscriptionMode);
+            var subscribing = fanout != null;
             if (subscribing) {
-                driver.subscribeAll(cacheCount, FanoutSpec.read(scenario), SUBSCRIBE_TIMEOUT_SECONDS);
+                driver.subscribeAll(cacheCount, fanout, SUBSCRIBE_TIMEOUT_SECONDS);
                 // Write-driven under subscription load: force all writes so every mutation fans out.
                 readRatio = 0.0;
-                log.info("Subscription profiling enabled (mode={}): driving write-only load for fan-out", subscriptionMode);
+                log.info("Subscription profiling enabled ({} {}): driving {} for fan-out", fanout.counters() ? "counters" : "caches",
+                        subscriptionMode, counterFanout ? "counter increments" : "write-only load");
             }
 
             // Warm the JIT and backend before the capture window so the profile reflects steady state.
             var scheduled = switch (scenario.workload()) {
                 case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN, CACHE_LIFECYCLE -> true;
+                case STREAM_FANOUT -> counterFanout;
                 default -> false;
             };
             if (scheduled) {

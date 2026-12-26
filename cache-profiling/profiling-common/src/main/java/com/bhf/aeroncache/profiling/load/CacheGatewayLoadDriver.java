@@ -187,7 +187,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
      * not change what the backend does. Subscribing more here would profile gateway fan-out, not the backend's.
      *
      * @param cacheCount     the number of caches (matching {@link #setupCaches}) to subscribe to.
-     * @param patch          {@code true} for patch-mode subscriptions, {@code false} for full-mode.
+     * @param fanout         the subscriptions' shape: entity (key-value or counter caches), mode and selector.
      * @param timeoutSeconds how long to wait for every subscription to be acknowledged.
      */
     public void subscribeAll(int cacheCount, FanoutSpec fanout, long timeoutSeconds) {
@@ -197,7 +197,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
         }
         var groups = fanout.groups(cacheIds);
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        groups.forEach(group -> subscribe(group, fanout.patch()));
+        groups.forEach(group -> subscribe(group, fanout));
         var lastSend = System.nanoTime();
         while (listener.ackedCaches.size() < cacheCount) {
             if (System.nanoTime() > deadline) {
@@ -207,7 +207,7 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
             if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
                 for (var group : groups) {
                     if (!listener.ackedCaches.containsAll(group.cacheIds())) {
-                        subscribe(group, fanout.patch());
+                        subscribe(group, fanout);
                     }
                 }
                 lastSend = System.nanoTime();
@@ -222,8 +222,8 @@ public final class CacheGatewayLoadDriver implements AutoCloseable {
      * Send one subscription request. Snapshot is off since the caches are freshly created and empty, so no snapshot
      * work dominates the write-driven profile.
      */
-    private void subscribe(FanoutSpec.Group group, boolean patch) {
-        offer(() -> client.subscribe(next(), group.cacheIds(), group.keys(), patch, false, false));
+    private void subscribe(FanoutSpec.Group group, FanoutSpec fanout) {
+        offer(() -> client.subscribe(next(), group.cacheIds(), group.keys(), fanout.patch(), false, fanout.counters()));
     }
 
     /**

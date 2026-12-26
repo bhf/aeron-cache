@@ -17,7 +17,7 @@
       "module": "aeron-gateway-profiling",
       "nearCache": true,
       "defaultWorkload": "KV_POINT",
-      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS", "BULK", "SUB_SNAPSHOT", "SUB_CHURN", "CACHE_LIFECYCLE"]
+      "workloads": ["KV_POINT", "KV_WRITES", "TTL", "STREAM_FANOUT", "COUNTERS", "COUNTER_POINT", "COUNTER_TTL", "RANGE_READS", "HASH", "ADMIN_READS", "BULK", "SUB_SNAPSHOT", "SUB_CHURN", "CACHE_LIFECYCLE"]
     },
     "bidi-ws": {
       "module": "bidi-ws-gateway-profiling",

@@ -24,6 +24,7 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     private final String base;
     private final String multiBase;
     private final String countersBase;
+    private final String countersMultiBase;
 
     SseStreamSubscriberFactory(String host, int port) {
         this.client = new OkHttpClient.Builder()
@@ -38,6 +39,7 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
         this.base = "http://" + host + ":" + port + "/api/sse/v1/cache/";
         this.multiBase = "http://" + host + ":" + port + "/api/sse/v1/caches/";
         this.countersBase = "http://" + host + ":" + port + "/api/sse/v1/counter/";
+        this.countersMultiBase = "http://" + host + ":" + port + "/api/sse/v1/counters/";
     }
 
     @Override
@@ -51,9 +53,10 @@ final class SseStreamSubscriberFactory implements StreamSubscriberFactory {
     }
 
     @Override
-    public StreamSubscriber subscribe(FanoutSpec.Group group, boolean patch) {
-        var prefix = StreamSubscriberFactory.isMulti(group) ? multiBase : base;
-        return new SseStreamSubscriber(factory, prefix + StreamSubscriberFactory.fanoutPath(group, patch));
+    public StreamSubscriber subscribe(FanoutSpec.Group group, FanoutSpec fanout) {
+        var multi = StreamSubscriberFactory.isMulti(group);
+        var prefix = fanout.counters() ? (multi ? countersMultiBase : countersBase) : (multi ? multiBase : base);
+        return new SseStreamSubscriber(factory, prefix + StreamSubscriberFactory.fanoutPath(group, fanout.patch()));
     }
 
     @Override

@@ -7,6 +7,7 @@ import com.bhf.aeroncache.gateway.client.model.GatewayStat;
 import com.bhf.aeroncache.gateway.client.model.GatewayTimer;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.messages.UpdateEventType;
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.load.InFlightWindow;
 import com.bhf.aeroncache.profiling.ProfileScenario;
 import com.bhf.aeroncache.profiling.gateway.MutationGateway;
@@ -22,8 +23,10 @@ import org.agrona.concurrent.SleepingMillisIdleStrategy;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -131,6 +134,70 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
             l.capture = false;
             l.responses.clear();
         }
+    }
+
+    /**
+     * Open the {@code fanout} subscriptions over {@code cacheCount} caches on every client, so each write fans out
+     * through the gateway to all of them, and block until every client's subscriptions are acknowledged. Snapshots
+     * are off (the caches are freshly created). Unacknowledged groups are re-sent every 2s while waiting.
+     */
+    void subscribeAll(int cacheCount, FanoutSpec fanout, long timeoutSeconds) {
+        var cacheIds = new ArrayList<String>();
+        for (int i = 0; i < cacheCount; i++) {
+            cacheIds.add(cacheId(i));
+        }
+        var groups = fanout.groups(cacheIds);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        for (int c = 0; c < clients.length; c++) {
+            var client = clients[c];
+            var listener = listeners[c];
+            groups.forEach(group -> subscribe(client, group, fanout));
+            var lastSend = System.nanoTime();
+            while (listener.ackedCaches.size() < cacheCount) {
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("Client " + c + ": only " + listener.ackedCaches.size() + " of "
+                            + cacheCount + " caches' subscriptions acknowledged within " + timeoutSeconds + "s");
+                }
+                if (System.nanoTime() - lastSend > TimeUnit.SECONDS.toNanos(2)) {
+                    for (var group : groups) {
+                        if (!listener.ackedCaches.containsAll(group.cacheIds())) {
+                            subscribe(client, group, fanout);
+                        }
+                    }
+                    lastSend = System.nanoTime();
+                }
+                LockSupport.parkNanos(5_000_000L);
+            }
+        }
+        log.info("Opened {} {} {} {} subscriptions on each of {} clients", groups.size(),
+                fanout.counters() ? "counter" : "cache", fanout.selector(), fanout.modeName(), clients.length);
+    }
+
+    private void subscribe(GatewayClient client, FanoutSpec.Group group, FanoutSpec fanout) {
+        offer(() -> client.subscribe(next(), group.cacheIds(), group.keys(), fanout.patch(), false, fanout.counters()));
+    }
+
+    /**
+     * The (client, cache) subscriptions that observed no streaming update across the run, as {@code client/cacheId}:
+     * a fan-out health check, since under write-driven load every subscribed cache must receive pushes on every
+     * client.
+     */
+    List<String> silentSubscriptions(int cacheCount) {
+        var silent = new ArrayList<String>();
+        for (int c = 0; c < listeners.length; c++) {
+            for (int i = 0; i < cacheCount; i++) {
+                var count = listeners[c].updatesPerCache.get(cacheId(i));
+                if (count == null || count.get() == 0) {
+                    silent.add(c + "/" + cacheId(i));
+                }
+            }
+        }
+        return silent;
+    }
+
+    /** Total streaming updates observed across every client. */
+    long totalStreamUpdates() {
+        return streamUpdates.get();
     }
 
     /**
@@ -272,6 +339,8 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
 
         private final Map<String, OperationStatus> responses = new ConcurrentHashMap<>();
         private final Map<String, String> bulkFailures = new ConcurrentHashMap<>();
+        private final Set<String> ackedCaches = ConcurrentHashMap.newKeySet();
+        private final Map<String, AtomicLong> updatesPerCache = new ConcurrentHashMap<>();
         private volatile boolean capture = true;
 
         @Override
@@ -316,10 +385,16 @@ final class AeronGatewayLoadDriver implements AutoCloseable {
         @Override
         public void onStreamUpdate(String correlationId, UpdateEventType eventType, String cacheId, String key, String value) {
             streamUpdates.incrementAndGet();
+            if (cacheId != null) {
+                updatesPerCache.computeIfAbsent(cacheId, k -> new AtomicLong()).incrementAndGet();
+            }
         }
 
         @Override
         public void onSubscribeAck(String correlationId, OperationStatus status, List<String> cacheIds) {
+            if (cacheIds != null && status == OperationStatus.SUCCESS) {
+                ackedCaches.addAll(cacheIds);
+            }
             completed.incrementAndGet();
             tally.record(String.valueOf(status));
         }
