@@ -63,6 +63,9 @@ public abstract class AbstractStreamingGatewayProfileTest {
         // COUNTERS on a subscribe-only gateway profiles counter fan-out: readers subscribe to counter caches while
         // the mutation gateway drives the counter lifecycle.
         var counters = scenario.workload() == Workload.COUNTERS;
+        var fanout = scenario.workload() == Workload.STREAM_FANOUT ? FanoutSpec.read(scenario) : null;
+        // STREAM_FANOUT with profile.fanoutEntity=COUNTERS fans counter increments out through the fan-out shapes.
+        var counterCaches = counters || (fanout != null && fanout.counters());
         // How many independent reading clients subscribe to each cache. Raising this fans a single mutation out
         // to N connections on the gateway's (single-writer) egress path without changing the write load, which is
         // the knob for profiling read fan-out. Default 1 keeps the historical one-subscriber-per-cache behaviour.
@@ -94,7 +97,7 @@ public abstract class AbstractStreamingGatewayProfileTest {
             mutation = new MutationGateway();
             mutation.start(aeronDir, MUTATION_CONNECT_TIMEOUT_SECONDS);
             for (int i = 0; i < cacheCount; i++) {
-                if (counters) {
+                if (counterCaches) {
                     mutation.createCounterCache(cacheId(i), CACHE_CREATE_TIMEOUT_SECONDS);
                 } else {
                     mutation.createCache(cacheId(i), CACHE_CREATE_TIMEOUT_SECONDS);
@@ -126,7 +129,6 @@ public abstract class AbstractStreamingGatewayProfileTest {
                 log.info("Opened {} {} counter subscriptions ({} caches x {} subscribers/cache)",
                         opened.size(), gatewayName(), cacheCount, subscribersPerCache);
             } else {
-                var fanout = FanoutSpec.read(scenario);
                 var cacheIds = new ArrayList<String>();
                 for (int i = 0; i < cacheCount; i++) {
                     cacheIds.add(cacheId(i));
@@ -134,11 +136,12 @@ public abstract class AbstractStreamingGatewayProfileTest {
                 var groups = fanout.groups(cacheIds);
                 for (var group : groups) {
                     for (int s = 0; s < subscribersPerCache; s++) {
-                        opened.add(subscribers.subscribe(group, fanout.patch()));
+                        opened.add(subscribers.subscribe(group, fanout));
                     }
                 }
-                log.info("Opened {} {} {} {} subscriptions ({} subscriptions x {} subscribers each)", opened.size(),
-                        gatewayName(), fanout.selector(), fanout.modeName(), groups.size(), subscribersPerCache);
+                log.info("Opened {} {} {} {} {} subscriptions ({} subscriptions x {} subscribers each)", opened.size(),
+                        gatewayName(), fanout.counters() ? "counter" : "cache", fanout.selector(), fanout.modeName(),
+                        groups.size(), subscribersPerCache);
             }
 
             // Warm the JIT and near cache before the capture window so the profile reflects steady state.
@@ -203,22 +206,28 @@ public abstract class AbstractStreamingGatewayProfileTest {
     /** Drive one window of the scenario's workload through the mutation gateway; returns the writes issued. */
     private long drive(MutationGateway mutation, ProfileScenario scenario, long seconds) {
         return switch (scenario.workload()) {
-            case COUNTERS -> {
-                var schedule = new KeyOpSchedule(scenario);
-                var seqBase = counterSeq;
-                var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
-                    var seq = seqBase + n;
-                    mutation.issue(schedule, seq, cacheId(schedule.cacheIndex(seq)), scenario.valueSizeBytes());
-                });
-                counterSeq += issued;
-                log.info("Drove {} counter operations in {}s ({}/s target)", issued, seconds, scenario.ratePerSecond());
-                yield issued;
-            }
+            case COUNTERS -> driveCounters(mutation, scenario, seconds);
             case SUB_SNAPSHOT, SUB_CHURN -> churn.drive(seconds, scenario);
-            case STREAM_FANOUT -> driveWrites(mutation, seconds, scenario.cacheCount(), scenario.keySpace(),
+            // Counter fan-out drives the counter fan-out schedule (seed adds, then increments).
+            case STREAM_FANOUT -> FanoutSpec.read(scenario).counters()
+                    ? driveCounters(mutation, scenario, seconds)
+                    : driveWrites(mutation, seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond());
             default -> throw new IllegalStateException("No streaming driver for workload " + scenario.workload());
         };
+    }
+
+    /** Drive the scenario's counter schedule through the mutation gateway; returns the operations issued. */
+    private long driveCounters(MutationGateway mutation, ProfileScenario scenario, long seconds) {
+        var schedule = new KeyOpSchedule(scenario);
+        var seqBase = counterSeq;
+        var issued = PacedLoop.run(seconds, scenario.ratePerSecond(), n -> {
+            var seq = seqBase + n;
+            mutation.issue(schedule, seq, cacheId(schedule.cacheIndex(seq)), scenario.valueSizeBytes());
+        });
+        counterSeq += issued;
+        log.info("Drove {} counter operations in {}s ({}/s target)", issued, seconds, scenario.ratePerSecond());
+        return issued;
     }
 
     private static long driveWrites(MutationGateway mutation, long seconds, int cacheCount, int keySpace,

@@ -77,6 +77,13 @@ on:
         description: 'BULK preset: operations per bulk request (mutationsPerSecond counts bulk requests)'
         type: string
         default: '16'
+      fanoutEntity:
+        description: 'STREAM_FANOUT entity: CACHES (key-value writes) or COUNTERS (counter increments; always FULL)'
+        type: choice
+        options:
+          - CACHES
+          - COUNTERS
+        default: CACHES
       fanoutMode:
         description: 'STREAM_FANOUT subscription mode (PATCH or FULL updates)'
         type: choice
@@ -208,6 +215,7 @@ jobs:
         -Pprofile.seedRate=${{ inputs.seedRate }}
         -Pprofile.bulkSize=${{ inputs.bulkSize }}
         -Pprofile.subscriptionMode=${{ inputs.fanoutMode }}
+        -Pprofile.fanoutEntity=${{ inputs.fanoutEntity }}
         -Pprofile.fanoutSelector=${{ inputs.fanoutSelector }}
         -Pprofile.fanoutKeys=${{ inputs.fanoutKeys }}
         -Pprofile.allocInterval=${{ inputs.allocInterval }}

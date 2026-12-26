@@ -39,6 +39,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * {@link Workload#CACHE_LIFECYCLE} walks every slot as its own cache through create, add, clear, add, delete.
  * The subscription presets alternate waves over the caches: one subscribes every cache (with a snapshot over seeded
  * state for {@link Workload#SUB_SNAPSHOT}), the next unsubscribes them; see {@link #connectionIndex}.
+ * {@link Workload#STREAM_FANOUT} has a schedule only for counter fan-out ({@code profile.fanoutEntity=COUNTERS}): one
+ * wave of counter adds as the seed, then increments over the slot walk, each of which fans out to the counter
+ * subscribers. (Key-value fan-out is driven by each target's own write loop.)
  * {@link Workload#KV_POINT} keeps its historical shape: a random read/write mix by {@code readRatio}, cycling
  * caches and keys independently.
  */
@@ -185,7 +188,7 @@ public final class KeyOpSchedule {
             case COUNTERS -> COUNTERS_LIFECYCLE;
             case COUNTER_TTL -> COUNTER_TTL_LIFECYCLE;
             case CACHE_LIFECYCLE -> CACHE_LIFECYCLE;
-            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN -> null;
+            case KV_POINT, COUNTER_POINT, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN, STREAM_FANOUT -> null;
             default -> throw new IllegalArgumentException("No single-key schedule for workload " + workload);
         };
     }
@@ -194,6 +197,10 @@ public final class KeyOpSchedule {
     public Op op(long seq) {
         if (workload == Workload.KV_POINT) {
             return ThreadLocalRandom.current().nextDouble() < readRatio ? Op.GET : Op.ADD;
+        }
+        if (workload == Workload.STREAM_FANOUT) {
+            // Counter fan-out: every write is an increment, so every one fans out to the counter subscribers.
+            return seq < slots ? Op.COUNTER_ADD : Op.INCREMENT;
         }
         if (workload == Workload.COUNTER_POINT) {
             if (seq < slots) {
@@ -262,7 +269,7 @@ public final class KeyOpSchedule {
      * Drivers issue the seed in full on their first drive call, whatever the window length.
      */
     public long seedOps() {
-        if (workload == Workload.COUNTER_POINT || workload == Workload.SUB_SNAPSHOT) {
+        if (workload == Workload.COUNTER_POINT || workload == Workload.SUB_SNAPSHOT || workload == Workload.STREAM_FANOUT) {
             return slots;
         }
         return workload.seedsKeysAndCounters() ? 2 * slots : 0;

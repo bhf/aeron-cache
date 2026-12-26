@@ -86,12 +86,16 @@ class BidiWsGatewayProfileTest {
 
             driver = new BidiLoadDriver().connect("ws://localhost:" + GATEWAY_PORT + BIDI_PATH, clientCount);
             driver.warmUp(WARMUP_READY_TIMEOUT_SECONDS);
-            if (scenario.workload().usesKeyValueCaches()) {
-                driver.setupCaches(scenario.cacheCount(),
-                        scenario.workload() == Workload.STREAM_FANOUT ? FanoutSpec.read(scenario) : null, false);
-            }
-            if (scenario.workload().usesCounterCaches()) {
-                driver.setupCaches(scenario.cacheCount(), null, true);
+            if (scenario.workload() == Workload.STREAM_FANOUT) {
+                var fanout = FanoutSpec.read(scenario);
+                driver.setupCaches(scenario.cacheCount(), fanout, fanout.counters());
+            } else {
+                if (scenario.workload().usesKeyValueCaches()) {
+                    driver.setupCaches(scenario.cacheCount(), null, false);
+                }
+                if (scenario.workload().usesCounterCaches()) {
+                    driver.setupCaches(scenario.cacheCount(), null, true);
+                }
             }
             log.info("Driving bidi-ws {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
@@ -108,7 +112,8 @@ class BidiWsGatewayProfileTest {
 
             if (scenario.workload() == Workload.STREAM_FANOUT) {
                 driver.assertFanOutHealthy(warmupWrites + captureWrites);
-            } else if (scenario.expectsAllSuccess()) {
+            }
+            if (scenario.expectsAllSuccess()) {
                 driver.tally().assertHealthy("bidi-ws " + scenario.workload(), "SUCCESS");
             }
 
@@ -129,8 +134,11 @@ class BidiWsGatewayProfileTest {
     /** Drive one window of the scenario's workload; returns the writes issued. */
     private static long drive(BidiLoadDriver driver, ProfileScenario scenario, long seconds) {
         return switch (scenario.workload()) {
-            case STREAM_FANOUT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
-                    scenario.valueSizeBytes(), scenario.ratePerSecond());
+            // Counter fan-out drives increments through the schedule; key-value fan-out drives plain writes.
+            case STREAM_FANOUT -> FanoutSpec.read(scenario).counters()
+                    ? driver.driveSchedule(seconds, scenario)
+                    : driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(), scenario.valueSizeBytes(),
+                    scenario.ratePerSecond());
             case KV_POINT, KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN, CACHE_LIFECYCLE -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No bidi-ws driver for workload " + scenario.workload());
         };

@@ -6,6 +6,7 @@ import com.bhf.aeroncache.profiling.backend.Backends;
 import com.bhf.aeroncache.profiling.util.ExternalMediaDriver;
 import com.bhf.aeroncache.profiling.gateway.GatewayLauncher;
 import com.bhf.aeroncache.profiling.util.JavaProcess;
+import com.bhf.aeroncache.profiling.FanoutSpec;
 import com.bhf.aeroncache.profiling.ProfileProps;
 import com.bhf.aeroncache.profiling.ProfileReport;
 import com.bhf.aeroncache.profiling.ProfileScenario;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Orchestrates an isolated CPU+allocation profile of the Aeron transport gateway. The gateway speaks SBE over
@@ -42,6 +44,7 @@ class AeronGatewayProfileTest {
     private static final long GATEWAY_READY_TIMEOUT_MILLIS = 120_000;
     private static final long CLIENT_CONNECT_TIMEOUT_SECONDS = 120;
     private static final long CACHE_CREATE_TIMEOUT_SECONDS = 30;
+    private static final long SUBSCRIBE_TIMEOUT_SECONDS = 60;
 
     @Test
     void profileAeronGateway() throws Exception {
@@ -86,11 +89,17 @@ class AeronGatewayProfileTest {
                     GATEWAY_READY_TIMEOUT_MILLIS);
 
             driver = new AeronGatewayLoadDriver().connect(aeronDir, CLIENT_CONNECT_TIMEOUT_SECONDS, clientCount);
-            if (scenario.workload().usesKeyValueCaches()) {
-                driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, false);
-            }
-            if (scenario.workload().usesCounterCaches()) {
-                driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, true);
+            var fanout = scenario.workload() == Workload.STREAM_FANOUT ? FanoutSpec.read(scenario) : null;
+            if (fanout != null) {
+                driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, fanout.counters());
+                driver.subscribeAll(scenario.cacheCount(), fanout, SUBSCRIBE_TIMEOUT_SECONDS);
+            } else {
+                if (scenario.workload().usesKeyValueCaches()) {
+                    driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, false);
+                }
+                if (scenario.workload().usesCounterCaches()) {
+                    driver.setupCaches(scenario.cacheCount(), CACHE_CREATE_TIMEOUT_SECONDS, true);
+                }
             }
             log.info("Driving aeron {} load with {} client(s), near cache {}", scenario.workload(), clientCount,
                     scenario.nearCache());
@@ -106,6 +115,13 @@ class AeronGatewayProfileTest {
             driver.drainSchedule();
             if (scenario.expectsAllSuccess()) {
                 driver.tally().assertHealthy("aeron " + scenario.workload(), "SUCCESS");
+            }
+            if (fanout != null) {
+                var silent = driver.silentSubscriptions(scenario.cacheCount());
+                assertTrue(silent.isEmpty(), () -> "Subscribed caches received no streaming updates (fan-out broken), "
+                        + "as client/cache: " + silent);
+                log.info("Fan-out healthy: {} streaming updates across {} caches x {} clients",
+                        driver.totalStreamUpdates(), scenario.cacheCount(), clientCount);
             }
 
             new ProfileReport("aeron-gateway", backendName, scenario.warmupSeconds(), scenario.durationSeconds(),
@@ -126,6 +142,15 @@ class AeronGatewayProfileTest {
         switch (scenario.workload()) {
             case KV_POINT -> driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(),
                     scenario.valueSizeBytes(), scenario.ratePerSecond(), scenario.readRatio());
+            // Key-value fan-out is write-only, so every request fans out; counter fan-out increments via the schedule.
+            case STREAM_FANOUT -> {
+                if (FanoutSpec.read(scenario).counters()) {
+                    driver.driveSchedule(seconds, scenario);
+                } else {
+                    driver.drive(seconds, scenario.cacheCount(), scenario.keySpace(), scenario.valueSizeBytes(),
+                            scenario.ratePerSecond(), 0.0);
+                }
+            }
             case KV_WRITES, TTL, COUNTERS, COUNTER_POINT, COUNTER_TTL, RANGE_READS, HASH, ADMIN_READS, BULK, SUB_SNAPSHOT, SUB_CHURN, CACHE_LIFECYCLE -> driver.driveSchedule(seconds, scenario);
             default -> throw new IllegalStateException("No aeron driver for workload " + scenario.workload());
         }

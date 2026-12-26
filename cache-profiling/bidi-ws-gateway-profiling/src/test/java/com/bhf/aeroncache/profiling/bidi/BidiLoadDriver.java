@@ -85,13 +85,9 @@ final class BidiLoadDriver implements AutoCloseable {
     }
 
     /**
-     * Create {@code cacheCount} caches once and, when {@code subscribe} is set, open a whole-cache patch
-     * subscription on each cache from every connection, so each write fans out to all connections. Command-only
-     * presets leave {@code subscribe} off so the capture holds the command path alone.
-     */
-    /**
      * Create {@code cacheCount} caches (counter caches, under the same ids, when {@code counters} is set) and, when
-     * {@code fanout} is given, open its subscriptions on every connection.
+     * {@code fanout} is given, open its subscriptions on every connection, so each write fans out to all
+     * connections. Command-only presets pass no {@code fanout} so the capture holds the command path alone.
      */
     void setupCaches(int cacheCount, FanoutSpec fanout, boolean counters) {
         var creator = connections[0];
@@ -109,11 +105,11 @@ final class BidiLoadDriver implements AutoCloseable {
         var groups = fanout.groups(cacheIds);
         for (var connection : connections) {
             for (int g = 0; g < groups.size(); g++) {
-                connection.subscribeFanout("sub-" + connection.index + "-" + g, groups.get(g), fanout.modeName());
+                connection.subscribeFanout("sub-" + connection.index + "-" + g, groups.get(g), fanout);
             }
         }
-        log.info("Opened {} {} {} subscriptions on each of {} connections", groups.size(), fanout.selector(),
-                fanout.modeName(), connections.length);
+        log.info("Opened {} {} {} {} subscriptions on each of {} connections", groups.size(),
+                fanout.counters() ? "counter" : "cache", fanout.selector(), fanout.modeName(), connections.length);
     }
 
     /**
@@ -468,11 +464,11 @@ final class BidiLoadDriver implements AutoCloseable {
             send(frame.toString());
         }
 
-        private void subscribeFanout(String correlationId, FanoutSpec.Group group, String mode) {
+        private void subscribeFanout(String correlationId, FanoutSpec.Group group, FanoutSpec fanout) {
             var frame = MAPPER.createObjectNode();
             frame.put("type", BidiClientMessage.SUBSCRIBE);
             frame.put("correlationId", correlationId);
-            frame.put("counters", false);
+            frame.put("counters", fanout.counters());
             frame.put("sendSnapshot", false);
             ArrayNode caches = frame.putArray("caches");
             for (int i = 0; i < group.cacheIds().size(); i++) {
@@ -481,7 +477,7 @@ final class BidiLoadDriver implements AutoCloseable {
                 if (group.keys() != null) {
                     selector.put("key", group.keys().get(i));
                 }
-                selector.put("mode", mode);
+                selector.put("mode", fanout.modeName());
             }
             webSocket.send(frame.toString());
         }

@@ -134,7 +134,11 @@ public record ProfileScenario(String target, Workload workload, boolean nearCach
      * {@link Workload#KV_POINT} is always exempt, keeping the baseline workflows' behaviour unchanged.
      */
     public boolean expectsAllSuccess() {
-        if (workload == Workload.KV_POINT || workload == Workload.STREAM_FANOUT) {
+        if (workload == Workload.STREAM_FANOUT) {
+            // Counter fan-out increments seeded counters, so each must succeed; key-value fan-out is unscheduled.
+            return FanoutSpec.read(this).counters();
+        }
+        if (workload == Workload.KV_POINT) {
             return false;
         }
         return !((workload.mixesReads() || workload.readsSeededState()) && nearCache);

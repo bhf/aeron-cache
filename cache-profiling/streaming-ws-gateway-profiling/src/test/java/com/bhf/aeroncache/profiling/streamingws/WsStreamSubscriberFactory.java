@@ -21,6 +21,7 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
     private final String base;
     private final String multiBase;
     private final String countersBase;
+    private final String countersMultiBase;
 
     WsStreamSubscriberFactory(String host, int port) {
         this.client = new OkHttpClient.Builder()
@@ -35,6 +36,7 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
         this.base = "ws://" + host + ":" + port + "/api/ws/v1/cache/";
         this.multiBase = "ws://" + host + ":" + port + "/api/ws/v1/caches/";
         this.countersBase = "ws://" + host + ":" + port + "/api/ws/v1/counter/";
+        this.countersMultiBase = "ws://" + host + ":" + port + "/api/ws/v1/counters/";
     }
 
     @Override
@@ -48,9 +50,10 @@ final class WsStreamSubscriberFactory implements StreamSubscriberFactory {
     }
 
     @Override
-    public StreamSubscriber subscribe(FanoutSpec.Group group, boolean patch) {
-        var prefix = StreamSubscriberFactory.isMulti(group) ? multiBase : base;
-        return new WsStreamSubscriber(client, prefix + StreamSubscriberFactory.fanoutPath(group, patch));
+    public StreamSubscriber subscribe(FanoutSpec.Group group, FanoutSpec fanout) {
+        var multi = StreamSubscriberFactory.isMulti(group);
+        var prefix = fanout.counters() ? (multi ? countersMultiBase : countersBase) : (multi ? multiBase : base);
+        return new WsStreamSubscriber(client, prefix + StreamSubscriberFactory.fanoutPath(group, fanout.patch()));
     }
 
     @Override

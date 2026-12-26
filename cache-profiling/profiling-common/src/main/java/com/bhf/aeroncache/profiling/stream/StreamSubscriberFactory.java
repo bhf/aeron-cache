@@ -23,14 +23,15 @@ public interface StreamSubscriberFactory extends AutoCloseable {
     StreamSubscriber subscribeFull(String cacheId, boolean hydrate, Consumer<String> onAnswer);
 
     /**
-     * Open one {@link FanoutSpec} subscription: a single-cache route for one cache, the multi-cache route otherwise,
-     * in PATCH or FULL mode and narrowed to the group's keys when it has any.
+     * Open one {@link FanoutSpec} subscription: on the cache or counter routes per its entity, a single-cache route
+     * for one cache and the multi-cache route otherwise, in its mode and narrowed to the group's keys when it has any.
      */
-    StreamSubscriber subscribe(FanoutSpec.Group group, boolean patch);
+    StreamSubscriber subscribe(FanoutSpec.Group group, FanoutSpec fanout);
 
     /**
-     * The route suffix for {@code group}, relative to the single-cache ({@code .../cache/}) or multi-cache
-     * ({@code .../caches/}) prefix as {@link #isMulti} says: the comma-joined cache ids, the mode and any keys.
+     * The route suffix for {@code group}, relative to the single-cache ({@code .../cache/}, {@code .../counter/}) or
+     * multi-cache ({@code .../caches/}, {@code .../counters/}) prefix as {@link #isMulti} says: the comma-joined cache
+     * ids, the mode and any keys.
      */
     static String fanoutPath(FanoutSpec.Group group, boolean patch) {
         var path = new StringBuilder(String.join(",", new LinkedHashSet<>(group.cacheIds())))
