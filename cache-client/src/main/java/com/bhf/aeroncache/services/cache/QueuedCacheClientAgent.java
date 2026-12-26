@@ -29,12 +29,12 @@ public class QueuedCacheClientAgent extends AbstractClientAgent {
     }
 
     @Override
-    public void processInboundMessages(InboundCacheRequestSource inboundRequestSource) {
-        inboundRequestSource.poll();
+    public int processInboundMessages(InboundCacheRequestSource inboundRequestSource) {
+        return inboundRequestSource.poll();
     }
 
     @Override
-    protected void processResponses() {
-        responseSource.poll();
+    protected int processResponses() {
+        return responseSource.poll();
     }
 }
