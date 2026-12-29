@@ -584,9 +584,12 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * Fan one identical update out to a cache's subscribers, skipping those whose key filter the (non-null) key
      * misses and swallowing per-subscriber failures. The update is set on the shared {@link #dispatchUpdate}
      * flyweight on the first matching subscriber and reused for the rest, so it is serialized once across them.
+     *
+     * <p>If the operation failed, only the near cache session gets the update: the cluster doesn't have the key or
+     * cache, so the local copy shouldn't either, but nothing changed for clients.
      */
-    private void dispatchShared(Object cacheKey, String key, String cacheId, CacheUpdateEvent.EventType eventType,
-                                String itemKey, Object value, String requestId) {
+    private void dispatchShared(CacheOperationStatus status, Object cacheKey, String key, String cacheId,
+                                CacheUpdateEvent.EventType eventType, String itemKey, Object value, String requestId) {
         var subscribers = cacheSubscriptions.get(cacheKey);
         if (subscribers == null) {
             return;
@@ -595,6 +598,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         boolean set = false;
         for (var subscriber : subscribers) {
             if (key != null && !subscriber.matches(key)) {
+                continue;
+            }
+            if (status != CacheOperationStatus.SUCCESS && !nearCache.isInternalSession(subscriber.getId())) {
                 continue;
             }
             if (!set) {
@@ -613,7 +619,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         // Drive any pending command response before dispatching the streaming event.
         super.handleCacheCleared(result);
         var cacheId = String.valueOf(result.getCacheId());
-        dispatchShared(result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE,
+        dispatchShared(result.getStatus(), result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE,
                 null, null, result.getRequestId());
     }
 
@@ -622,7 +628,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super.handleCacheDeleted(result);
         nearCache.onCacheDeleted(String.valueOf(result.getCacheId().value()));
         var cacheId = String.valueOf(result.getCacheId());
-        dispatchShared(result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.DELETE_CACHE,
+        dispatchShared(result.getStatus(), result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.DELETE_CACHE,
                 null, null, result.getRequestId());
     }
 
@@ -631,7 +637,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         super.handleCacheEntryRemoved(result);
         var cacheId = String.valueOf(result.getCacheId());
         var key = result.getKey().value().toString();
-        dispatchShared(result.getCacheId().value(), key, cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM,
+        dispatchShared(result.getStatus(), result.getCacheId().value(), key, cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM,
                 key, null, result.getRequestId());
     }
 
@@ -706,6 +712,6 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         if (status != CacheOperationStatus.SUCCESS) {
             return;
         }
-        dispatchShared(cacheKey, key, cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
+        dispatchShared(status, cacheKey, key, cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
     }
 }

@@ -512,7 +512,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         super.handleCacheCleared(result);
         var cacheId = result.getCacheId();
         streamUpdate.set(cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null, result.requestId());
-        dispatchStreamUpdate(cacheId, null);
+        dispatchStreamUpdate(result.getStatus(), cacheId, null);
     }
 
     @Override
@@ -521,7 +521,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var cacheId = result.getCacheId();
         nearCache.onCacheDeleted(text(cacheId));
         streamUpdate.set(cacheId, CacheUpdateEvent.EventType.DELETE_CACHE, null, null, result.requestId());
-        dispatchStreamUpdate(cacheId, null);
+        dispatchStreamUpdate(result.getStatus(), cacheId, null);
     }
 
     @Override
@@ -530,7 +530,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         var cacheId = result.getCacheId();
         var key = result.getKey();
         streamUpdate.set(cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM, key, null, result.requestId());
-        dispatchStreamUpdate(cacheId, key);
+        dispatchStreamUpdate(result.getStatus(), cacheId, key);
     }
 
     @Override
@@ -615,7 +615,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             return;
         }
         streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, counterValue, requestId);
-        dispatchStreamUpdate(cacheId, key);
+        dispatchStreamUpdate(status, cacheId, key);
     }
 
     /** Render a reusable id/key/value as text, regardless of whether it is String- or buffer-backed. */
@@ -655,8 +655,12 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         return cacheSubscriptions.get(cacheId);
     }
 
-    /** Deliver {@code streamUpdate} to a cache's subscribers, only those wanting {@code key} unless it is null. */
-    private void dispatchStreamUpdate(Reusable<?> cacheId, Reusable<?> key) {
+    /**
+     * Deliver {@code streamUpdate} to a cache's subscribers, only those wanting {@code key} unless it is null. If the
+     * operation failed, only the near cache session gets it: the cluster doesn't have the key or cache, so the local
+     * copy shouldn't either, but nothing changed for clients.
+     */
+    private void dispatchStreamUpdate(CacheOperationStatus status, Reusable<?> cacheId, Reusable<?> key) {
         var subscribers = subscribersFor(cacheId);
         if (subscribers == null) {
             return;
@@ -664,16 +668,20 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
         // See the entry-update dispatch loop: index-walk the non-concurrent list, snapshot-iterate the concurrent one.
         if (concurrent) {
             for (var subscriber : subscribers) {
-                deliverStreamUpdate(subscriber, cacheId, key);
+                deliverStreamUpdate(status, subscriber, cacheId, key);
             }
         } else {
             for (int i = 0, n = subscribers.size(); i < n; i++) {
-                deliverStreamUpdate(subscribers.get(i), cacheId, key);
+                deliverStreamUpdate(status, subscribers.get(i), cacheId, key);
             }
         }
     }
 
-    private void deliverStreamUpdate(KeyFilteredConsumer subscriber, Reusable<?> cacheId, Reusable<?> key) {
+    private void deliverStreamUpdate(CacheOperationStatus status, KeyFilteredConsumer subscriber,
+                                     Reusable<?> cacheId, Reusable<?> key) {
+        if (status != CacheOperationStatus.SUCCESS && !nearCache.isInternalSession(subscriber.getId())) {
+            return;
+        }
         if (key != null && !subscriber.matches(key)) {
             return;
         }

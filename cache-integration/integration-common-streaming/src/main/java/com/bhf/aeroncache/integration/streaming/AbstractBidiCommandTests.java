@@ -605,6 +605,45 @@ public abstract class AbstractBidiCommandTests {
     }
 
     @Test
+    @DisplayName("Should report a failed remove, clear or delete to the requester without streaming it to subscribers")
+    protected void shouldNotStreamFailedRemoveClearOrDeleteOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-failed-ops";
+        var createId = helper.newCorrelationId();
+        var subscribeId = helper.newCorrelationId();
+        var removeId = helper.newCorrelationId();
+        var deleteId = helper.newCorrelationId();
+        var clearId = helper.newCorrelationId();
+        var secondDeleteId = helper.newCorrelationId();
+        helper.command(WsOp.CREATE_CACHE, createId, cacheId, null, null, 0, 0);
+        awaitCommandResponse(createId);
+        helper.subscribe(subscribeId, cacheId, false, false);
+        await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .until(() -> helper.firstFrame(subscribeId, "subscribed").isPresent());
+
+        // Act: only the first delete succeeds. The marker is streamed last, so any failure has arrived by then.
+        helper.command(WsOp.REMOVE_CACHE_ENTRY, removeId, cacheId, "missing", null, 0, 0);
+        helper.command(WsOp.DELETE_CACHE, deleteId, cacheId, null, null, 0, 0);
+        helper.command(WsOp.CLEAR_CACHE, clearId, cacheId, null, null, 0, 0);
+        helper.command(WsOp.DELETE_CACHE, secondDeleteId, cacheId, null, null, 0, 0);
+        helper.command(WsOp.CREATE_CACHE, helper.newCorrelationId(), cacheId, null, null, 0, 0);
+        helper.command(WsOp.ADD_CACHE_ENTRY, helper.newCorrelationId(), cacheId, "marker", "1", 0, 0);
+        awaitStreamedKey(cacheId, "marker");
+
+        // Assert
+        assertThat(awaitCommandResponse(removeId).get("status").asText(), is("UNKNOWN_KEY"));
+        assertThat(awaitCommandResponse(deleteId).get("status").asText(), is("SUCCESS"));
+        assertThat(awaitCommandResponse(clearId).get("status").asText(), is("UNKNOWN_CACHE"));
+        assertThat(awaitCommandResponse(secondDeleteId).get("status").asText(), is("UNKNOWN_CACHE"));
+        var streamedTypes = helper.frames().stream()
+                .filter(f -> "streamUpdate".equals(f.path("type").asText(null))
+                        && cacheId.equals(f.path("cacheId").asText(null)))
+                .map(f -> f.path("eventType").asText())
+                .toList();
+        assertThat(streamedTypes, is(java.util.List.of("DELETE_CACHE", "ADD_ITEM")));
+    }
+
+    @Test
     @DisplayName("Should stream each bulk counter change exactly once to subscribers")
     protected void shouldStreamBulkCounterChangesOnceOverSocket() {
         // Arrange
