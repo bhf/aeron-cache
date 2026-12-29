@@ -151,7 +151,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
                 }
                 c.getValues().forEach((key, value) -> accumulated.add(new CounterItem(key.value(), value.value())));
                 if (c.isEndOfBatch()) {
-                    future.complete(new GetCountersResponse(c.getCacheId().toString(), c.getStatus(), new ArrayList<>(accumulated), c.getHash()));
+                    future.complete(new GetCountersResponse(c.getCacheId().toString(), c.getStatus(), accumulated, c.getHash()));
                 }
             };
             publisher.getCacheEntries(requestId, cacheId, consumer);

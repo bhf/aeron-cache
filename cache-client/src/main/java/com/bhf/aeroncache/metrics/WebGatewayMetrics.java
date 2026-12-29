@@ -1,8 +1,12 @@
 package com.bhf.aeroncache.metrics;
 
 import com.bhf.aeroncache.near.NearCacheManager;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Micrometer-backed metrics shared by the web edge servers (HTTP, WebSocket and SSE), registered on each
@@ -36,6 +40,8 @@ public final class WebGatewayMetrics {
     public static final String NEAR_PATCHES = "aeroncache.near.patches";
 
     private final MeterRegistry registry;
+    // Looking a counter up in the registry allocates its tags and id every time
+    private final Map<String, Counter> operationCounters = new ConcurrentHashMap<>();
 
     public WebGatewayMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -48,7 +54,11 @@ public final class WebGatewayMetrics {
 
     /** Count one serviced operation. */
     public void recordOperation(String operation) {
-        registry.counter(OPERATIONS_TOTAL, "operation", operation).increment();
+        var counter = operationCounters.get(operation);
+        if (counter == null) {
+            counter = operationCounters.computeIfAbsent(operation, name -> registry.counter(OPERATIONS_TOTAL, "operation", name));
+        }
+        counter.increment();
     }
 
     /**

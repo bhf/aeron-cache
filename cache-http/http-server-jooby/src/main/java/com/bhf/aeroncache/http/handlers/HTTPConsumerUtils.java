@@ -154,7 +154,7 @@ public class HTTPConsumerUtils {
             }
 
             if (c.isEndOfBatch()) {
-                future.complete(new BulkCacheOpsResponse(requestId, new ArrayList<>(accumulated)));
+                future.complete(new BulkCacheOpsResponse(requestId, accumulated));
             }
         };
     }
@@ -185,7 +185,7 @@ public class HTTPConsumerUtils {
             }
             addItems(accumulated, c);
             if (c.isEndOfBatch()) {
-                future.complete(new GetCacheResponse(c.getCacheId().toString(), c.getStatus(), new ArrayList<>(accumulated), c.getHash()));
+                future.complete(new GetCacheResponse(c.getCacheId().toString(), c.getStatus(), accumulated, c.getHash()));
             }
         };
     }
@@ -215,7 +215,7 @@ public class HTTPConsumerUtils {
             c.getTimers().forEach(t -> accumulated.add(
                     new TimerInfo(t.timerType.name(), t.getCacheId().value(), t.getKey().value(), t.deadline)));
             if (c.isEndOfBatch()) {
-                future.complete(new GetTimersResponse(c.getOperationStatus(), new ArrayList<>(accumulated)));
+                future.complete(new GetTimersResponse(c.getOperationStatus(), accumulated));
             }
         };
     }

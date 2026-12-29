@@ -1,8 +1,11 @@
 package com.bhf.aeroncache.ws.bidi;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
@@ -18,6 +21,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -209,5 +213,25 @@ class DslJsonBidiCodecParityTest {
         var subscribeNoCaches = assertInstanceOf(BidiSubscribe.class, dsl.parse("""
                 {"type":"subscribe","correlationId":"s2","counters":false,"sendSnapshot":false}"""));
         assertNull(subscribeNoCaches.caches(), "caches leaked from the previous frame");
+    }
+
+    @Test
+    void entriesViewEncodesLikeACopy() {
+        var decoded = new LinkedHashMap<ReusableString, Reusable<?>>();
+        var copy = new LinkedHashMap<String, String>();
+        for (int i = 0; i < 120; i++) {
+            var counter = new ReusableLong();
+            counter.set(-i);
+            var text = "{\"n\":\"\u00e9" + i + "\"}";
+            decoded.put(ReusableString.build("k\"" + i),
+                    i % 7 == 0 ? null : i % 2 == 0 ? ReusableString.build(text) : counter);
+            copy.put("k\"" + i, i % 7 == 0 ? null : i % 2 == 0 ? text : Long.toString(-i));
+        }
+
+        var frame = BidiEntries.of("c1", CacheOperationStatus.SUCCESS, "7", new DecodedEntriesView(decoded), true, 9L);
+
+        assertEncodeParity(frame);
+        assertArrayEquals(dsl.encode(BidiEntries.of("c1", CacheOperationStatus.SUCCESS, "7", copy, true, 9L)), dsl.encode(frame));
+        assertEquals(copy.size(), new DecodedEntriesView(decoded).size());
     }
 }

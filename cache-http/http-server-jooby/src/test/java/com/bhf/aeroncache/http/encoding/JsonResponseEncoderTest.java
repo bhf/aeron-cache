@@ -1,13 +1,17 @@
 package com.bhf.aeroncache.http.encoding;
 
+import com.bhf.aeroncache.http.responses.CacheItem;
 import com.bhf.aeroncache.http.responses.CancelItemRemovalResponse;
 import com.bhf.aeroncache.http.responses.ClearCacheResponse;
+import com.bhf.aeroncache.http.responses.CounterItem;
 import com.bhf.aeroncache.http.responses.CreateCacheResponse;
 import com.bhf.aeroncache.http.responses.DecrementCounterResponse;
 import com.bhf.aeroncache.http.responses.DeleteCacheResponse;
 import com.bhf.aeroncache.http.responses.DeleteItemResponse;
 import com.bhf.aeroncache.http.responses.GetCacheHashResponse;
+import com.bhf.aeroncache.http.responses.GetCacheResponse;
 import com.bhf.aeroncache.http.responses.GetCounterResponse;
+import com.bhf.aeroncache.http.responses.GetCountersResponse;
 import com.bhf.aeroncache.http.responses.GetItemResponse;
 import com.bhf.aeroncache.http.responses.IncrementCounterResponse;
 import com.bhf.aeroncache.http.responses.PatchItemResponse;
@@ -22,11 +26,16 @@ import io.jooby.output.OutputFactory;
 import io.jooby.output.OutputOptions;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractList;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Pins the streaming response encoder to the Jackson databinding it replaces: for each hot response record the
@@ -155,5 +164,36 @@ class JsonResponseEncoderTest {
             var streamed = encode(HEAP, writer, value);
             assertArrayEquals(MAPPER.writeValueAsBytes(value), streamed, writer.getClass().getSimpleName());
         }
+    }
+
+    @Test
+    void databoundResponsesMatchJacksonWhateverCameBefore() throws Exception {
+        // Large enough to drop the reused buffer, then small, then one that fails to encode part way through
+        var large = new ArrayList<CacheItem>();
+        for (int i = 0; i < 40_000; i++) {
+            large.add(new CacheItem("cl\u00e9" + i, "{\"n\":" + i + "}"));
+        }
+        assertMatchesJackson(new GetCacheResponse("c", CacheOperationStatus.SUCCESS, large, 5L));
+        assertMatchesJackson(new GetCacheResponse("c", CacheOperationStatus.SUCCESS, large.subList(0, 3), 5L));
+
+        var broken = new GetCacheResponse("c", CacheOperationStatus.SUCCESS,
+                new AbstractList<>() {
+                    @Override
+                    public CacheItem get(int index) {
+                        if (index > 0) {
+                            throw new IllegalStateException("broken");
+                        }
+                        return new CacheItem("k", "v");
+                    }
+
+                    @Override
+                    public int size() {
+                        return 2;
+                    }
+                }, 5L);
+        assertThrows(IOException.class, () -> encode(HEAP, WRITERS[1], broken));
+
+        assertMatchesJackson(new GetCountersResponse("c", CacheOperationStatus.SUCCESS, List.of(new CounterItem("n", -4L)), 1L));
+        assertMatchesJackson(new GetCacheResponse("c", CacheOperationStatus.UNKNOWN_CACHE, List.of(), 0L));
     }
 }

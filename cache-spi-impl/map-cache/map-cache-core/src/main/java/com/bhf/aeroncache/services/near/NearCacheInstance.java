@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
 @Log4j2
@@ -68,6 +69,11 @@ public class NearCacheInstance<K, V> implements NearCache<K, V> {
     @Override
     public Map<K, V> snapshot() {
         return new LinkedHashMap<>(localCache);
+    }
+
+    @Override
+    public void forEachHeld(BiConsumer<Object, Object> visitor) {
+        localCache.forEach(visitor);
     }
 
     @Override
