@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.subscription;
 
 import com.bhf.aeroncache.annotations.HappyPath;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.requests.CacheSubscriptionRequestDetails;
 import com.bhf.aeroncache.models.requests.CacheUnsubscribeRequestDetails;
 import com.bhf.aeroncache.models.results.*;
@@ -264,13 +265,18 @@ class CacheSubscriptionServiceImplTest {
     private CacheSubscriptionResult<ReusableString,ReusableString,ReusableString> subscribeWholeCache(ClientSession clientSession) {
         var cacheID = new ReusableString();
         cacheID.copyFrom(KNOWN_CACHE);
-        return sut.subscribe(clientSession, cacheID, UUID.randomUUID().toString());
+        return sut.subscribe(clientSession, cacheID, randomRequestId());
     }
 
     private CacheSubscriptionResult<ReusableString,ReusableString,ReusableString> subscribeToKey(ClientSession clientSession, String key) {
         var cacheID = new ReusableString();
         cacheID.copyFrom(KNOWN_CACHE);
-        return sut.subscribe(clientSession, cacheID, ReusableString.build(key), UUID.randomUUID().toString());
+        return sut.subscribe(clientSession, cacheID, ReusableString.build(key), randomRequestId());
     }
 
+    private static RequestId randomRequestId() {
+        var requestId = new RequestId();
+        requestId.setRequestId(UUID.randomUUID().toString());
+        return requestId;
+    }
 }

@@ -41,6 +41,10 @@ public class CacheSubscriptionRequestDetails<I extends Reusable, K extends Reusa
         this.subscriptionKeyPool = new DequeReusableObjectPool<>(keySupplier, SUBSCRIPTION_ITEM_POOL_INITIAL_SIZE, true);
     }
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }
@@ -68,6 +72,23 @@ public class CacheSubscriptionRequestDetails<I extends Reusable, K extends Reusa
         } else {
             final K pooledKey = subscriptionKeyPool.acquire();
             ((TextValue) pooledKey).fromText(keyValue);
+            subscriptionKey.add(pooledKey);
+        }
+
+        subscriptionMode.add(mode);
+    }
+
+    /** Add a single subscription item, copying its cache id and key. A null key is a whole-cache subscription. */
+    public void addSubscription(final I cacheIdValue, final K keyValue, final SubscriptionMode mode) {
+        final I pooledCacheId = cacheIdPool.acquire();
+        pooledCacheId.copyFrom(cacheIdValue);
+        cacheId.add(pooledCacheId);
+
+        if (keyValue == null) {
+            subscriptionKey.add(null);
+        } else {
+            final K pooledKey = subscriptionKeyPool.acquire();
+            pooledKey.copyFrom(keyValue);
             subscriptionKey.add(pooledKey);
         }
 

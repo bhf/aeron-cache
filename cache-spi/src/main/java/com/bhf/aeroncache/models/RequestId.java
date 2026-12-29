@@ -3,6 +3,9 @@ package com.bhf.aeroncache.models;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * The request/response correlation id. It carries the id either String-backed ({@link #setRequestId(String)}) or
@@ -16,6 +19,7 @@ public class RequestId implements Reusable<RequestId> {
     private boolean byteBacked;
     private String requestId = "";
     private boolean stringValid = true;
+    private UnsafeBuffer bytesView;
 
     @Override
     public void clear() {
@@ -82,6 +86,26 @@ public class RequestId implements Reusable<RequestId> {
 
     public int length() {
         return length;
+    }
+
+    /**
+     * The id as UTF-8 bytes, with the buffer's capacity as its length. Allocates if the id was set as a String.
+     * The buffer is reused, so it is only valid until this id next changes.
+     */
+    public DirectBuffer asBytes() {
+        int size = length;
+        if (!byteBacked) {
+            final byte[] utf8 = requestId.getBytes(StandardCharsets.UTF_8);
+            size = utf8.length;
+            if (size > 0) {
+                ownedBuffer.putBytes(0, utf8);
+            }
+        }
+        if (bytesView == null) {
+            bytesView = new UnsafeBuffer(0, 0);
+        }
+        bytesView.wrap(ownedBuffer, 0, size);
+        return bytesView;
     }
 
     public String getRequestId() {
