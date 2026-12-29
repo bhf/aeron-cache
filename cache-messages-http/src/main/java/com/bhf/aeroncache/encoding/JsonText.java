@@ -32,7 +32,7 @@ public final class JsonText {
             case RequestId id when id.isByteBacked() -> writeUtf8(writer, id.buffer(), id.byteOffset(), id.length());
             case RequestId id -> StringConverter.serialize(id.getRequestId(), writer);
             case Long number -> writeDigits(writer, number);
-            case ReusableLong counter when counter.value() != null -> writeDigits(writer, counter.longValue());
+            case ReusableLong counter when counter.isSet() -> writeDigits(writer, counter.longValue());
             default -> StringConverter.serialize(textOf(text), writer);
         }
     }
@@ -42,7 +42,7 @@ public final class JsonText {
         switch (value) {
             case Long number -> NumberConverter.serialize(number.longValue(), writer);
             case Integer number -> NumberConverter.serialize(number.intValue(), writer);
-            case ReusableLong counter when counter.value() == null -> writer.writeNull();
+            case ReusableLong counter when !counter.isSet() -> writer.writeNull();
             case ReusableLong counter -> NumberConverter.serialize(counter.longValue(), writer);
             case null, default -> writeText(writer, value);
         }
