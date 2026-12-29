@@ -33,6 +33,7 @@ import com.bhf.aeroncache.utils.ClusterUtils;
 import com.bhf.aeroncache.utils.CorsUtils;
 import com.bhf.aeroncache.utils.DNSUtils;
 import com.bhf.aeroncache.utils.RingBufferUtils;
+import com.bhf.aeroncache.utils.SupplierUtils;
 import io.aeron.Aeron;
 import io.aeron.cluster.client.EgressListener;
 import io.aeron.RethrowingErrorHandler;
@@ -450,9 +451,9 @@ public class SSEApplication extends Jooby {
                 ClusterUtils.getConfiguredTermLength(16777216 * TERM_SIZE_MULTIPLE));
         egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
                 responseRingBuffer, SSEIdleStrategies.clusterClientAgentIdleStrategy.get());
-        client = new AeronCacheClusterListener(clientFactory.getCacheResponseDecoder(), clientFactory.getSchemaDetails(),
-                clientFactory.getIndexSupplier(), clientFactory.getKeySupplier(), clientFactory.getValueSupplier());
-        client.setCountersCacheResponseDecoder(clientFactory.getCountersResponseDecoder());
+        client = new AeronCacheClusterListener(clientFactory.getBytesCacheResponseDecoder(), clientFactory.getSchemaDetails(),
+                SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier);
+        client.setCountersCacheResponseDecoder(clientFactory.getBytesCountersResponseDecoder());
         responseRingBufferSource = new ResponseRingBufferSource(responseRingBuffer, client, MAX_RESPONSES_PER_CYCLE);
     }
 
@@ -554,7 +555,7 @@ public class SSEApplication extends Jooby {
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager(false);
+                .createBytesKeyedNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {
