@@ -10,6 +10,7 @@ import com.bhf.aeroncache.http.handlers.CountersRouteHandlers;
 import com.bhf.aeroncache.http.handlers.HTTPConsumerUtils;
 import com.bhf.aeroncache.http.handlers.NearCacheRouteHandlers;
 import com.bhf.aeroncache.http.encoding.HttpJsonCodecs;
+import com.bhf.aeroncache.http.encoding.HttpResponse;
 import com.bhf.aeroncache.http.encoding.JsonResponseEncoder;
 import com.bhf.aeroncache.http.responses.GatewayApiInfo;
 import com.bhf.aeroncache.http.responses.GatewayInfo;
@@ -17,7 +18,6 @@ import com.bhf.aeroncache.http.responses.GatewayType;
 import com.bhf.aeroncache.http.responses.RequestErrorResponse;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.ReusableLong;
-import com.bhf.aeroncache.models.bulk.responses.BulkCacheOpsResponse;
 import com.bhf.aeroncache.models.results.BulkCacheOpsResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
@@ -36,19 +36,20 @@ import com.bhf.aeroncache.services.cache.ResponseChannelCacheConnector;
 import com.bhf.aeroncache.services.cache.ResponseRingBufferSource;
 import com.bhf.aeroncache.services.cache.RingBufferAeronCacheClusterListener;
 import com.bhf.aeroncache.services.cache.GroupedResponseHandler;
-import com.bhf.aeroncache.services.cache.impl.CacheResponseMapObservers;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseBytesMapObservers;
 import com.bhf.aeroncache.services.cache.impl.EnqueuingCacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
 import io.aeron.cluster.client.EgressListener;
 import com.bhf.aeroncache.services.cacheclient.CacheClientFactory;
 import com.bhf.aeroncache.services.cluster.impl.ClusterMessagePublisher;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.utils.ClusterUtils;
 import com.bhf.aeroncache.utils.CorsUtils;
 import com.bhf.aeroncache.utils.DNSUtils;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import com.bhf.aeroncache.services.cache.subscription.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.utils.RingBufferUtils;
+import com.bhf.aeroncache.utils.SupplierUtils;
 import io.aeron.Aeron;
 import io.aeron.RethrowingErrorHandler;
 import io.aeron.driver.MediaDriver;
@@ -130,16 +131,16 @@ public class HttpApplication extends Jooby {
     private static final int MAX_RESPONSES_PER_CYCLE = 256;
     private static final long MAX_REQUEST_SIZE_BYTES = 16L * 1024 * 1024;
 
-    private static AeronCacheClusterListener<ReusableString, ReusableString, ReusableString> client;
+    private static AeronCacheClusterListener<ReusableBytes, ReusableBytes, ReusableBytes> client;
     /** The egress listener the cluster connection polls into: the raw-copy listener feeding the response ring buffer. */
     private static EgressListener egressListener;
     private static CacheClientExecutor cacheClientExecutor;
     private static ResponseRingBufferSource responseRingBufferSource;
     /** The request publisher the route handlers call: the enqueuing facade in front of the observing publisher. */
-    private static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cacheRequestPublisher;
-    private static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersRequestPublisher;
-    private static CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableString> subscriptionService;
-    private static CacheSubscriptionRequestPublisher<ReusableString, ReusableString, ReusableLong> countersSubscriptionService;
+    private static CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, ReusableBytes, String, String, String> cacheRequestPublisher;
+    private static CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, ReusableLong, String, String, Long> countersRequestPublisher;
+    private static CacheSubscriptionRequestPublisher<ReusableBytes, ReusableBytes, ReusableBytes> subscriptionService;
+    private static CacheSubscriptionRequestPublisher<ReusableBytes, ReusableBytes, ReusableLong> countersSubscriptionService;
     private static NearCacheManager<Object> nearCacheManager;
     private static NearCacheManager<Object> countersNearCacheManager;
     private static CacheRouteHandlers cacheHandlers;
@@ -153,7 +154,7 @@ public class HttpApplication extends Jooby {
     private static NearCacheReconnectCoordinator coordinator;
     public static final CacheStatsTracker statsTracker = new CacheStatsTracker();
     /**
-     * The HTTP gateway's JSON codec arms (inbound parser + outbound response writer), selected once at class
+     * The HTTP gateway's JSON codec arms (inbound parser + outbound responses), selected once at class
      * load from {@code HTTP_JSON_IMPL} (default dsl-json). Initialised here so it is available both to the
      * instance init block that installs the encoder and to the statically wired request handlers.
      */
@@ -193,7 +194,7 @@ public class HttpApplication extends Jooby {
         // records are written straight to a streaming generator (see JsonResponseEncoder), mirroring the
         // streaming request parse. Registered after the module so it wins the application/json slot; the
         // module stays installed for its decoder and for the response types the encoder delegates back to it.
-        encoder(MediaType.json, new JsonResponseEncoder(jsonCodecs.writer(), JacksonModule.create()));
+        encoder(MediaType.json, new JsonResponseEncoder(JacksonModule.create()));
         // Jooby's CorsHandler reads the Origin header via valueOrNull(), which throws+catches a
         // MissingValueException - allocating a full stack trace via fillInStackTrace() - on every request
         // that has no Origin header, i.e. essentially all non-browser traffic on the hot cache path. Gate it
@@ -438,9 +439,9 @@ public class HttpApplication extends Jooby {
         egressListener = new RingBufferAeronCacheClusterListener(new NoOpClusterSessionEventHandler(),
                 responseRingBuffer, HttpIdleStrategies.clusterClientAgentIdleStrategy.get());
 
-        client = new AeronCacheClusterListener(clientFactory.getCacheResponseDecoder(), clientFactory.getSchemaDetails(),
-                clientFactory.getIndexSupplier(), clientFactory.getKeySupplier(), clientFactory.getValueSupplier());
-        client.setCountersCacheResponseDecoder(clientFactory.getCountersResponseDecoder());
+        client = new AeronCacheClusterListener(clientFactory.getBytesCacheResponseDecoder(), clientFactory.getSchemaDetails(),
+                SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier);
+        client.setCountersCacheResponseDecoder(clientFactory.getBytesCountersResponseDecoder());
         responseRingBufferSource = new ResponseRingBufferSource(responseRingBuffer, client, MAX_RESPONSES_PER_CYCLE);
     }
 
@@ -504,8 +505,8 @@ public class HttpApplication extends Jooby {
         var cacheProtocolPublisher = new ClusterMessagePublisher(cache, publisherIdleStrategy, clientFactory.getCacheRequestEncoder());
         var countersProtocolPublisher = new ClusterMessagePublisher<>(cache, publisherIdleStrategy, clientFactory.getCountersRequestEncoder());
 
-        var observingCachePublisher = new ObservingCacheRequestPublisher(cacheProtocolPublisher, new CacheResponseMapObservers<>(false));
-        var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher, new CacheResponseMapObservers<>(false));
+        var observingCachePublisher = new ObservingCacheRequestPublisher(cacheProtocolPublisher, new CacheResponseBytesMapObservers<>(false));
+        var observingCountersPublisher = new ObservingCacheRequestPublisher<>(countersProtocolPublisher, new CacheResponseBytesMapObservers<>(false));
 
         if (nearCacheEnabled) {
             wireNearCacheSubscriptions(cacheProtocolPublisher, countersProtocolPublisher,
@@ -521,8 +522,8 @@ public class HttpApplication extends Jooby {
         coordinator = new NearCacheReconnectCoordinator(nearCacheReprimers(), clusterConnected::set,
                 NearCacheReconnectCoordinator.DEFAULT_REHYDRATE_TIMEOUT_MILLIS);
 
-        cacheHandlers = new CacheRouteHandlers(cacheRequestPublisher, jsonCodecs.parser());
-        countersHandlers = new CountersRouteHandlers(countersRequestPublisher, jsonCodecs.parser());
+        cacheHandlers = new CacheRouteHandlers(cacheRequestPublisher, jsonCodecs.parser(), jsonCodecs.responses());
+        countersHandlers = new CountersRouteHandlers(countersRequestPublisher, jsonCodecs.parser(), jsonCodecs.responses());
         clusterToolsHandlers = new ClusterToolsRouteHandlers(hostArray, clusteredMode, () -> CLUSTER_TOOLS_PORT);
     }
 
@@ -534,14 +535,16 @@ public class HttpApplication extends Jooby {
                                                    ClusterMessagePublisher countersProtocolPublisher,
                                                    ObservingCacheRequestPublisher observingCachePublisher,
                                                    ObservingCacheRequestPublisher observingCountersPublisher) {
-        subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, "http-near-cache", false);
-        countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, "http-near-counters", false);
+        subscriptionService = new CacheSubscriptionRequestPublisher(cacheProtocolPublisher, nearCacheManager, "http-near-cache", false,
+                new CacheResponseBytesMapObservers<>(false));
+        countersSubscriptionService = new CacheSubscriptionRequestPublisher(countersProtocolPublisher, countersNearCacheManager, "http-near-counters", false,
+                new CacheResponseBytesMapObservers<>(false));
         subscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
         countersSubscriptionService.nearCache().setTaskRunner(cacheClientExecutor);
         subscriptionService.registerMetrics(metrics.registry(), "cache");
         countersSubscriptionService.registerMetrics(metrics.registry(), "counters");
-        nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager, subscriptionService.nearCache(), HttpApplication::getCache);
-        countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager, countersSubscriptionService.nearCache(), HttpApplication::getCache);
+        nearCacheHandlers = new NearCacheRouteHandlers(nearCacheManager, subscriptionService.nearCache(), HttpApplication::getCache, jsonCodecs.responses());
+        countersNearCacheHandlers = new CountersNearCacheRouteHandlers(countersNearCacheManager, countersSubscriptionService.nearCache(), HttpApplication::getCache, jsonCodecs.responses());
         client.setCacheResultsCallbacks(new GroupedResponseHandler(List.of(observingCachePublisher, subscriptionService)));
         client.setCountersResultsCallbacks(new GroupedResponseHandler(List.of(observingCountersPublisher, countersSubscriptionService)));
     }
@@ -567,7 +570,7 @@ public class HttpApplication extends Jooby {
         return ServiceLoader.load(NearCacheManagerFactory.class)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No NearCacheManagerFactory found."))
-                .createNearCacheManager(false);
+                .createBytesKeyedNearCacheManager(false);
     }
 
     private static CacheClientFactory getCacheClientFactory() {
@@ -710,7 +713,7 @@ public class HttpApplication extends Jooby {
      *
      * @return the cache request publisher.
      */
-    public static CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> getCachePublisher() {
+    public static CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, ReusableBytes, String, String, String> getCachePublisher() {
         return cacheRequestPublisher;
     }
 
@@ -726,8 +729,8 @@ public class HttpApplication extends Jooby {
             log.info("Got bulk cache ops request {} with {} operations", request.requestId(), request.operations().size());
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<BulkCacheOpsResponse> future = new CompletableFuture<>();
-            Consumer<BulkCacheOpsResult<ReusableString, ReusableString, ReusableString>> consumer = HTTPConsumerUtils.getBulkCacheOpsResultConsumer(future, request.requestId());
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<BulkCacheOpsResult<ReusableBytes, ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getBulkCacheOpsResultConsumer(jsonCodecs.responses(), future, request.requestId());
 
             HttpApplication.getCachePublisher().sendBulkOperationsRequest(requestId, request, consumer);
 

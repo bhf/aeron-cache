@@ -25,17 +25,13 @@ import io.jooby.output.BufferedOutput;
 import java.io.IOException;
 
 /**
- * The HTTP gateway's original response writer: the hand-written streaming-Jackson path. The hot, fixed-schema
- * response records are written straight to a streaming {@link JsonGenerator} over the pooled output buffer -
- * no databinding, so none of the per-call {@code DefaultSerializerProvider}/bean-serializer machinery an
- * allocation profile flagged as the gateway's remaining Jackson cost - while keeping Jackson's UTF-8 generator
- * and string escaping. This is the baseline arm of the dsl-json A/B; {@link DslJsonHttpResponseWriter} is
- * byte-identical to it.
+ * Writes the gateway's hot, fixed-schema response records to a streaming {@link JsonGenerator} over the pooled output
+ * buffer, byte-for-byte as {@code ObjectMapper.writeValueAsBytes} would but without the cost of databinding.
  *
  * <p>The generator comes from one {@link JsonFactory} with the same lock-free {@link JsonRecyclerPools} pool
  * the request parsers use, so its encoding buffers are recycled across the Jooby worker threads.</p>
  */
-public final class JacksonHttpResponseWriter implements HttpResponseWriter {
+final class JacksonHttpResponseWriter {
 
     // AUTO_CLOSE_TARGET is disabled so closing the generator flushes its bytes into the output buffer
     // without closing the buffer's stream (which the Jooby send pipeline still owns).
@@ -44,8 +40,28 @@ public final class JacksonHttpResponseWriter implements HttpResponseWriter {
             .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
             .build();
 
-    @Override
-    public void write(BufferedOutput out, Object value) throws IOException {
+    private JacksonHttpResponseWriter() {
+    }
+
+    /** Whether {@link #write} can write this type. */
+    static boolean isKnown(Object v) {
+        return v instanceof GetItemResponse
+                || v instanceof GetCacheHashResponse
+                || v instanceof PutItemResponse
+                || v instanceof PatchItemResponse
+                || v instanceof DeleteItemResponse
+                || v instanceof CancelItemRemovalResponse
+                || v instanceof CreateCacheResponse
+                || v instanceof DeleteCacheResponse
+                || v instanceof ClearCacheResponse
+                || v instanceof GetCounterResponse
+                || v instanceof IncrementCounterResponse
+                || v instanceof DecrementCounterResponse
+                || v instanceof SetCounterResponse
+                || v instanceof RequestErrorResponse;
+    }
+
+    static void write(BufferedOutput out, Object value) throws IOException {
         try (JsonGenerator gen = GEN_FACTORY.createGenerator(out.asOutputStream(), JsonEncoding.UTF8)) {
             writeKnown(gen, value);
         }

@@ -1,6 +1,8 @@
 package com.bhf.aeroncache.http.handlers;
 
 import com.bhf.aeroncache.http.application.HttpApplication;
+import com.bhf.aeroncache.http.encoding.HttpResponse;
+import com.bhf.aeroncache.http.encoding.HttpResponses;
 import com.bhf.aeroncache.http.requests.CreateCacheRequest;
 import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.http.responses.CacheStats;
@@ -8,7 +10,7 @@ import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.jooby.Context;
 import io.opentelemetry.api.trace.Span;
@@ -31,15 +33,19 @@ import java.util.function.Consumer;
 @Log4j2
 public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
-    protected final CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher;
+    protected final CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, V, String, String, BV> publisher;
 
     /** The selected inbound-body parser (Jackson or dsl-json arm of the {@code HTTP_JSON_IMPL} A/B). */
     protected final HttpRequestParser requestParser;
 
-    protected AbstractRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, V, String, String, BV> publisher,
-                                    HttpRequestParser requestParser) {
+    /** Builds the responses, in the form that the same A/B selects. */
+    protected final HttpResponses responses;
+
+    protected AbstractRouteHandlers(CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, V, String, String, BV> publisher,
+                                    HttpRequestParser requestParser, HttpResponses responses) {
         this.publisher = publisher;
         this.requestParser = requestParser;
+        this.responses = responses;
     }
 
     /**
@@ -56,7 +62,7 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
         try {
             var requestId = getRequestId(ctx);
             CompletableFuture<CacheStats> future = new CompletableFuture<>();
-            Consumer<CacheStatsResult<ReusableString>> consumer = HTTPConsumerUtils.getCacheStatsResultConsumer(future, HttpApplication.statsTracker, HttpApplication.cacheToSize, HttpApplication.allCaches);
+            Consumer<CacheStatsResult<ReusableBytes>> consumer = HTTPConsumerUtils.getCacheStatsResultConsumer(future, HttpApplication.statsTracker, HttpApplication.cacheToSize, HttpApplication.allCaches);
 
             publisher.getAllCacheStats(requestId, consumer);
             var response = future.get();
@@ -86,8 +92,8 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
         try {
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetTimersResponse> future = new CompletableFuture<>();
-            Consumer<AllTimersResult<ReusableString, ReusableString>> consumer = HTTPConsumerUtils.getAllTimersResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<AllTimersResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getAllTimersResultConsumer(responses, future);
 
             publisher.getAllTimers(requestId, consumer);
             var response = future.get();
@@ -136,8 +142,8 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<ClearCacheResponse> future = new CompletableFuture<>();
-            Consumer<ClearCacheResult<ReusableString>> consumer = HTTPConsumerUtils.getClearCacheResultConsumer(cacheId, future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<ClearCacheResult<ReusableBytes>> consumer = HTTPConsumerUtils.getClearCacheResultConsumer(responses, cacheId, future);
             publisher.clearCache(requestId, cacheId, consumer);
 
             var response = future.get();
@@ -174,14 +180,14 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
             var requestId = getRequestId(ctx);
 
-            CompletableFuture<CreateCacheResponse> future = new CompletableFuture<>();
-            Consumer<CreateCacheResult<ReusableString>> consumer = HTTPConsumerUtils.getCreateCacheResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<CreateCacheResult<ReusableBytes>> consumer = HTTPConsumerUtils.getCreateCacheResultConsumer(responses, future);
             publisher.sendCreateCache(requestId, cacheId, consumer);
 
             var response = future.get();
 
             if (response.operationStatus() == CacheOperationStatus.SUCCESS) {
-                onCreateSuccess(response);
+                onCreateSuccess(cacheId);
             }
 
             ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -210,14 +216,14 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<DeleteCacheResponse> future = new CompletableFuture<>();
-            Consumer<DeleteCacheResult<ReusableString>> consumer = HTTPConsumerUtils.getDeleteCacheResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<DeleteCacheResult<ReusableBytes>> consumer = HTTPConsumerUtils.getDeleteCacheResultConsumer(responses, future);
             publisher.deleteCache(requestId, cacheId, consumer);
 
             var response = future.get();
 
             if (response.operationStatus() == CacheOperationStatus.SUCCESS) {
-                onDeleteCacheSuccess(response);
+                onDeleteCacheSuccess(cacheId);
             }
 
             ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -248,8 +254,8 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetCacheHashResponse> future = new CompletableFuture<>();
-            Consumer<GetCacheHashResult<ReusableString>> consumer = HTTPConsumerUtils.getGetCacheHashResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<GetCacheHashResult<ReusableBytes>> consumer = HTTPConsumerUtils.getGetCacheHashResultConsumer(responses, future);
             publisher.getCacheHash(requestId, cacheId, consumer);
 
             var response = future.get();
@@ -282,14 +288,14 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
             var requestId = getRequestId(ctx);
 
-            CompletableFuture<DeleteItemResponse> future = new CompletableFuture<>();
-            Consumer<RemoveCacheEntryResult<ReusableString, ReusableString>> consumer = HTTPConsumerUtils.getRemoveCacheEntryResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<RemoveCacheEntryResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getRemoveCacheEntryResultConsumer(responses, future);
             publisher.removeCacheEntry(requestId, cacheId, key, consumer);
 
             var response = future.get();
 
             if (response.operationStatus() == CacheOperationStatus.SUCCESS) {
-                onDeleteItemSuccess(response);
+                onDeleteItemSuccess();
             }
 
             ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(response.operationStatus()));
@@ -323,8 +329,8 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
 
             var requestId = getRequestId(ctx);
 
-            CompletableFuture<CancelItemRemovalResponse> future = new CompletableFuture<>();
-            Consumer<CancelItemRemovalResult<ReusableString, ReusableString>> consumer = HTTPConsumerUtils.getCancelItemRemovalResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<CancelItemRemovalResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getCancelItemRemovalResultConsumer(responses, future);
             publisher.cancelItemRemoval(requestId, cacheId, key, consumer);
 
             var response = future.get();
@@ -355,13 +361,13 @@ public abstract class AbstractRouteHandlers<V extends Reusable, BV> {
         return null;
     }
 
-    protected void onCreateSuccess(CreateCacheResponse response) {
+    protected void onCreateSuccess(String cacheId) {
     }
 
-    protected void onDeleteCacheSuccess(DeleteCacheResponse response) {
+    protected void onDeleteCacheSuccess(String cacheId) {
     }
 
-    protected void onDeleteItemSuccess(DeleteItemResponse response) {
+    protected void onDeleteItemSuccess() {
     }
 
     public abstract Object handleGetItemRequest(Context ctx);

@@ -1,13 +1,15 @@
 package com.bhf.aeroncache.http.handlers;
 
 import com.bhf.aeroncache.http.application.HttpApplication;
+import com.bhf.aeroncache.http.encoding.HttpResponse;
+import com.bhf.aeroncache.http.encoding.HttpResponses;
 import com.bhf.aeroncache.http.requests.CreateCacheRequest;
 import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.jooby.Context;
 import lombok.extern.log4j.Log4j2;
@@ -23,19 +25,19 @@ import static com.bhf.aeroncache.http.handlers.CacheRouteHandlers.specialCharact
 @Log4j2
 public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, Long> {
 
-    public CountersRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableLong, String, String, Long> countersPublisher,
-                                 HttpRequestParser requestParser) {
-        super(countersPublisher, requestParser);
+    public CountersRouteHandlers(CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, ReusableLong, String, String, Long> countersPublisher,
+                                 HttpRequestParser requestParser, HttpResponses responses) {
+        super(countersPublisher, requestParser, responses);
     }
 
     @Override
-    protected void onCreateSuccess(CreateCacheResponse response) {
-        HttpApplication.allCounterCaches.add(response.cacheId());
+    protected void onCreateSuccess(String cacheId) {
+        HttpApplication.allCounterCaches.add(cacheId);
     }
 
     @Override
-    protected void onDeleteCacheSuccess(DeleteCacheResponse response) {
-        HttpApplication.allCounterCaches.remove(response.cacheId());
+    protected void onDeleteCacheSuccess(String cacheId) {
+        HttpApplication.allCounterCaches.remove(cacheId);
     }
 
     /**
@@ -74,7 +76,7 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
         try {
             var requestId = getRequestId(ctx);
             CompletableFuture<com.bhf.aeroncache.http.responses.CacheStats> future = new CompletableFuture<>();
-            Consumer<CacheStatsResult<ReusableString>> consumer = HTTPConsumerUtils.getCacheStatsResultConsumer(future, HttpApplication.statsTracker, HttpApplication.counterCacheToSize, HttpApplication.allCounterCaches);
+            Consumer<CacheStatsResult<ReusableBytes>> consumer = HTTPConsumerUtils.getCacheStatsResultConsumer(future, HttpApplication.statsTracker, HttpApplication.counterCacheToSize, HttpApplication.allCounterCaches);
 
             publisher.getAllCacheStats(requestId, consumer);
             var response = future.get();
@@ -101,19 +103,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetCounterResponse> future = new CompletableFuture<>();
-            Consumer<GetCacheEntryResult<ReusableString, ReusableString, ReusableLong>> consumer = c -> {
-                if (log.isDebugEnabled()) {
-                    log.debug("Get counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                            c.getEntryKey(), c.getEntryValue());
-                }
-                var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-                var response = noCache ?
-                        new GetCounterResponse("0", "NA", 0L, c.getStatus()) :
-                        new GetCounterResponse(c.getCacheId().value().toString(), c.getEntryKey().value().toString(),
-                                c.getEntryValue().value(), c.getStatus());
-                future.complete(response);
-            };
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<GetCacheEntryResult<ReusableBytes, ReusableBytes, ReusableLong>> consumer = HTTPConsumerUtils.getGetCacheEntryResultConsumer(responses, 0L, future);
             publisher.getCacheEntry(requestId, cacheId, key, consumer);
 
             var response = future.get();
@@ -138,22 +129,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetCountersResponse> future = new CompletableFuture<>();
-            final List<CounterItem> accumulated = new ArrayList<>();
-            Consumer<GetAllCacheEntriesResult<ReusableString, ReusableString, ReusableLong>> consumer = c -> {
-                if (log.isDebugEnabled()) {
-                    log.debug("Get counter cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
-                }
-                var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-                if (noCache) {
-                    future.complete(new GetCountersResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of(), 0L));
-                    return;
-                }
-                c.getValues().forEach((key, value) -> accumulated.add(new CounterItem(key.value(), value.value())));
-                if (c.isEndOfBatch()) {
-                    future.complete(new GetCountersResponse(c.getCacheId().toString(), c.getStatus(), accumulated, c.getHash()));
-                }
-            };
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, ReusableLong>> consumer = HTTPConsumerUtils.getGetAllCacheEntriesResultConsumer(responses, future);
             publisher.getCacheEntries(requestId, cacheId, consumer);
 
             var response = future.get();
@@ -179,8 +156,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(responses, request.key(), future);
             long ttl = 0;
             publisher.addCacheEntry(requestId, cacheId,
                     request.key(), request.value(), ttl, consumer);
@@ -207,19 +184,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<IncrementCounterResponse> future = new CompletableFuture<>();
-            Consumer<IncrementCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                if (log.isDebugEnabled()) {
-                    log.debug("Increment counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                            c.getKey(), c.getCounterValue());
-                }
-                var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-                var response = noCache ?
-                        new IncrementCounterResponse("0", "NA", 0L, c.getStatus()) :
-                        new IncrementCounterResponse(c.getCacheId().value().toString(), c.getKey().value().toString(),
-                                c.getCounterValue(), c.getStatus());
-                future.complete(response);
-            };
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<IncrementCounterResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getIncrementCounterResultConsumer(responses, future);
             long ttl = 0;
             publisher.incrementCounter(requestId, cacheId,
                     request.key(), request.amount(), ttl, consumer);
@@ -246,19 +212,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<DecrementCounterResponse> future = new CompletableFuture<>();
-            Consumer<DecrementCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                if (log.isDebugEnabled()) {
-                    log.debug("Decrement counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                            c.getKey(), c.getCounterValue());
-                }
-                var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-                var response = noCache ?
-                        new DecrementCounterResponse("0", "NA", 0L, c.getStatus()) :
-                        new DecrementCounterResponse(c.getCacheId().value().toString(), c.getKey().value().toString(),
-                                c.getCounterValue(), c.getStatus());
-                future.complete(response);
-            };
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<DecrementCounterResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getDecrementCounterResultConsumer(responses, future);
             long ttl = 0;
             publisher.decrementCounter(requestId, cacheId,
                     request.key(), request.amount(), ttl, consumer);
@@ -285,19 +240,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<SetCounterResponse> future = new CompletableFuture<>();
-            Consumer<SetCounterResult<ReusableString, ReusableString>> consumer = c -> {
-                if (log.isDebugEnabled()) {
-                    log.debug("Set counter response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                            c.getKey(), c.getCounterValue());
-                }
-                var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-                var response = noCache ?
-                        new SetCounterResponse("0", "NA", 0L, c.getStatus()) :
-                        new SetCounterResponse(c.getCacheId().value().toString(), c.getKey().value().toString(),
-                                c.getCounterValue(), c.getStatus());
-                future.complete(response);
-            };
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<SetCounterResult<ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getSetCounterResultConsumer(responses, future);
             long ttl = 0;
             publisher.setCounter(requestId, cacheId,
                     request.key(), request.value(), ttl, consumer);
@@ -326,8 +270,8 @@ public class CountersRouteHandlers extends AbstractRouteHandlers<ReusableLong, L
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(responses, request.key(), future);
             long ttl = request.ttl();
             publisher.addCacheEntry(requestId, cacheId,
                     request.key(), request.value(), ttl, consumer);

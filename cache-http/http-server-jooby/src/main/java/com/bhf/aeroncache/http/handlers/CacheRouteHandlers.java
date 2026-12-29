@@ -1,30 +1,33 @@
 package com.bhf.aeroncache.http.handlers;
 
 import com.bhf.aeroncache.http.application.HttpApplication;
+import com.bhf.aeroncache.http.encoding.HttpResponse;
+import com.bhf.aeroncache.http.encoding.HttpResponses;
 import com.bhf.aeroncache.http.requests.CreateCacheRequest;
 import com.bhf.aeroncache.http.requests.PutItemRequest;
 import com.bhf.aeroncache.http.responses.*;
 import com.bhf.aeroncache.models.ErrorMessages;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.CacheRequestConsumingPublisher;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.utils.HTTPStatusUtils;
 import io.jooby.Context;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 @Log4j2
-public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, String> {
+public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableBytes, String> {
 
     static final Pattern specialCharacters = Pattern.compile("[$&+,:;=\\\\?@#|/'<>.^*()%!]");
     static final Set<String> invalidCacheNames = Set.of("bulkops", "timed");
 
-    public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableString, ReusableString, ReusableString, String, String, String> cachePublisher,
-                              HttpRequestParser requestParser) {
-        super(cachePublisher, requestParser);
+    public CacheRouteHandlers(CacheRequestConsumingPublisher<ReusableBytes, ReusableBytes, ReusableBytes, String, String, String> cachePublisher,
+                              HttpRequestParser requestParser, HttpResponses responses) {
+        super(cachePublisher, requestParser, responses);
     }
 
     @Override
@@ -49,19 +52,19 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
     }
 
     @Override
-    protected void onCreateSuccess(CreateCacheResponse response) {
-        HttpApplication.allCaches.add(response.cacheId());
+    protected void onCreateSuccess(String cacheId) {
+        HttpApplication.allCaches.add(cacheId);
         HttpApplication.statsTracker.getTotalCaches().incrementAndGet();
     }
 
     @Override
-    protected void onDeleteCacheSuccess(DeleteCacheResponse response) {
-        HttpApplication.allCaches.remove(response.cacheId());
+    protected void onDeleteCacheSuccess(String cacheId) {
+        HttpApplication.allCaches.remove(cacheId);
         HttpApplication.statsTracker.getTotalCaches().decrementAndGet();
     }
 
     @Override
-    protected void onDeleteItemSuccess(DeleteItemResponse response) {
+    protected void onDeleteItemSuccess() {
         HttpApplication.statsTracker.getTotalItems().decrementAndGet();
     }
 
@@ -76,8 +79,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getGetCacheEntryResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<GetCacheEntryResult<ReusableBytes, ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getGetCacheEntryResultConsumer(responses, "NA", future);
             publisher.getCacheEntry(requestId, cacheId, key, consumer);
 
             var response = future.get();
@@ -104,8 +107,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<GetCacheResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getGetAllCacheEntriesResultConsumer(future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            Consumer<GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, ReusableBytes>> consumer = HTTPConsumerUtils.getGetAllCacheEntriesResultConsumer(responses, future);
             publisher.getCacheEntries(requestId, cacheId, consumer);
 
             var response = future.get();
@@ -132,8 +135,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(responses, request.key(), future);
             long ttl = 0;
             publisher.addCacheEntry(requestId, cacheId,
                     request.key(), request.value(), ttl, consumer);
@@ -167,8 +170,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<PatchItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getPatchValueResultConsumer(key, future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            var consumer = HTTPConsumerUtils.getPatchValueResultConsumer(responses, key, future);
             publisher.patchValue(requestId, cacheId,
                     key, request.value(), consumer);
 
@@ -196,8 +199,8 @@ public class CacheRouteHandlers extends AbstractRouteHandlers<ReusableString, St
             }
 
             var requestId = getRequestId(ctx);
-            CompletableFuture<PutItemResponse> future = new CompletableFuture<>();
-            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(request.key(), future);
+            CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            var consumer = HTTPConsumerUtils.getAddCacheEntryResultConsumer(responses, request.key(), future);
             long ttl = request.ttl();
             publisher.addCacheEntry(requestId, cacheId,
                     request.key(), request.value(), ttl, consumer);
