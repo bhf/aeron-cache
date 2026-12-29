@@ -122,6 +122,7 @@ public class SSEApplication extends Jooby {
         System.out.println("Near cache hydration enabled: " + nearCacheEnabled);
 
         var boundPort = startHTTPServer(args, port);
+        new SSEKeepAlive(activeEmitters.values()).start();
         setupCacheConnection();
         return boundPort;
     }
@@ -582,15 +583,6 @@ public class SSEApplication extends Jooby {
      */
     public static AeronCache getCache() {
         return cache;
-    }
-
-    /**
-     * Whether the service is running against a Raft cluster (as opposed to unclustered mode).
-     *
-     * @return {@code true} if clustered mode is in use.
-     */
-    public static boolean isClusteredMode() {
-        return CLUSTERED_MODE;
     }
 
 }

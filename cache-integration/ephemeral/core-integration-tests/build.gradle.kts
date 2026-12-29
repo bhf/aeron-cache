@@ -11,10 +11,12 @@ dependencies {
     testImplementation(libs.json)
     testImplementation(libs.hamcrest)
     testImplementation(libs.jackson.core)
+    testImplementation(libs.awaitility)
 
     testImplementation(project(":cache-cluster"))
     testImplementation(project(":cache-http:http-server-jooby"))
     testImplementation(project(":cache-common"))
+    testImplementation(project(":cache-messages-http"))
     testImplementation(project(":cache-integration:integration-common"))
     testImplementation(project(":cache-integration:integration-common-http"))
     testImplementation(project(":cache-integration:integration-common-streaming"))

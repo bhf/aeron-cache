@@ -619,13 +619,4 @@ public class WebsocketApplication extends Jooby {
         return cache;
     }
 
-    /**
-     * Whether the service is running against a Raft cluster (as opposed to unclustered mode).
-     *
-     * @return {@code true} if clustered mode is in use.
-     */
-    public static boolean isClusteredMode() {
-        return CLUSTERED_MODE;
-    }
-
 }
