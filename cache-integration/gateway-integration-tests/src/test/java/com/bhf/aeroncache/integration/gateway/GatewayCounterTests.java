@@ -113,6 +113,37 @@ interface GatewayCounterTests extends GatewayEndToEndTestSupport {
     }
 
     @Test
+    @DisplayName("Should report a failed counter change to the requester without streaming it to subscribers")
+    default void shouldNotStreamFailedCounterChanges() {
+        // Arrange
+        var cacheId = uniqueCache("counter-failed");
+        var createCorr = correlationId();
+        var subCorr = correlationId();
+        var incCorr = correlationId();
+        var decCorr = correlationId();
+        var setCorr = correlationId();
+
+        client().createCounterCache(createCorr, cacheId);
+        awaitCommandSuccess(createCorr);
+        client().subscribe(subCorr, List.of(cacheId), false, true);
+        awaitSubscribeAck(subCorr);
+
+        // Act: the marker is streamed last, so once it arrives any failed change has arrived too.
+        client().incrementCounter(incCorr, cacheId, "missing", 5L, TTL_NONE);
+        client().decrementCounter(decCorr, cacheId, "missing", 2L, TTL_NONE);
+        client().setCounter(setCorr, cacheId, "missing", 42L, TTL_NONE);
+        client().addCounterEntry(correlationId(), cacheId, "marker", 1L, TTL_NONE);
+        await().atMost(30, SECONDS).until(() -> streamed(UpdateEventType.ADD_ITEM, cacheId, "marker"));
+
+        // Assert
+        for (var corr : List.of(incCorr, decCorr, setCorr)) {
+            await().atMost(30, SECONDS).until(() -> listener().commandResponses.containsKey(corr));
+            assertEquals(OperationStatus.UNKNOWN_KEY, listener().commandResponses.get(corr).status());
+        }
+        assertEquals(List.of(), streamedValues(cacheId, "missing"));
+    }
+
+    @Test
     @DisplayName("Should decrement a counter and return the new value")
     default void shouldDecrementCounter() {
         // Arrange

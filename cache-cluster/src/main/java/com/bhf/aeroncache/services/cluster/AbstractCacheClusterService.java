@@ -401,7 +401,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                         CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -414,7 +416,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                         CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -468,7 +472,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -481,7 +487,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -535,7 +543,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -548,7 +558,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**

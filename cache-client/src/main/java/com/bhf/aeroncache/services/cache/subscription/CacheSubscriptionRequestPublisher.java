@@ -682,26 +682,30 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     @Override
     public void handleCounterIncremented(IncrementCounterResult<I, K> result) {
         super.handleCounterIncremented(result);
-        dispatchCounterValue(result.getCacheId().value(), String.valueOf(result.getCacheId()),
+        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
                 result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
     }
 
     @Override
     public void handleCounterDecremented(DecrementCounterResult<I, K> result) {
         super.handleCounterDecremented(result);
-        dispatchCounterValue(result.getCacheId().value(), String.valueOf(result.getCacheId()),
+        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
                 result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
     }
 
     @Override
     public void handleCounterSet(SetCounterResult<I, K> result) {
         super.handleCounterSet(result);
-        dispatchCounterValue(result.getCacheId().value(), String.valueOf(result.getCacheId()),
+        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
                 result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
     }
 
-    /** Fan a counter value out to a cache's subscribers as an {@code ADD_ITEM} event. */
-    private void dispatchCounterValue(Object cacheKey, String cacheId, String key, Object value, String requestId) {
+    /** Fan a counter value out to a cache's subscribers as an {@code ADD_ITEM} event, unless the change failed. */
+    private void dispatchCounterValue(CacheOperationStatus status, Object cacheKey, String cacheId, String key,
+                                      Object value, String requestId) {
+        if (status != CacheOperationStatus.SUCCESS) {
+            return;
+        }
         dispatchShared(cacheKey, key, cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
     }
 }
