@@ -158,6 +158,84 @@ class CacheSubscriptionServiceImplTest {
     }
 
     @Test
+    @DisplayName("Should remove every key subscription a session holds on a cache on unsubscribe")
+    void shouldUnsubscribeFromKeys() {
+        // Arrange
+        ReusableString cacheId = ReusableString.build("cache-1");
+        ReusableString keyOne = ReusableString.build("key-1");
+        ReusableString keyTwo = ReusableString.build("key-2");
+        sut.subscribe(sessionA, cacheId, keyOne, "req-1");
+        sut.subscribe(sessionA, cacheId, keyTwo, "req-2");
+
+        // Act
+        CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
+
+        // Assert
+        assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
+        assertFalse(sut.hasSubscriber(cacheId, keyOne));
+        assertFalse(sut.hasSubscriber(cacheId, keyTwo));
+        verify(metrics, times(2)).onUnsubscription();
+        verify(metrics).setActiveSubscriptions(0L);
+    }
+
+    @Test
+    @DisplayName("Should remove both whole-cache and key subscriptions on unsubscribe")
+    void shouldUnsubscribeFromWholeCacheAndKeys() {
+        // Arrange
+        ReusableString cacheId = ReusableString.build("cache-1");
+        ReusableString key = ReusableString.build("key-1");
+        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, key, "req-2");
+
+        // Act
+        CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
+
+        // Assert
+        assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
+        assertFalse(sut.hasSubscriber(cacheId, key));
+        verify(metrics).setActiveSubscriptions(0L);
+    }
+
+    @Test
+    @DisplayName("Should leave other sessions and other caches subscribed when unsubscribing from keys")
+    void shouldOnlyUnsubscribeKeysForSessionAndCache() {
+        // Arrange
+        ReusableString cacheOne = ReusableString.build("cache-1");
+        ReusableString cacheTwo = ReusableString.build("cache-2");
+        ReusableString sharedKey = ReusableString.build("shared");
+        ReusableString ownKey = ReusableString.build("own");
+        sut.subscribe(sessionA, cacheOne, sharedKey, "req-1");
+        sut.subscribe(sessionB, cacheOne, sharedKey, "req-2");
+        sut.subscribe(sessionA, cacheOne, ownKey, "req-3");
+        sut.subscribe(sessionA, cacheTwo, ownKey, "req-4");
+
+        // Act
+        sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
+
+        // Assert
+        assertTrue(sut.hasSubscriber(cacheOne, sharedKey));
+        assertFalse(sut.hasSubscriber(cacheOne, ownKey));
+        assertTrue(sut.hasSubscriber(cacheTwo, ownKey));
+    }
+
+    @Test
+    @DisplayName("Should accept a key subscription as new after unsubscribing")
+    void shouldResubscribeToKeyAfterUnsubscribe() {
+        // Arrange
+        ReusableString cacheId = ReusableString.build("cache-1");
+        ReusableString key = ReusableString.build("key-1");
+        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
+
+        // Act
+        var result = sut.subscribe(sessionA, cacheId, key, "req-2");
+
+        // Assert
+        assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
+        assertTrue(sut.hasSubscriber(cacheId, key));
+    }
+
+    @Test
     @DisplayName("Should report an unknown subscription when unsubscribing a session that never subscribed")
     void shouldReportUnknownSubscriptionOnUnsubscribe() {
         // Arrange - cache is known (sessionA subscribed) but sessionB never did.

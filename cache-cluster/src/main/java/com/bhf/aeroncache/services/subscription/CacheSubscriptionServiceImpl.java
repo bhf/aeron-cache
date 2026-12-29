@@ -110,21 +110,53 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
         unsubscribeResult.getCacheId().copyFrom(cacheId);
 
         var subscribers = wholeCacheSubscriptions.get(cacheId);
-        if (subscribers != null) {
-            if (subscribers.remove(session)) {
-                log.info("Unsubscribed on cache {}, session {}", cacheId, session.id());
-                unsubscribeResult.setStatus(CacheOperationStatus.SUCCESS);
-                activeSubscriptions--;
-                metrics.setActiveSubscriptions(activeSubscriptions);
+        int removed = removeKeySubscriptions(session, cacheId);
+        if (subscribers != null && subscribers.remove(session)) {
+            removed++;
+        }
+
+        if (removed > 0) {
+            log.info("Unsubscribed on cache {}, session {}, subscriptions removed: {}", cacheId, session.id(), removed);
+            unsubscribeResult.setStatus(CacheOperationStatus.SUCCESS);
+            activeSubscriptions -= removed;
+            metrics.setActiveSubscriptions(activeSubscriptions);
+            for (int i = 0; i < removed; i++) {
                 metrics.onUnsubscription();
-            } else {
-                unsubscribeResult.setStatus(CacheOperationStatus.UNKNOWN_SUBSCRIPTION);
             }
+        } else if (subscribers != null) {
+            unsubscribeResult.setStatus(CacheOperationStatus.UNKNOWN_SUBSCRIPTION);
         } else {
             unsubscribeResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
         }
 
         return unsubscribeResult;
+    }
+
+    /**
+     * Remove a session's key subscriptions, dropping any key left with no subscribers.
+     *
+     * @param session The session to remove.
+     * @param cacheId The cache to remove them from, or {@code null} for every cache.
+     * @return the number of subscriptions removed.
+     */
+    private int removeKeySubscriptions(ClientSession session, I cacheId) {
+        int removed = 0;
+        var entries = keySubscriptions.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (cacheId != null && !entry.getKey().getCacheId().equals(cacheId)) {
+                continue;
+            }
+            var subscribers = entry.getValue();
+            if (subscribers.remove(session)) {
+                removed++;
+                log.debug("Removed key subscription for {}, sessionId: {}", entry.getKey(), session.id());
+                if (subscribers.isEmpty()) {
+                    entries.remove();
+                }
+            }
+        }
+        return removed;
     }
 
     void sendMessage(final ClientSession session, MutableDirectBuffer msgBuffer, int len) {
@@ -263,17 +295,11 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     @Override
     public void onSessionClose(ClientSession session) {
         log.info("Handling client session closed, sessionId: {}", session.id());
-        int removed = 0;
+        int removed = removeKeySubscriptions(session, null);
         for (var entry : wholeCacheSubscriptions.entrySet()) {
             if (entry.getValue().remove(session)) {
                 removed++;
                 log.info("Removed whole-cache subscription for cache {}, sessionId: {}", entry.getKey(), session.id());
-            }
-        }
-        for (var entry : keySubscriptions.entrySet()) {
-            if (entry.getValue().remove(session)) {
-                removed++;
-                log.info("Removed key subscription for {}, sessionId: {}", entry.getKey(), session.id());
             }
         }
         if (removed > 0) {
