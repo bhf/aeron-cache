@@ -89,7 +89,8 @@ class HttpResponsesTest {
     @ParameterizedTest
     @MethodSource("implementations")
     void joinsBatchesOfEntries(HttpResponses responses) throws Exception {
-        for (var sizes : List.of(List.of(0), List.of(3), List.of(2, 1), List.of(2, 0), List.of(0, 2), List.of(1, 0, 2, 0))) {
+        for (var sizes : List.of(List.of(0), List.of(3), List.of(2, 1), List.of(2, 0), List.of(0, 2), List.of(1, 0, 2, 0), List.of(0, 0),
+                List.of(1, 2, 3))) {
             var expected = new ArrayList<CacheItem>();
             var batches = responses.entries();
             var result = new GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, ReusableBytes>(bytes(""));

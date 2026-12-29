@@ -184,8 +184,8 @@ public final class DslJsonHttpResponses implements HttpResponses {
     }
 
     /**
-     * Writes a response whose list comes in batches. The elements of all but the last batch are kept as JSON until then,
-     * as the writer is shared with whatever other responses come in between.
+     * Writes a response whose list comes in batches. Each batch is taken from the writer as it arrives, because the
+     * writer is shared with whatever other responses come in between. The pieces are left for the output to join.
      */
     private abstract static class ListBatches<R> implements Batches<R> {
 
@@ -206,7 +206,7 @@ public final class DslJsonHttpResponses implements HttpResponses {
         public final HttpResponse add(R batch) {
             final JsonWriter writer = newWriter();
             if (!isLast(batch)) {
-                writeElements(writer, batch);
+                writeFollowingElements(writer, batch);
                 if (writer.size() > 0) {
                     if (earlierElements.isEmpty()) {
                         earlierElements = new ArrayList<>();
@@ -216,12 +216,38 @@ public final class DslJsonHttpResponses implements HttpResponses {
                 return null;
             }
             start(writer, batch);
-            for (byte[] elements : earlierElements) {
-                separate(writer);
-                writer.writeAscii(elements);
+            if (earlierElements.isEmpty()) {
+                writeElements(writer, batch);
+                return finish(writer, batch);
             }
+            final byte[] beginning = take(writer);
+            final JsonWriter endWriter = newWriter();
+            writeFollowingElements(endWriter, batch);
+            final HttpResponse end = finish(endWriter, batch);
+            return new HttpResponse(end.operationStatus(), join(beginning, (byte[]) end.body()));
+        }
+
+        /** Write a batch's elements to an empty writer, with a comma first if they follow an earlier batch's. */
+        private void writeFollowingElements(JsonWriter writer, R batch) {
+            if (earlierElements.isEmpty()) {
+                writeElements(writer, batch);
+                return;
+            }
+            writer.writeByte(JsonWriter.COMMA);
             writeElements(writer, batch);
-            return finish(writer, batch);
+            if (writer.size() == 1) {
+                writer.reset();
+            }
+        }
+
+        private byte[][] join(byte[] beginning, byte[] end) {
+            final byte[][] pieces = new byte[earlierElements.size() + 2][];
+            pieces[0] = beginning;
+            for (int i = 0; i < earlierElements.size(); i++) {
+                pieces[i + 1] = earlierElements.get(i);
+            }
+            pieces[pieces.length - 1] = end;
+            return pieces;
         }
     }
 
