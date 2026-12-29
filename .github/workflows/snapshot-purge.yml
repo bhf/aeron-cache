@@ -23,7 +23,7 @@ on:
         required: false
         default: '2300'
   pull_request:
-    branches: [ main ]
+    branches: [ main, allocation-optimisations ]
     # Only run on PRs that touch the purge feature or something it depends on - this is a heavyweight
     # Testcontainers test, so it should not run on every unrelated PR.
     paths:

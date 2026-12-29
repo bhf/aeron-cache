@@ -14,7 +14,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, allocation-optimisations ]
   workflow_dispatch:
     inputs:
       warmup:
