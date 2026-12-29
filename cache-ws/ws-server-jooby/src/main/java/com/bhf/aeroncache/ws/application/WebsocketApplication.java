@@ -130,7 +130,8 @@ public class WebsocketApplication extends Jooby {
     private static WebGatewayMetrics metrics;
     private static CacheWsRouteHandlers cacheHandlers;
     private static CountersWsRouteHandlers countersHandlers;
-    private static BidiWsRouteHandler bidiHandler;
+    // Visible for testing.
+    static BidiWsRouteHandler bidiHandler;
 
     public static void main(String[] args) {
         BOUND_PORT = startWebsocketInterface(DEFAULT_WS_PORT);
@@ -188,7 +189,9 @@ public class WebsocketApplication extends Jooby {
         ws(COUNTERS_API_PREFIX + "{cacheId}", (ctx, configurer) -> countersHandlers.handleSingleCacheWs(configurer));
         ws(COUNTERS_MULTI_SUB_API_PREFIX + "{cacheIds}", (ctx, configurer) -> countersHandlers.handleMultiCacheWs(configurer));
 
-        ws(BIDI_API, (ctx, configurer) -> bidiHandler.handleBidi(configurer));
+        // Jooby handles each websocket frame as its own worker pool task, so a client's frames can overtake each other.
+        // Running the route inline keeps its callbacks on the socket's event loop, in order, so they must not block.
+        dispatch(Runnable::run, () -> ws(BIDI_API, (ctx, configurer) -> bidiHandler.handleBidi(configurer)));
 
         get(LIVENESS, WebsocketApplication::handleGetLiveness);
         get(READINESS, WebsocketApplication::handleGetReadiness);
