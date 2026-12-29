@@ -10,6 +10,8 @@ import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.model.StatEntry;
+import com.bhf.aeroncache.gateway.services.near.NearEntries;
+import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
@@ -26,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,7 +86,7 @@ class GatewayResponseWriterTest {
         items.put("k2", "v2");
 
         // Act
-        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", items, true, 0xABCDL);
+        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", nearEntries(items), true, 0xABCDL);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -117,7 +121,7 @@ class GatewayResponseWriterTest {
         // (no items in the terminal batch)
 
         // Act
-        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", Map.of(), true, 0L);
+        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", nearEntries(Map.of()), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -138,7 +142,7 @@ class GatewayResponseWriterTest {
         Map<String, String> items = Map.of("only", "one");
 
         // Act
-        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", items, false, 0L);
+        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", nearEntries(items), false, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -157,7 +161,7 @@ class GatewayResponseWriterTest {
         items.put("nullVal", null);
 
         // Act
-        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", items, true, 0L);
+        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", nearEntries(items), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -180,9 +184,9 @@ class GatewayResponseWriterTest {
         Map<String, String> finalBatch = Map.of("b", "2");
 
         // Act
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", firstBatch, false, 0L);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(firstBatch), false, 0L);
         BooleanType firstEndOfBatch = decodeEndOfBatch(lastFrame());
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", finalBatch, true, 0L);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(finalBatch), true, 0L);
         BooleanType finalEndOfBatch = decodeEndOfBatch(lastFrame());
 
         // Assert
@@ -414,5 +418,14 @@ class GatewayResponseWriterTest {
 
         // Assert
         assertFalse(captured != null && captured.length > 0, "frame should not have been offered");
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static NearEntries nearEntries(Map<String, ?> held) {
+        NearCache<String, Object> cache = mock(NearCache.class, CALLS_REAL_METHODS);
+        doReturn((Map) held).when(cache).snapshot();
+        var entries = new NearEntries();
+        entries.copyFrom(cache);
+        return entries;
     }
 }

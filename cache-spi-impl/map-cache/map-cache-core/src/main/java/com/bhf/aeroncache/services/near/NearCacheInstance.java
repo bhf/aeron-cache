@@ -1,6 +1,8 @@
 package com.bhf.aeroncache.services.near;
 
 import com.bhf.aeroncache.near.NearCache;
+import com.bhf.aeroncache.services.integrity.ContentHashes;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.HashMap;
@@ -66,6 +68,12 @@ public class NearCacheInstance<K, V> implements NearCache<K, V> {
     @Override
     public Map<K, V> snapshot() {
         return new LinkedHashMap<>(localCache);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public long contentHash(StreamingHasher<String> hasher) {
+        return ContentHashes.hashOf((Map<String, ?>) localCache, hasher);
     }
 
     @Override

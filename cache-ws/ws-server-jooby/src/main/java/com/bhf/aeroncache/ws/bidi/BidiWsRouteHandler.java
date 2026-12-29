@@ -486,9 +486,7 @@ public class BidiWsRouteHandler {
                              CacheSubscriptionRequestPublisher publisher, String cacheId) {
         if (near.contains(cacheId)) {
             NearCache<String, Object> local = near.get(cacheId);
-            final Map<String, String> items = new HashMap<>();
-            local.snapshot().forEach((k, v) -> items.put(k, v == null ? null : String.valueOf(v)));
-            final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
+            final long hash = local.contentHash(new NoOpStreamingHasher<>());
             session.send(BidiHash.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, hash));
             return;
         }

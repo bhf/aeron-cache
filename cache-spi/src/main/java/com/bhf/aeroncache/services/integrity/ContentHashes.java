@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.services.integrity;
 
+import java.util.Arrays;
 import java.util.Map;
 
 /**
@@ -25,8 +26,15 @@ public final class ContentHashes {
      */
     public static long hashOf(Map<String, ?> entries, StreamingHasher<String> hasher) {
         hasher.reset();
-        entries.keySet().stream().sorted().forEach(key ->
-                hasher.addToHash(key).addToHash(String.valueOf(entries.get(key))));
+        final String[] keys = entries.keySet().toArray(new String[0]);
+        Arrays.sort(keys);
+        for (final String key : keys) {
+            final Object value = entries.get(key);
+            // A live map may have lost the key since it was listed
+            if (value != null || entries.containsKey(key)) {
+                hasher.addToHash(key).addToHash(String.valueOf(value));
+            }
+        }
         return hasher.getHash();
     }
 }

@@ -352,12 +352,25 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         }
         var allKeys = (keys == null || keys.isEmpty());
         cacheIdHolder.copyFromUtf8(cacheId); // constant across the replay, encode once
-        nearCache.snapshot().forEach((key, value) -> {
-            if (allKeys || keys.contains(key)) {
+        if (allKeys) {
+            nearCache.forEachHeld((key, value) -> {
+                if (key instanceof ReusableBytes bytes) {
+                    carrier.set(cacheIdHolder, CacheUpdateEvent.EventType.ADD_ITEM, bytes, value, requestId);
+                } else {
+                    keyHolder.copyFromUtf8((String) key);
+                    carrier.set(cacheIdHolder, CacheUpdateEvent.EventType.ADD_ITEM, keyHolder, value, requestId);
+                }
+                updates.accept(carrier);
+            });
+            return;
+        }
+        for (var key : keys) {
+            var value = nearCache.get(key);
+            if (value != null) {
                 keyHolder.copyFromUtf8(key);
                 carrier.set(cacheIdHolder, CacheUpdateEvent.EventType.ADD_ITEM, keyHolder, value, requestId);
                 updates.accept(carrier);
             }
-        });
+        }
     }
 }

@@ -17,6 +17,7 @@ import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
+import com.bhf.aeroncache.gateway.services.near.NearEntries;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
@@ -28,7 +29,6 @@ import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Encodes gateway response/update/error frames (SBE) and publishes them onto a
@@ -43,6 +43,7 @@ public class GatewayResponseWriter {
     private static final int MAX_OFFER_ATTEMPTS = 1000;
 
     private final MutableDirectBuffer buffer = new ExpandableArrayBuffer(4096);
+    private final ReusableBytes counterText = new ReusableBytes();
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final GatewayCommandResponseEncoder commandResponseEncoder = new GatewayCommandResponseEncoder();
     private final GatewayStreamUpdateEncoder streamUpdateEncoder = new GatewayStreamUpdateEncoder();
@@ -154,16 +155,24 @@ public class GatewayResponseWriter {
      * @param hash       the content hash: the running hash on earlier batches, the full hash on the final batch.
      */
     public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
-                             String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
+                             String cacheId, NearEntries items, boolean endOfBatch, long hash) {
         var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .endOfBatch(mapBoolean(endOfBatch))
                 .hash(hash);
         var itemsEnc = entriesEnc.itemsCount(items.size());
-        for (Map.Entry<String, String> entry : items.entrySet()) {
-            itemsEnc.next()
-                    .key(nullSafe(entry.getKey()))
-                    .value(nullSafe(entry.getValue()));
+        for (int i = 0; i < items.size(); i++) {
+            var key = items.key(i);
+            itemsEnc.next().putKey(key.buffer(), key.byteOffset(), key.length());
+            var value = items.value(i);
+            if (value instanceof ReusableBytes bytes) {
+                itemsEnc.putValue(bytes.buffer(), bytes.byteOffset(), bytes.length());
+            } else if (value instanceof Long number) {
+                counterText.fromLong(number);
+                itemsEnc.putValue(counterText.buffer(), counterText.byteOffset(), counterText.length());
+            } else {
+                itemsEnc.value(value == null ? "" : String.valueOf(value));
+            }
         }
         entriesEnc.correlationId(nullSafe(correlationId))
                 .cacheId(nullSafe(cacheId));

@@ -32,13 +32,19 @@ public final class EntryHasher {
         add(value);
     }
 
+    private void addNumber(long number) {
+        hasher.addToHash(digits, 0, digits.putLongAscii(0, number));
+    }
+
     private void add(Object item) {
         if (item instanceof ReusableBytes bytes) {
             hasher.addToHash(bytes.buffer(), bytes.byteOffset(), bytes.length());
         } else if (item instanceof ReusableLong number) {
-            hasher.addToHash(digits, 0, digits.putLongAscii(0, number.longValue()));
+            addNumber(number.longValue());
+        } else if (item instanceof Long number) {
+            addNumber(number);
         } else {
-            hasher.addToHash(item.toString());
+            hasher.addToHash(String.valueOf(item));
         }
     }
 }
