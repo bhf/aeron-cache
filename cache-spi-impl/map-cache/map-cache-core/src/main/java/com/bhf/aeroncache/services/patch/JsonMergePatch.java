@@ -1,21 +1,15 @@
 package com.bhf.aeroncache.services.patch;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.NullNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.Optional;
 
 /**
- * RFC 7386 JSON merge patch helpers operating on raw JSON strings.
+ * RFC 7386 JSON merge patch helpers operating on raw JSON strings. Cached values held as bytes are patched
+ * without the conversion to strings, by {@link JSONPatchProvider}.
  */
 @Log4j2
 public final class JsonMergePatch {
-
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private JsonMergePatch() {
     }
@@ -32,20 +26,13 @@ public final class JsonMergePatch {
         if (previousJson == null || newJson == null) {
             return MergePatchResult.failed();
         }
-        try {
-            JsonNode oldNode = OBJECT_MAPPER.readTree(previousJson);
-            JsonNode newNode = OBJECT_MAPPER.readTree(newJson);
-            JsonNode patchNode = computeMergePatch(oldNode, newNode);
-
-            if (patchNode.isObject() && patchNode.isEmpty()) {
-                // Nothing changed; no patch update required.
-                return MergePatchResult.unchanged();
-            }
-            return MergePatchResult.delta(OBJECT_MAPPER.writeValueAsString(patchNode));
-        } catch (JsonProcessingException e) {
-            log.warn("Failed to compute merge patch, falling back to whole value, reason: {}", e.getMessage());
-            return MergePatchResult.failed();
-        }
+        final MergePatchEngine engine = MergePatchEngine.forThisThread();
+        engine.load(previousJson, newJson);
+        return switch (engine.diff()) {
+            case DELTA -> MergePatchResult.delta(engine.resultAsString());
+            case UNCHANGED -> MergePatchResult.unchanged();
+            case FAILED -> MergePatchResult.failed();
+        };
     }
 
     /**
@@ -59,14 +46,16 @@ public final class JsonMergePatch {
         if (existingJson == null) {
             return Optional.ofNullable(patchJson);
         }
-        try {
-            JsonNode mergedNode = OBJECT_MAPPER.readerForUpdating(OBJECT_MAPPER.readTree(existingJson))
-                    .readValue(patchJson);
-            return Optional.of(OBJECT_MAPPER.writeValueAsString(mergedNode));
-        } catch (JsonProcessingException e) {
-            log.warn("Failed to apply merge patch, reason: {}", e.getMessage());
+        if (patchJson == null) {
             return Optional.empty();
         }
+        final MergePatchEngine engine = MergePatchEngine.forThisThread();
+        engine.load(existingJson, patchJson);
+        if (!engine.apply()) {
+            log.warn("Failed to apply merge patch, the existing value or the patch is not valid JSON");
+            return Optional.empty();
+        }
+        return Optional.of(engine.resultAsString());
     }
 
     /**
@@ -78,46 +67,5 @@ public final class JsonMergePatch {
      */
     public static String applyMergePatch(String existingJson, String patchJson) {
         return applyMergePatchChecked(existingJson, patchJson).orElse(patchJson);
-    }
-
-    /**
-     * Compute an RFC 7386 JSON merge patch that transforms {@code source} into {@code target}. For
-     * non-objects the patch is simply the target value (scalar/array replacement).
-     */
-    private static JsonNode computeMergePatch(JsonNode source, JsonNode target) {
-        if (!source.isObject() || !target.isObject()) {
-            return target;
-        }
-
-        ObjectNode patch = OBJECT_MAPPER.createObjectNode();
-
-        var sourceFields = source.fieldNames();
-        while (sourceFields.hasNext()) {
-            String field = sourceFields.next();
-            if (!target.has(field)) {
-                patch.set(field, NullNode.getInstance());
-            }
-        }
-
-        var targetFields = target.fieldNames();
-        while (targetFields.hasNext()) {
-            String field = targetFields.next();
-            JsonNode targetValue = target.get(field);
-            if (!source.has(field)) {
-                patch.set(field, targetValue);
-            } else {
-                JsonNode sourceValue = source.get(field);
-                if (sourceValue.isObject() && targetValue.isObject()) {
-                    JsonNode nested = computeMergePatch(sourceValue, targetValue);
-                    if (!nested.isObject() || !nested.isEmpty()) {
-                        patch.set(field, nested);
-                    }
-                } else if (!sourceValue.equals(targetValue)) {
-                    patch.set(field, targetValue);
-                }
-            }
-        }
-
-        return patch;
     }
 }

@@ -161,12 +161,12 @@ class NearCachePatchEmitterTest {
         var subscriber = new KeyFilteredConsumer("s", Set.of(key), true, delegate);
 
         // Act - unparseable JSON forces the merge-patch computer to fail
-        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, "{", "{", requestId);
+        sut.emit(subscriber, new StreamingUpdate(), cacheId, key, "{", "{{", requestId);
 
         // Assert
         var event = captureEmitted(delegate);
         assertEquals(CacheUpdateEvent.EventType.ADD_ITEM, event.eventType());
-        assertEquals("{", event.itemValue());
+        assertEquals("{{", event.itemValue());
         assertEquals(1.0, patchCount("full_fallback"));
     }
 
