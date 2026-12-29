@@ -1194,7 +1194,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processDecrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
         log.debug("Bulk request, decrement counter result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1209,7 +1209,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processIncrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
         log.debug("Bulk request, increment counter result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1224,7 +1224,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var result = processRemoveCacheEntry(cacheId, key, requestId, cacheManager);
 
         log.debug("Bulk request, remove item result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
             // update the subscription service
@@ -1238,7 +1238,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processCancelItemRemoval(cacheId, key, requestId, timerService);
         log.debug("Bulk request, cancel item removal result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
     }
 
     private void handleBulkOpSetCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager, CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder, CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService) {
@@ -1248,7 +1248,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processSetCounter(cacheId, counterId, counterValue, requestId, countersCacheManager);
         log.debug("Bulk request, set counter result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1262,7 +1262,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processPatchValue(cacheId, key, patch, requestId, cacheManager);
         log.debug("Bulk request, patch item result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getEntryKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1274,7 +1274,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         var result = processDeleteCache(cacheId, op.getRequestId(), cacheManager);
         log.debug("Bulk request, delete cache result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1288,11 +1288,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         K key = op.getKey();
         GetCacheEntryResult<I, K, VT> result = processGetCacheEntry(cacheId, key, requestId, cacheManager);
         log.debug("Bulk request, get item result: {}", result);
-        // The read value may be of a different type to the bulk result's (string) value type (e.g. a
-        // numeric counter), so marshal it as its string form, exactly as the non-bulk GET path returns it.
-        var entryValue = result.getEntryValue();
-        String value = (entryValue != null && entryValue.value() != null) ? entryValue.toString() : null;
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getEntryKey(), value);
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey(), result.getEntryValue());
     }
 
     private <VT extends Reusable> void handleBulkOpClearCache(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService) {
@@ -1300,7 +1296,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processClearCache(cacheId, requestId, cacheManager);
         log.debug("Bulk request, clear cache result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1315,7 +1311,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processAddCacheEntry(cacheId, key, value, ttl, requestId, null, null, 0, null, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
         log.info("Bulk request, add item result: {}, value: {}", result, value);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getEntryKey());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
@@ -1337,7 +1333,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestId = op.getRequestId();
         var result = processCreateCache(cacheId, requestId, cacheManager);
         log.debug("Bulk request, create cache result: {}", result);
-        bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId());
+        bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
     }
 
     /**

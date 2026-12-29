@@ -42,6 +42,7 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
 
     // Zero-copy views onto the inbound buffer's var-data; content is copied out before the next wrap.
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
+    private final UnsafeBuffer requestIdView = new UnsafeBuffer();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
 
@@ -111,10 +112,10 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         removeCacheEntryDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         // Wrap the cacheId var-data zero-copy; avoids a String. Wrapped at the same point cacheId() was read.
         removeCacheEntryDecoder.wrapCacheId(cacheIdView);
-        var key = removeCacheEntryDecoder.key();
+        removeCacheEntryDecoder.wrapKey(keyView);
         var requestId = removeCacheEntryDecoder.requestId();
         removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
-        removeCacheEntryRequestDetails.getKey().copyFrom(key);
+        removeCacheEntryRequestDetails.getKey().copyFrom(keyView);
         removeCacheEntryRequestDetails.setRequestId(requestId);
     }
 
@@ -137,10 +138,10 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         cancelItemRemovalDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         // Wrap the cacheId var-data zero-copy; avoids a String. Wrapped at the same point cacheId() was read.
         cancelItemRemovalDecoder.wrapCacheId(cacheIdView);
-        var key = cancelItemRemovalDecoder.key();
+        cancelItemRemovalDecoder.wrapKey(keyView);
         var requestId = cancelItemRemovalDecoder.requestId();
         cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheIdView);
-        cancelItemRemovalRequestDetails.getKey().copyFrom(key);
+        cancelItemRemovalRequestDetails.getKey().copyFrom(keyView);
         cancelItemRemovalRequestDetails.setRequestId(requestId);
     }
 
@@ -254,9 +255,9 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
     public void decodeGetAllCacheEntriesRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableBytes> getAllCacheEntriesRequestDetails) {
         getAllCacheEntriesRequestDetails.clear();
         getAllCacheEntriesDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = getAllCacheEntriesDecoder.cacheId();
+        getAllCacheEntriesDecoder.wrapCacheId(cacheIdView);
         var requestId = getAllCacheEntriesDecoder.requestId();
-        getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheId);
+        getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheIdView);
         getAllCacheEntriesRequestDetails.setRequestId(requestId);
     }
 
@@ -359,22 +360,18 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
             var opType = op.operationType();
             var ttl = op.ttl();
             var counterValue = op.counterValue();
-            var requestId = op.requestId();
-            var cacheId = op.cacheId();
-            var key = op.key();
-            var value = op.value();
-
-            reusableCacheId.clear();
-            reusableKey.clear();
-            reusableValue.clear();
-
-            reusableCacheId.copyFrom(cacheId);
-            reusableKey.copyFrom(key);
-            reusableValue.copyFrom(value);
+            // Views over the message, copied by addOperation. Wrapped in the order the fields are encoded.
+            op.wrapRequestId(requestIdView);
+            op.wrapCacheId(cacheIdView);
+            op.wrapKey(keyView);
+            op.wrapValue(valueView);
+            reusableCacheId.wrap(cacheIdView);
+            reusableKey.wrap(keyView);
+            reusableValue.wrap(valueView);
 
             bulkCacheOpsRequestDetails.addOperation(
                     com.bhf.aeroncache.models.bulk.requests.BulkOperationType.valueOf(opType.toString()),
-                    ttl, counterValue, requestId, reusableCacheId, reusableKey, reusableValue);
+                    ttl, counterValue, requestIdView, reusableCacheId, reusableKey, reusableValue);
         }
     }
 

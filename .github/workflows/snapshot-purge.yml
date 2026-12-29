@@ -22,6 +22,16 @@ on:
         description: 'Large (64KB) items written to the log before each snapshot'
         required: false
         default: '2300'
+  push:
+    branches: [ cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
+    paths:
+      - 'cache-http/http-clustertools/**'
+      - 'cache-http/http-server-jooby/**'
+      - 'cache-integration/clustered/recording-purge-tests/**'
+      - 'cache-integration/integration-common/**'
+      - 'cache-cluster/**'
+      - 'cache-messages-http/**'
+      - '.github/workflows/snapshot-purge.yml'
   pull_request:
     branches: [ main, allocation-optimisations ]
     # Only run on PRs that touch the purge feature or something it depends on - this is a heavyweight

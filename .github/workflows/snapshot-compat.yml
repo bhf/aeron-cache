@@ -28,6 +28,8 @@ name: Snapshot Compatibility
 # a release-to-release compatibility matrix, the same way it builds the JMH dashboard from the
 # jmh-results-* artifacts.
 on:
+  push:
+    branches: [ cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
   pull_request:
     branches: [ main, allocation-optimisations ]
   workflow_dispatch:

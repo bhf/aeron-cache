@@ -30,6 +30,8 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
 
     // Zero-copy view onto the inbound buffer's cacheId var-data; content is copied out before the next wrap.
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
+    private final UnsafeBuffer keyView = new UnsafeBuffer();
+    private final UnsafeBuffer counterIdView = new UnsafeBuffer();
 
     @Override
     public <VT extends Reusable> void decodePatchValueRequest(DirectBuffer buffer, int offset, PatchValueRequestDetails<ReusableBytes, ReusableBytes, VT> patchValueRequestDetails) {
@@ -40,8 +42,8 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeGetCreateCacheRequestDetails(DirectBuffer buffer, int offset, CreateCacheRequestDetails<ReusableBytes> createCacheRequestDetails) {
         createCacheRequestDetails.clear();
         createCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = createCacheDecoder.cacheId();
-        createCacheRequestDetails.getCacheId().copyFrom(cacheId);
+        createCacheDecoder.wrapCacheId(cacheIdView);
+        createCacheRequestDetails.getCacheId().copyFrom(cacheIdView);
 
         var requestId = createCacheDecoder.requestId();
         createCacheRequestDetails.setRequestId(requestId);
@@ -81,9 +83,9 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeClearCacheRequest(DirectBuffer buffer, int offset, ClearCacheRequestDetails<ReusableBytes> clearCacheRequestDetails) {
         clearCacheRequestDetails.clear();
         clearCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = clearCacheDecoder.cacheId();
+        clearCacheDecoder.wrapCacheId(cacheIdView);
         var requestId = clearCacheDecoder.requestId();
-        clearCacheRequestDetails.getCacheId().copyFrom(cacheId);
+        clearCacheRequestDetails.getCacheId().copyFrom(cacheIdView);
         clearCacheRequestDetails.setRequestId(requestId);
     }
 
@@ -193,10 +195,10 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
         // avoiding a String. Wrapped at the same point cacheId() was read, preserving read order.
         getCacheEntryDecoder.wrapCacheId(cacheIdView);
-        var key = getCacheEntryDecoder.key();
+        getCacheEntryDecoder.wrapKey(keyView);
         var requestId = getCacheEntryDecoder.requestId();
         getCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
-        getCacheEntryRequestDetails.getKey().copyFrom(key);
+        getCacheEntryRequestDetails.getKey().copyFrom(keyView);
         getCacheEntryRequestDetails.setRequestId(requestId);
     }
 
@@ -207,19 +209,19 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         // Wrap the cacheId and requestId var-data onto views (zero-copy) instead of decoding to Strings.
         // Each wrap advances the decoder limit identically to its accessor, preserving read order.
         getCacheEntryDecoder.wrapCacheId(cacheIdView);
-        var key = getCacheEntryDecoder.key();
+        getCacheEntryDecoder.wrapKey(keyView);
         getCacheEntryDecoder.wrapRequestId(requestIdView);
         getCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
-        getCacheEntryRequestDetails.getKey().copyFrom(key);
+        getCacheEntryRequestDetails.getKey().copyFrom(keyView);
     }
 
     @Override
     public void decodeGetAllCacheEntriesRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableBytes> getAllCacheEntriesRequestDetails) {
         getAllCacheEntriesRequestDetails.clear();
         getAllCacheEntriesDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = getAllCacheEntriesDecoder.cacheId();
+        getAllCacheEntriesDecoder.wrapCacheId(cacheIdView);
         var requestId = getAllCacheEntriesDecoder.requestId();
-        getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheId);
+        getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheIdView);
         getAllCacheEntriesRequestDetails.setRequestId(requestId);
     }
 
@@ -227,9 +229,9 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeGetCacheHashRequest(DirectBuffer buffer, int offset, GetAllCacheEntriesRequestDetails<ReusableBytes> getCacheHashRequestDetails) {
         getCacheHashRequestDetails.clear();
         getCacheHashDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = getCacheHashDecoder.cacheId();
+        getCacheHashDecoder.wrapCacheId(cacheIdView);
         var requestId = getCacheHashDecoder.requestId();
-        getCacheHashRequestDetails.getCacheId().copyFrom(cacheId);
+        getCacheHashRequestDetails.getCacheId().copyFrom(cacheIdView);
         getCacheHashRequestDetails.setRequestId(requestId);
     }
 
@@ -246,9 +248,9 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeGetDeleteCacheRequest(DirectBuffer buffer, int offset, DeleteCacheRequestDetails<ReusableBytes> deleteCacheRequestDetails) {
         deleteCacheRequestDetails.clear();
         deleteCacheDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = deleteCacheDecoder.cacheId();
+        deleteCacheDecoder.wrapCacheId(cacheIdView);
         var requestId = deleteCacheDecoder.requestId();
-        deleteCacheRequestDetails.getCacheId().copyFrom(cacheId);
+        deleteCacheRequestDetails.getCacheId().copyFrom(cacheIdView);
         deleteCacheRequestDetails.setRequestId(requestId);
     }
 
@@ -280,10 +282,10 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
     public void decodeGetCacheUnsubscribeRequest(DirectBuffer buffer, int offset, CacheUnsubscribeRequestDetails<ReusableBytes> cacheUnsubscribeRequestDetails) {
         cacheUnsubscribeRequestDetails.clear();
         cacheUnsubscribeRequestDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var cacheId = cacheUnsubscribeRequestDecoder.cacheId();
+        cacheUnsubscribeRequestDecoder.wrapCacheId(cacheIdView);
         var requestId = cacheUnsubscribeRequestDecoder.requestId();
         cacheUnsubscribeRequestDetails.getCacheId().clear();
-        cacheUnsubscribeRequestDetails.getCacheId().copyFrom(cacheId);
+        cacheUnsubscribeRequestDetails.getCacheId().copyFrom(cacheIdView);
         cacheUnsubscribeRequestDetails.setRequestId(requestId);
     }
 
@@ -311,11 +313,11 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
         // avoiding a String. Wrapped at the same point cacheId() was read, preserving read order.
         incrementCounterRequestDecoder.wrapCacheId(cacheIdView);
-        var counterId = incrementCounterRequestDecoder.counterId();
+        incrementCounterRequestDecoder.wrapCounterId(counterIdView);
         var requestId = incrementCounterRequestDecoder.requestId();
         incrementCounterRequest.setAmount(amount);
         incrementCounterRequest.getCacheId().copyFrom(cacheIdView);
-        incrementCounterRequest.getCounterId().copyFrom(counterId);
+        incrementCounterRequest.getCounterId().copyFrom(counterIdView);
         incrementCounterRequest.setTtl(ttl);
         incrementCounterRequest.setRequestId(requestId);
     }
@@ -346,11 +348,11 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
         // avoiding a String. Wrapped at the same point cacheId() was read, preserving read order.
         decrementCounterRequestDecoder.wrapCacheId(cacheIdView);
-        var counterId = decrementCounterRequestDecoder.counterId();
+        decrementCounterRequestDecoder.wrapCounterId(counterIdView);
         var requestId = decrementCounterRequestDecoder.requestId();
         decrementCounterRequest.setAmount(amount);
         decrementCounterRequest.getCacheId().copyFrom(cacheIdView);
-        decrementCounterRequest.getCounterId().copyFrom(counterId);
+        decrementCounterRequest.getCounterId().copyFrom(counterIdView);
         decrementCounterRequest.setTtl(ttl);
         decrementCounterRequest.setRequestId(requestId);
     }
@@ -381,11 +383,11 @@ public class ReusableBytesCountersCacheRequestDecoder implements CountersCacheRe
         // Wrap the cacheId var-data zero-copy and copy its bytes straight into the owning reusable,
         // avoiding a String. Wrapped at the same point cacheId() was read, preserving read order.
         setCounterRequestDecoder.wrapCacheId(cacheIdView);
-        var counterId = setCounterRequestDecoder.counterId();
+        setCounterRequestDecoder.wrapCounterId(counterIdView);
         var requestId = setCounterRequestDecoder.requestId();
         setCounterRequest.setCounterValue(counterValue);
         setCounterRequest.getCacheId().copyFrom(cacheIdView);
-        setCounterRequest.getCounterId().copyFrom(counterId);
+        setCounterRequest.getCounterId().copyFrom(counterIdView);
         setCounterRequest.setTtl(ttl);
         setCounterRequest.setRequestId(requestId);
     }

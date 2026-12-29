@@ -8,6 +8,7 @@ import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 
 /**
  * A reusable, buffer-backed alternative to {@link ReusableString} for cache keys and values.
@@ -33,6 +34,12 @@ import java.nio.charset.StandardCharsets;
  * agent thread.</p>
  */
 public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Comparable<ReusableBytes> {
+
+    /**
+     * The order of the content as Strings, compared without decoding it. Cache hashes depend on this order. It differs
+     * from {@link #compareTo} only in that characters outside the basic plane sort before U+E000 to U+FFFF.
+     */
+    public static final Comparator<ReusableBytes> TEXT_ORDER = ReusableBytes::compareAsText;
 
     private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
@@ -202,6 +209,30 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Compara
     @Override
     public void fromText(String text) {
         copyFrom(text);
+    }
+
+    private static int compareAsText(ReusableBytes a, ReusableBytes b) {
+        final int common = Math.min(a.length, b.length);
+        for (int i = 0; i < common; i++) {
+            final int left = a.activeBuffer.getByte(a.activeOffset + i) & 0xFF;
+            final int right = b.activeBuffer.getByte(b.activeOffset + i) & 0xFF;
+            if (left != right) {
+                return textRank(left) - textRank(right);
+            }
+        }
+        return a.length - b.length;
+    }
+
+    /** UTF-8 lead bytes EE and EF (U+E000 to U+FFFF) rank above F0 to F4, whose surrogates a String sorts lower. */
+    private static int textRank(int utf8Byte) {
+        return utf8Byte == 0xEE || utf8Byte == 0xEF ? utf8Byte + 0x10 : utf8Byte;
+    }
+
+    @Override
+    public void fromLong(long number) {
+        length = ownedBuffer.putLongAscii(0, number);
+        activeBuffer = ownedBuffer;
+        activeOffset = 0;
     }
 
     @Override

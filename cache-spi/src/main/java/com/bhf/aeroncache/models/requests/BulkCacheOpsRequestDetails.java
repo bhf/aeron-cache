@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.models.requests;
 
+import org.agrona.DirectBuffer;
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
@@ -78,15 +79,24 @@ public class BulkCacheOpsRequestDetails <I extends Reusable, K extends Reusable,
     }
 
     public void addOperation(BulkOperationType opType, long ttl, long counterValue, String requestId, I cacheId, K key, V value) {
+        addOperation(opType, ttl, counterValue, cacheId, key, value).setRequestId(requestId);
+    }
+
+    /** Add an operation, copying its request id from a view over the message. */
+    public void addOperation(BulkOperationType opType, long ttl, long counterValue, DirectBuffer requestIdView, I cacheId, K key, V value) {
+        addOperation(opType, ttl, counterValue, cacheId, key, value).requestId().wrapRequestId(requestIdView);
+    }
+
+    private CacheOperationRequestDetails<I, K, V> addOperation(BulkOperationType opType, long ttl, long counterValue, I cacheId, K key, V value) {
         var details = operationPool.acquire();
         details.operationType = opType;
         details.ttl = ttl;
         details.counterValue = counterValue;
-        details.setRequestId(requestId);
         details.getCacheId().copyFrom(cacheId);
         details.getKey().copyFrom(key);
         details.getValue().copyFrom(value);
         operations.add(details);
+        return details;
     }
 
     public void recycle() {

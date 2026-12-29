@@ -22,4 +22,13 @@ public interface TextValue {
      * @param text the new content.
      */
     void fromText(String text);
+
+    /**
+     * Replace the content with a number's decimal text.
+     *
+     * @param number the number.
+     */
+    default void fromLong(long number) {
+        fromText(Long.toString(number));
+    }
 }

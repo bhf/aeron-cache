@@ -8,6 +8,7 @@ import com.bhf.aeroncache.services.cache.AbstractCache;
 import com.bhf.aeroncache.services.cache.snapshot.CacheEntrySnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
+import com.bhf.aeroncache.services.integrity.EntryHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
 import com.bhf.aeroncache.utils.InPlaceSort;
@@ -58,7 +59,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
     final ReusableObjectPool<V> valuePool;
     final ReusableObjectPool<PooledMapEntry<K, V>> entryPool;
     private final Map<K, V> entriesView;
-    private final StreamingHasher<String> contentHasher;
+    private final EntryHasher contentHasher;
 
     /**
      * Reused across snapshots so taking a snapshot does not allocate a fresh backing array for the key
@@ -102,7 +103,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
         this.keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
         this.patchProvider = patchProvider;
-        this.contentHasher = contentHasher;
+        this.contentHasher = new EntryHasher(contentHasher);
         this.keyPool = new DequeReusableObjectPool<>(keySupplier, initialPoolSize, recycleNewObjects);
         this.valuePool = new DequeReusableObjectPool<>(valueSupplier, initialPoolSize, recycleNewObjects);
         this.entryPool = new DequeReusableObjectPool<>(PooledMapEntry<K, V>::new, initialPoolSize, recycleNewObjects);
@@ -269,9 +270,7 @@ public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Re
         contentHasher.reset();
         for (var key : getSortedKeys()) {
             V value = cache.get(key).getValue();
-            // Hash the textual form so this is correct whether keys/values are backed by a String or a
-            // byte buffer; both (and ReusableLong) render their content via toString().
-            contentHasher.addToHash(key.toString()).addToHash(value.toString());
+            contentHasher.addEntry(key, value);
         }
         return contentHasher.getHash();
     }

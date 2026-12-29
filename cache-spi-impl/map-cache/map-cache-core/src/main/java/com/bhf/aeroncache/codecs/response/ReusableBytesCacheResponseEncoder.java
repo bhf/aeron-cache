@@ -1,12 +1,14 @@
 package com.bhf.aeroncache.codecs.response;
 
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
 import com.bhf.aeroncache.messages.*;
 import com.bhf.aeroncache.models.results.*;
+import com.bhf.aeroncache.services.integrity.EntryHasher;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
-import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.types.ReusableBytes;
+import com.bhf.aeroncache.utils.InPlaceSort;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
@@ -31,7 +33,9 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
      * Streams the content hash across a get-all response: reset once, fed every entry in canonical
      * (sorted-key) order. NoOp for now; swap for a real streaming hasher to turn content hashing on.
      */
-    private final StreamingHasher<String> batchHasher = new NoOpStreamingHasher<>();
+    private final EntryHasher batchHasher = new EntryHasher(new NoOpStreamingHasher<>());
+    // Reused by every result, so holds references to the last one's keys until the next.
+    private final ArrayList<ReusableBytes> sortedKeys = new ArrayList<>();
 
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final CacheCreatedEncoder cacheCreatedEncoder = new CacheCreatedEncoder();
@@ -217,21 +221,21 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
 
     @Override
     public <VT extends Reusable> void encodeAllCacheEntriesResult(ReusableBytes cacheId, GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
-        var entries = new ArrayList<>(getAllCacheEntriesResult.getValues().entrySet());
+        var values = getAllCacheEntriesResult.getValues();
         // Canonical (sorted-key) order so the streamed running hash is deterministic and matches the
         // cache's content hash and a near cache holding the same entries.
-        entries.sort(Comparator.comparing(e -> e.getKey().toString()));
+        var keys = sortedKeys(values, ReusableBytes.TEXT_ORDER);
         var status = getOperationStatus(getAllCacheEntriesResult.getStatus());
         var requestId = getAllCacheEntriesResult.getRequestId();
         boolean isResultEob = getAllCacheEntriesResult.isEndOfBatch();
         long finalHash = getAllCacheEntriesResult.getHash();
-        int totalSize = entries.size();
+        int totalSize = keys.size();
 
         batchHasher.reset();
 
         if (totalSize == 0) {
             encodeEntriesBatch(egressBuffer, consumer, status, isResultEob, isResultEob ? finalHash : batchHasher.getHash(),
-                    requestId, cacheId, entries, 0, 0);
+                    requestId, cacheId, keys, values, 0, 0);
             return;
         }
 
@@ -239,19 +243,28 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
             int currentBatchSize = Math.min(RESPONSE_BATCH_SIZE, totalSize - i);
             boolean isLastBatch = (i + currentBatchSize) == totalSize;
             for (int j = 0; j < currentBatchSize; j++) {
-                var entry = entries.get(i + j);
-                batchHasher.addToHash(entry.getKey().toString())
-                        .addToHash(entry.getValue().toString());
+                var key = keys.get(i + j);
+                batchHasher.addEntry(key, values.get(key));
             }
             boolean frameEob = isLastBatch && isResultEob;
             long frameHash = frameEob ? finalHash : batchHasher.getHash();
-            encodeEntriesBatch(egressBuffer, consumer, status, frameEob, frameHash, requestId, cacheId, entries, i, currentBatchSize);
+            encodeEntriesBatch(egressBuffer, consumer, status, frameEob, frameHash, requestId, cacheId, keys, values, i, currentBatchSize);
         }
+    }
+
+    /** A result's keys in canonical (sorted) order. Valid until the next call. */
+    private List<ReusableBytes> sortedKeys(Map<ReusableBytes, ?> entries, Comparator<ReusableBytes> order) {
+        sortedKeys.clear();
+        for (var key : entries.keySet()) {
+            sortedKeys.add(key);
+        }
+        InPlaceSort.heapSort(sortedKeys, order);
+        return sortedKeys;
     }
 
     private <VT extends Reusable> void encodeEntriesBatch(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status,
                                                           boolean endOfBatch, long hash, String requestId, ReusableBytes cacheId,
-                                                          List<Map.Entry<ReusableBytes, VT>> entries, int fromIndex, int count) {
+                                                          List<ReusableBytes> keys, Map<ReusableBytes, VT> values, int fromIndex, int count) {
         allCacheEntriesResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         allCacheEntriesResultEncoder
                 .status(status)
@@ -260,9 +273,8 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
 
         var itemsEncoder = allCacheEntriesResultEncoder.itemsCount(count);
         for (int j = 0; j < count; j++) {
-            var entry = entries.get(fromIndex + j);
-            var key = entry.getKey();
-            var valueBytes = asBytes(entry.getValue());
+            var key = keys.get(fromIndex + j);
+            var valueBytes = asBytes(values.get(key));
             itemsEncoder.next();
             itemsEncoder.putKey(key.buffer(), key.byteOffset(), key.length())
                     .putValue(valueBytes.buffer(), valueBytes.byteOffset(), valueBytes.length());
@@ -504,7 +516,7 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
             return;
         }
 
-        var sortedKeys = entries.keySet().stream().sorted(keyComparator).toList();
+        var sortedKeys = sortedKeys(entries, keyComparator);
         int totalSize = sortedKeys.size();
         int batchSize = 100;
 
@@ -611,8 +623,9 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
             var opKey = op.getKey();
             var opValue = op.getValue();
             itemsEncoder.next();
-            itemsEncoder.operationStatus(OperationStatus.valueOf(op.getOperationStatus().toString()))
-                    .requestId(op.getRequestId())
+            itemsEncoder.operationStatus(OperationStatus.valueOf(op.getOperationStatus().toString()));
+            putRequestId(itemsEncoder, op.requestId());
+            itemsEncoder
                     .putCacheId(opCacheId.buffer(), opCacheId.byteOffset(), opCacheId.length())
                     .putKey(opKey.buffer(), opKey.byteOffset(), opKey.length())
                     .putValue(opValue.buffer(), opValue.byteOffset(), opValue.length());
@@ -624,6 +637,14 @@ public class ReusableBytesCacheResponseEncoder implements CacheResponseEncoder<R
         consumer.setBuffer(egressBuffer);
         consumer.setLength(length);
         consumer.accept(egressBuffer);
+    }
+
+    private static void putRequestId(BulkOperationResponseEncoder.ItemsEncoder itemsEncoder, RequestId requestId) {
+        if (requestId.isByteBacked()) {
+            itemsEncoder.putRequestId(requestId.buffer(), requestId.byteOffset(), requestId.length());
+        } else {
+            itemsEncoder.requestId(requestId.getRequestId());
+        }
     }
 
     private OperationStatus getOperationStatus(CacheOperationStatus status) {

@@ -16,7 +16,7 @@ name: K8s Near Cache
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
     paths:
       - 'cache-near/**'
       - 'cache-client/**'
