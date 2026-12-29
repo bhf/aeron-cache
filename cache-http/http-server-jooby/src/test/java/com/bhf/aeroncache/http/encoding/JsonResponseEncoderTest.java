@@ -155,6 +155,18 @@ class JsonResponseEncoderTest {
     }
 
     @Test
+    void piecesOfJsonAreJoined() throws Exception {
+        // Arrange: larger than the 256-byte initial buffer
+        var text = "x".repeat(1_000);
+        byte[][] pieces = {"[\"".getBytes(StandardCharsets.UTF_8), text.getBytes(StandardCharsets.UTF_8), {}, {'"', ']'}};
+        var json = ("[\"" + text + "\"]").getBytes(StandardCharsets.UTF_8);
+
+        // Act + Assert
+        assertArrayEquals(json, encode(HEAP, new HttpResponse(CacheOperationStatus.SUCCESS, pieces)));
+        assertArrayEquals(json, encode(DIRECT, new HttpResponse(CacheOperationStatus.SUCCESS, pieces)));
+    }
+
+    @Test
     void databoundResponsesMatchJacksonWhateverCameBefore() throws Exception {
         // Large enough to drop the reused buffer, then small, then one that fails to encode part way through
         var large = new ArrayList<CacheItem>();
