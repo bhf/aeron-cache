@@ -18,6 +18,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -227,5 +233,79 @@ class CacheClusterTimerServiceTest {
         
         // Assert
         verify(cacheTimersCodec).decodeCacheTimers(eq(1), any(), any(), eq(4), eq(cluster));
+    }
+
+    @Test
+    @HappyPath
+    @DisplayName("Should keep each timer's own cache, key and deadline while timers are cancelled, replaced and fired")
+    void shouldKeepTimersApartWhenRecycled() {
+        // Arrange
+        when(cluster.scheduleTimer(anyLong(), anyLong())).thenReturn(true);
+        when(cluster.cancelTimer(anyLong())).thenReturn(true);
+        var expected = new TreeMap<Long, String>();
+        var idByKey = new HashMap<String, Long>();
+        var random = new Random(7);
+        long nextId = 1;
+
+        // Act
+        for (int i = 0; i < 5_000; i++) {
+            var name = "key" + random.nextInt(40);
+            var cacheId = ReusableString.build("cache" + name.length());
+            var key = ReusableString.build(name);
+            Long current = idByKey.get(name);
+            switch (random.nextInt(4)) {
+                case 0 -> {
+                    assertEquals(current != null, sut.cancelItemRemoval(cacheId, key));
+                    idByKey.remove(name);
+                }
+                case 1 -> {
+                    if (current != null) {
+                        sut.onTimerEvent(current, i);
+                        idByKey.remove(name);
+                    }
+                }
+                default -> {
+                    sut.scheduleItemRemoval(cacheId, key, cache, i);
+                    idByKey.put(name, nextId);
+                    expected.put(nextId++, cacheId + "/" + name + "@" + i);
+                }
+            }
+            // The caller reuses its flyweights
+            cacheId.copyFrom("reused");
+            key.copyFrom("reused");
+        }
+
+        // Assert
+        expected.keySet().retainAll(idByKey.values());
+        var actual = new TreeMap<Long, String>();
+        sut.forEachTimer(timer -> actual.put(timer.getTimerCorrelationId(),
+                timer.getCacheToRemoveOn() + "/" + timer.getKeyToRemove() + "@" + timer.getDeadline()));
+        assertEquals(expected, actual);
+        idByKey.forEach((name, id) -> assertTrue(sut.cancelItemRemoval(
+                ReusableString.build("cache" + name.length()), ReusableString.build(name))));
+    }
+
+    @Test
+    @HappyPath
+    @DisplayName("Should hand the fired timer's cache and key to the consumer, which may schedule again")
+    void shouldAllowSchedulingWhileFiring() {
+        // Arrange
+        when(cluster.scheduleTimer(anyLong(), anyLong())).thenReturn(true);
+        var details = new TimerDetailsFlyweight<ReusableString, ReusableString>();
+        var fired = new ArrayList<String>();
+        var service = new AtomicReference<CacheClusterTimerService<ReusableString, ReusableString, ReusableString>>();
+        service.set(new CacheClusterTimerService<>(ReusableString::new, ReusableString::new, cacheTimersCodec,
+                new TimerCorrelationIdProvider(), cluster, details, timer -> {
+            service.get().scheduleItemRemoval(ReusableString.build("other"), ReusableString.build("next"), cache, 2L);
+            fired.add(timer.getCache() + "/" + timer.getKey());
+        }));
+        service.get().scheduleItemRemoval(ReusableString.build("cache1"), ReusableString.build("key1"), cache, 1L);
+
+        // Act
+        service.get().onTimerEvent(1L, 1L);
+        service.get().onTimerEvent(2L, 2L);
+
+        // Assert
+        assertEquals(List.of("cache1/key1", "other/next"), fired);
     }
 }

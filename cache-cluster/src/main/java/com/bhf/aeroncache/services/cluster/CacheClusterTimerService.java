@@ -16,6 +16,7 @@ import org.agrona.collections.Long2ObjectHashMap;
 import org.agrona.collections.MutableBoolean;
 import org.agrona.collections.Object2ObjectHashMap;
 
+import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -23,13 +24,17 @@ import java.util.function.Supplier;
 @Log4j2
 public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V extends Reusable> implements CacheTimerService<I,K> {
 
+    static final int MAX_SPARES = 4096;
+
     private final Cluster cluster;
     private final Supplier<I> indexSupplier;
     private final Supplier<K> keySupplier;
     private final CacheTimersCodec<I, K> timersCodec;
     private final TimerCorrelationIdProvider timerCorrelationIdProvider;
     private final Long2ObjectHashMap<PendingRemove<I, K>> pendingRemoves = new Long2ObjectHashMap();
-    private final Map<CompoundCacheKey<I, K>, Long> cacheKeyToTimerId = new Object2ObjectHashMap<>();
+    // Each entry is keyed by its value's own cacheKey, so must be removed before the value is recycled.
+    private final Map<CompoundCacheKey<I, K>, PendingRemove<I, K>> pendingRemoveByKey = new Object2ObjectHashMap<>();
+    private final ArrayDeque<PendingRemove<I, K>> spares = new ArrayDeque<>();
     private final CompoundCacheKey<I, K> lookupKey;
     private final Consumer<TimerDetailsFlyweight<I,K>> removeConsumer;
     private final TimerDetailsFlyweight<I, K> timerDetailsFlyweight;
@@ -60,11 +65,13 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
         lookupKey.getCacheId().copyFrom(cacheId);
         lookupKey.getKey().copyFrom(key);
 
-        var existingTimerId = cacheKeyToTimerId.remove(lookupKey);
-        if (existingTimerId != null) {
+        var existing = pendingRemoveByKey.remove(lookupKey);
+        if (existing != null) {
+            long existingTimerId = existing.getTimerCorrelationId();
             boolean timerCancelled = cluster.cancelTimer(existingTimerId);
             var removedItem = pendingRemoves.remove(existingTimerId);
             log.info("Cancelled existing timer {} for key {} in cache {}, cancelled: {}, removed: {}", existingTimerId, key, cacheId, timerCancelled, removedItem);
+            recycle(existing);
         }
 
         var timerCorrelationId = this.timerCorrelationIdProvider.getNextId();
@@ -73,15 +80,20 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
         }
         log.info("Scheduled timer for {} to remove key {} from cache {} correlationId {}", deadline, key, cacheId, timerCorrelationId);
 
-        final var keyToRemove = keySupplier.get();
-        keyToRemove.copyFrom(key);
-
-        final var cacheToRemoveOn = indexSupplier.get();
-        cacheToRemoveOn.copyFrom(cacheId);
-
-        var pendingRemove = new PendingRemove(timerCorrelationId, cacheToRemoveOn, keyToRemove, deadline);
+        var pendingRemove = spares.pollLast();
+        if (pendingRemove == null) {
+            pendingRemove = new PendingRemove<>(0, indexSupplier.get(), keySupplier.get(), 0);
+        }
+        pendingRemove.set(timerCorrelationId, cacheId, key, deadline);
         pendingRemoves.put(timerCorrelationId, pendingRemove);
-        cacheKeyToTimerId.put(new CompoundCacheKey<>(cacheToRemoveOn, keyToRemove), timerCorrelationId);
+        pendingRemoveByKey.put(pendingRemove.getCacheKey(), pendingRemove);
+    }
+
+    /** Keep for reuse a pending remove that is no longer in either map. */
+    private void recycle(PendingRemove<I, K> pendingRemove) {
+        if (spares.size() < MAX_SPARES) {
+            spares.addLast(pendingRemove);
+        }
     }
 
     @Override
@@ -90,13 +102,15 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
         lookupKey.getCacheId().copyFrom(cacheId);
         lookupKey.getKey().copyFrom(key);
 
-        var correlationId = cacheKeyToTimerId.remove(lookupKey);
+        var pendingRemove = pendingRemoveByKey.remove(lookupKey);
 
-        if (correlationId != null) {
+        if (pendingRemove != null) {
+            long correlationId = pendingRemove.getTimerCorrelationId();
             while(!cluster.cancelTimer(correlationId)){
 
             }
-            pendingRemoves.remove(correlationId.longValue());
+            pendingRemoves.remove(correlationId);
+            recycle(pendingRemove);
             return true;
         }
 
@@ -147,7 +161,9 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
 
                 for (var x : pendingRemoves.values()) {
                     log.info("Timer on cache {} key {}, correlationId {}", x.getCacheToRemoveOn(), x.getKeyToRemove(), x.getTimerCorrelationId());
-                    cacheKeyToTimerId.put(new CompoundCacheKey<>(x.getCacheToRemoveOn(), x.getKeyToRemove()), x.getTimerCorrelationId());
+                    // Remove first: put alone would keep an equal key that belongs to another pending remove.
+                    pendingRemoveByKey.remove(x.getCacheKey());
+                    pendingRemoveByKey.put(x.getCacheKey(), x);
                 }
             }
 
@@ -173,14 +189,15 @@ public class CacheClusterTimerService<I extends Reusable,K extends Reusable,V ex
             lookupKey.clear();
             lookupKey.getCacheId().copyFrom(cache);
             lookupKey.getKey().copyFrom(key);
-            var timerId = cacheKeyToTimerId.remove(lookupKey);
+            var scheduled = pendingRemoveByKey.remove(lookupKey);
 
-            if(timerId!=null) {
+            if (scheduled != null) {
                 timerDetailsFlyweight.setCache(cache);
                 timerDetailsFlyweight.setKey(key);
                 timerDetailsFlyweight.setCorrelationId(correlationId);
                 removeConsumer.accept(timerDetailsFlyweight);
             }
+            recycle(pendingRemove);
         }
         else{
             log.warn("No pending remove on timer event found for correlationId {}", correlationId);

@@ -45,7 +45,8 @@ import java.util.function.Supplier;
 @Log4j2
 public class PooledMapCache<I extends Reusable, K extends Reusable, V extends Reusable> extends AbstractCache<I, K, V> {
 
-    public static final int DEFAULT_INITIAL_POOL_SIZE = 16;
+    /** Empty: the pools fill as entries are removed, so a new cache costs nothing for entries it may never hold. */
+    public static final int DEFAULT_INITIAL_POOL_SIZE = 0;
 
     final Map<K, PooledMapEntry<K, V>> cache;
     private final V emptyValue;
