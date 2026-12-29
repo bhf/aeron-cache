@@ -2,9 +2,9 @@ name: K8s Monolith Cache
 
 on:
   push:
-    branches: [ main, cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, allocation-optimisations ]
+    branches: [ main ]
 
 jobs:
   test-k8s-monolith:

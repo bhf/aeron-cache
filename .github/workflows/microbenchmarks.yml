@@ -2,9 +2,9 @@ name: JMH
 
 on:
   push:
-    branches: [ main, cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, allocation-optimisations ]
+    branches: [ main ]
 
 jobs:
   jmh-benchmark:

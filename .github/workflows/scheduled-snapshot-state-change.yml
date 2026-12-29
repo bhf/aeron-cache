@@ -22,18 +22,8 @@ on:
         description: 'Snapshots to retain (purge keeps this many newest)'
         required: false
         default: '2'
-  push:
-    branches: [ cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
-    paths:
-      - 'cache-http/http-clustertools/**'
-      - 'cache-http/http-server-jooby/**'
-      - 'cache-integration/clustered/scheduled-snapshot-tests/**'
-      - 'cache-integration/integration-common/**'
-      - 'cache-cluster/**'
-      - 'cache-messages-http/**'
-      - '.github/workflows/scheduled-snapshot-state-change.yml'
   pull_request:
-    branches: [ main, allocation-optimisations ]
+    branches: [ main ]
     # Heavyweight Testcontainers soak - only run when the scheduler, the check, or something they depend
     # on changes.
     paths:

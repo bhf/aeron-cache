@@ -12,9 +12,9 @@ name: JMH Codecs
 
 on:
   push:
-    branches: [ main, cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, allocation-optimisations ]
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       warmup:

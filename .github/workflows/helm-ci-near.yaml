@@ -16,7 +16,7 @@ name: K8s Near Cache
 on:
   workflow_dispatch:
   push:
-    branches: [ main, cache-encoding, timers-and-pools, near-cache-reads, gateway-decoding, json-and-metrics ]
+    branches: [ main ]
     paths:
       - 'cache-near/**'
       - 'cache-client/**'
@@ -27,7 +27,7 @@ on:
       - 'k8s/helm/**'
       - '.github/workflows/helm-ci-near.yaml'
   pull_request:
-    branches: [ main, allocation-optimisations ]
+    branches: [ main ]
     paths:
       - 'cache-near/**'
       - 'cache-client/**'
