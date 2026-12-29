@@ -114,6 +114,12 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
     }
 
     @Override
+    public Object getHeld(Object key) {
+        final Object value = key instanceof ReusableBytes bytes ? localCache.get(bytes) : get((String) key);
+        return value == null ? NearCacheManager.NEAR_CACHE_MISS : value;
+    }
+
+    @Override
     public int size() {
         return localCache.size();
     }

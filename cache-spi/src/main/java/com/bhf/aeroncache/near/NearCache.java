@@ -54,6 +54,16 @@ public interface NearCache<K, V> {
     }
 
     /**
+     * The value for a key in the form that {@link #forEachHeld} gave it, or for a {@code K}.
+     *
+     * @return the value as it is held, or {@link NearCacheManager#NEAR_CACHE_MISS} if the key isn't.
+     */
+    @SuppressWarnings("unchecked")
+    default Object getHeld(Object key) {
+        return containsKey((K) key) ? get((K) key) : NearCacheManager.NEAR_CACHE_MISS;
+    }
+
+    /**
      * Hash the local contents as the cluster hashes its own cache, so that the two are comparable.
      *
      * @param hasher the hasher to use, which is reset first.

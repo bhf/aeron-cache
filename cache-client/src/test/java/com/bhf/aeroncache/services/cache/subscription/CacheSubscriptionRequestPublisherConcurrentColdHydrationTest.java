@@ -6,8 +6,8 @@ import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
-import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
+import com.bhf.aeroncache.near.NearCacheManagerFactory;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceLoader;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -63,13 +64,12 @@ class CacheSubscriptionRequestPublisherConcurrentColdHydrationTest {
         return new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager, NEAR_SESSION);
     }
 
-    /** Stub the near cache's local copy of {@link #CACHE} so a replay from it produces the given entries. */
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    /** Fill the near cache's local copy of {@link #CACHE} so a replay from it produces the given entries. */
     private void givenLocalCopy(Map<String, Object> entries) {
-        NearCache nearCache = org.mockito.Mockito.mock(NearCache.class);
-        lenient().when(nearCache.snapshot()).thenReturn((Map) entries);
-        lenient().doCallRealMethod().when(nearCache).forEachHeld(org.mockito.ArgumentMatchers.any());
-        lenient().when(nearCacheManager.get(CACHE)).thenReturn(nearCache);
+        NearCacheManager<Object> held = ServiceLoader.load(NearCacheManagerFactory.class).findFirst().orElseThrow()
+                .createNearCacheManager();
+        entries.forEach((key, value) -> held.put(CACHE, key, value));
+        lenient().when(nearCacheManager.get(CACHE)).thenReturn(held.get(CACHE));
     }
 
     /** A successful end-of-batch subscribe result for the given request, carrying no inline entries. */
