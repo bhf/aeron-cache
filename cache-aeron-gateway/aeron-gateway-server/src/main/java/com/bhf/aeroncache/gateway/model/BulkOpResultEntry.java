@@ -9,23 +9,25 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
  * <p>
  * Mutable so response-side callers can reuse instances across batches via a {@link FlyweightList}; see
  * {@link StatEntry}. Encoded onto the wire by {@link GatewayResponseWriter#writeBulkResponse}.
+ * <p>
+ * Its ids, keys and values are Strings or reusables, held by reference until the frame is written.
  */
 @Flyweight
 public final class BulkOpResultEntry {
     private CacheOperationStatus status;
     private String requestId;
-    private String cacheId;
-    private String key;
-    private String value;
+    private Object cacheId;
+    private Object key;
+    private Object value;
 
     public BulkOpResultEntry() {
     }
 
-    public BulkOpResultEntry(CacheOperationStatus status, String requestId, String cacheId, String key, String value) {
+    public BulkOpResultEntry(CacheOperationStatus status, String requestId, Object cacheId, Object key, Object value) {
         set(status, requestId, cacheId, key, value);
     }
 
-    public void set(CacheOperationStatus status, String requestId, String cacheId, String key, String value) {
+    public void set(CacheOperationStatus status, String requestId, Object cacheId, Object key, Object value) {
         this.status = status;
         this.requestId = requestId;
         this.cacheId = cacheId;
@@ -41,15 +43,15 @@ public final class BulkOpResultEntry {
         return requestId;
     }
 
-    public String cacheId() {
+    public Object cacheId() {
         return cacheId;
     }
 
-    public String key() {
+    public Object key() {
         return key;
     }
 
-    public String value() {
+    public Object value() {
         return value;
     }
 }

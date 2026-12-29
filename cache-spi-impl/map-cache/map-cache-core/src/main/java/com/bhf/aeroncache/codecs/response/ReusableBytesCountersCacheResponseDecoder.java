@@ -35,6 +35,10 @@ public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheR
     private final AllTimersResultDecoder allTimersResultDecoder = new AllTimersResultDecoder();
 
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
+
+    // One each, as a result of either kind may still be in use when the other is decoded.
+    private final DecodedEntries<ReusableLong> allEntries = new DecodedEntries<>(ReusableLong::new);
+    private final DecodedEntries<ReusableLong> subscriptionEntries = new DecodedEntries<>(ReusableLong::new);
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer requestIdView = new UnsafeBuffer();
 
@@ -106,14 +110,14 @@ public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheR
         getCacheEntriesResult.setEndOfBatch(eob == BooleanType.T);
         getCacheEntriesResult.setHash(hash);
 
+        allEntries.reset();
         for (AllCounterCacheEntriesResultDecoder.ItemsDecoder entry : allCacheEntriesResultDecoder.items()) {
             var valLong = entry.counterValue();
             entry.wrapKey(keyView);
-            var resKey = new ReusableBytes();
-            resKey.copyFrom(keyView);
-            var resVal = new ReusableLong();
-            resVal.copyFrom(valLong);
-            getCacheEntriesResult.getValues().put(resKey, resVal);
+            allEntries.next();
+            allEntries.key().copyFrom(keyView);
+            allEntries.value().set(valLong);
+            getCacheEntriesResult.getValues().put(allEntries.key(), allEntries.value());
         }
 
         allCacheEntriesResultDecoder.wrapRequestId(requestIdView);
@@ -149,12 +153,10 @@ public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheR
         getCacheEntryDecoder.wrapRequestId(requestIdView);
 
         getCacheEntryResult.clear();
-        var resVal = new ReusableLong();
-        resVal.copyFrom(value);
         getCacheEntryResult.setStatus(status);
         getCacheEntryResult.getCacheId().copyFrom(cacheIdView);
         getCacheEntryResult.getEntryKey().copyFrom(keyView);
-        getCacheEntryResult.getEntryValue().copyFrom(resVal);
+        getCacheEntryResult.getEntryValue().set(value);
         getCacheEntryResult.requestId().wrapRequestId(requestIdView, 0, requestIdView.capacity());
     }
 
@@ -255,13 +257,13 @@ public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheR
         var isEob = cacheSubscriptionResponseDecoder.isEob() == BooleanType.T;
         cacheSubscriptionResult.setEob(isEob);
 
+        subscriptionEntries.reset();
         for (var item : cacheSubscriptionResponseDecoder.items()) {
-            var val = new ReusableLong();
-            val.copyFrom(item.counterValue());
+            subscriptionEntries.next();
+            subscriptionEntries.value().set(item.counterValue());
             item.wrapCounterId(keyView);
-            var key = new ReusableBytes();
-            key.copyFrom(keyView);
-            cacheSubscriptionResult.getEntries().put(key, val);
+            subscriptionEntries.key().copyFrom(keyView);
+            cacheSubscriptionResult.getEntries().put(subscriptionEntries.key(), subscriptionEntries.value());
             item.wrapCacheId(cacheIdView);
         }
 
@@ -294,13 +296,13 @@ public class ReusableBytesCountersCacheResponseDecoder implements CountersCacheR
         cacheEntryUpdateDecoder.wrapCacheId(cacheIdView);
         cacheEntryUpdateDecoder.wrapKey(keyView);
         var value = cacheEntryUpdateDecoder.value();
-        var requestId = cacheEntryUpdateDecoder.requestId();
+        cacheEntryUpdateDecoder.wrapRequestId(requestIdView);
 
         cacheEntryUpdateResult.clear();
         cacheEntryUpdateResult.getCacheId().copyFrom(cacheIdView);
-        cacheEntryUpdateResult.setRequestId(requestId);
+        cacheEntryUpdateResult.requestId().wrapRequestId(requestIdView);
         cacheEntryUpdateResult.getKey().copyFrom(keyView);
-        cacheEntryUpdateResult.getValue().copyFrom(value);
+        cacheEntryUpdateResult.getValue().set(value);
     }
 
     @Override

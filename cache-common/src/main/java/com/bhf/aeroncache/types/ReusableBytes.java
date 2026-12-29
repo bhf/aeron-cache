@@ -41,8 +41,9 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Compara
      */
     public static final Comparator<ReusableBytes> TEXT_ORDER = ReusableBytes::compareAsText;
 
-    private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer();
-    private final UnsafeBuffer valueView = new UnsafeBuffer();
+    // Starts empty and grows to fit, as there are a great many of these and most hold a short key or id.
+    private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer(0);
+    private UnsafeBuffer valueView;
 
     /** The buffer the active bytes live in: {@link #ownedBuffer} when owning, else an external buffer. */
     private DirectBuffer activeBuffer = ownedBuffer;
@@ -106,6 +107,7 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Compara
 
     /** Non-allocating UTF-8 encode into the owned buffer (Agrona's putStringWithoutLengthUtf8 allocates a byte[] despite its name). */
     public void copyFromUtf8(String source) {
+        ownedBuffer.checkLimit(source.length()); // grows it at once if the text is ASCII
         length = encodeUtf8(ownedBuffer, 0, source);
         activeBuffer = ownedBuffer;
         activeOffset = 0;
@@ -189,6 +191,9 @@ public class ReusableBytes implements Reusable<DirectBuffer>, TextValue, Compara
      */
     @Override
     public DirectBuffer value() {
+        if (valueView == null) {
+            valueView = new UnsafeBuffer();
+        }
         valueView.wrap(activeBuffer, activeOffset, length);
         return valueView;
     }

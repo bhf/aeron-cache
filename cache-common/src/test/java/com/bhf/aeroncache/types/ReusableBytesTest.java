@@ -385,4 +385,25 @@ class ReusableBytesTest {
             }
         }
     }
+
+    @Test
+    void growsToFitAndShrinksItsLengthWhenReused() {
+        var sut = new ReusableBytes();
+        assertEquals("", sut.asString());
+        assertEquals(0, sut.value().capacity());
+
+        for (var text : new String[]{"a", "clé-\ud83d\ude00".repeat(60), "", "key", "x".repeat(5_000)}) {
+            sut.copyFromUtf8(text);
+            assertEquals(text, sut.asString());
+            sut.copyFrom(ReusableBytes.build(text));
+            assertEquals(text, sut.asString());
+            sut.copyFrom(text);
+            assertEquals(ReusableBytes.build(text), sut);
+        }
+        sut.fromLong(Long.MIN_VALUE);
+        assertEquals(Long.toString(Long.MIN_VALUE), sut.asString());
+        var fresh = new ReusableBytes();
+        fresh.fromLong(-7);
+        assertEquals("-7", fresh.asString());
+    }
 }

@@ -147,7 +147,11 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
 
     public void addOperationResult(CacheOperationStatus cacheOperationStatus, String requestId, I cacheId, K key, V value) {
         operationRequestId.setRequestId(requestId);
-        var cacheOpResult = acquireResult(cacheOperationStatus, operationRequestId, cacheId);
+        addOperationResult(cacheOperationStatus, operationRequestId, cacheId, key, value);
+    }
+
+    public void addOperationResult(CacheOperationStatus cacheOperationStatus, RequestId requestId, I cacheId, K key, V value) {
+        var cacheOpResult = acquireResult(cacheOperationStatus, requestId, cacheId);
         cacheOpResult.getKey().copyFrom(key);
         cacheOpResult.getValue().copyFrom(value);
         operations.add(cacheOpResult);

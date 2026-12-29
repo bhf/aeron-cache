@@ -21,7 +21,6 @@ import com.bhf.aeroncache.gateway.services.sessions.GatewaySessionSink;
 import com.bhf.aeroncache.gateway.services.GatewaySubscriptionPublisher;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.RequestId;
-import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.gateway.services.near.NearEntries;
@@ -378,10 +377,8 @@ public class GatewayIngressAgent implements Agent {
         bulkResultEntries.reset();
         for (Object o : result.getOperations()) {
             final CacheOperationResultDetails details = (CacheOperationResultDetails) o;
-            final String cacheId = str(details.getCacheId());
-            final String key = str(details.getKey());
-            final String value = str(details.getValue());
-            bulkResultEntries.next().set(details.getOperationStatus(), details.getRequestId(), cacheId, key, value);
+            bulkResultEntries.next().set(details.getOperationStatus(), details.getRequestId(),
+                    details.getCacheId(), details.getKey(), details.getValue());
         }
         egressWriter.writeBulkResponse(publication, correlationId, bulkResultEntries.view(), result.isEndOfBatch());
     }
@@ -595,14 +592,6 @@ public class GatewayIngressAgent implements Agent {
         return true;
     }
 
-    /** Render a result field as text via {@link TextValue}, falling back to the boxed value for a non-TextValue (counter long). */
-    private static String str(Reusable field) {
-        if (field == null) {
-            return null;
-        }
-        return field instanceof TextValue textValue ? textValue.asText() : String.valueOf(field.value());
-    }
-
     private static GatewayRequestType commandRequestType(int msgType) {
         return switch (msgType) {
             case CREATE_CACHE_MSG_ID -> GatewayRequestType.CREATE_CACHE;
@@ -739,7 +728,7 @@ public class GatewayIngressAgent implements Agent {
         for (Object o : result.getStats()) {
             final CacheStats stat = (CacheStats) o;
             statEntries.next().set(
-                    str(stat.getCacheId()),
+                    stat.getCacheId(),
                     stat.addedCount, stat.removedCount, stat.clearedCount, stat.size);
         }
         egressWriter.writeStats(publication, correlationId, result.getOperationStatus(), statEntries.view(), true);
@@ -751,8 +740,8 @@ public class GatewayIngressAgent implements Agent {
             final TimerDetails timer = (TimerDetails) o;
             timerEntries.next().set(
                     timer.timerType.name(),
-                    str(timer.getCacheId()),
-                    str(timer.getKey()),
+                    timer.getCacheId(),
+                    timer.getKey(),
                     timer.deadline);
         }
         egressWriter.writeTimers(publication, correlationId, result.getOperationStatus(), timerEntries.view(), result.isEndOfBatch());
@@ -760,7 +749,7 @@ public class GatewayIngressAgent implements Agent {
 
     private void respondCounter(Publication publication, RequestId correlationId, CacheOperationStatus status,
                                 Reusable cacheId, Reusable key, long counterValue) {
-        egressWriter.writeCommandResponse(publication, correlationId, status, cacheId, key, Long.toString(counterValue));
+        egressWriter.writeCommandResponse(publication, correlationId, status, cacheId, key, counterValue);
     }
 
     /**

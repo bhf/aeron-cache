@@ -11,7 +11,7 @@ import org.agrona.MutableDirectBuffer;
  */
 public class RequestId implements Reusable<RequestId> {
 
-    private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer();
+    private final MutableDirectBuffer ownedBuffer = new ExpandableArrayBuffer(0);
     private int length;
     private boolean byteBacked;
     private String requestId = "";
