@@ -15,6 +15,13 @@ public interface CacheSubscriptionService<I extends Reusable, K extends Reusable
 
     CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, K key, String requestId);
 
+    /**
+     * Remove all of a session's subscriptions to a cache: its whole-cache subscription and any key subscriptions.
+     *
+     * @param requestDetails The request naming the cache.
+     * @param session        The session to unsubscribe.
+     * @return the result, successful if at least one subscription was removed.
+     */
     CacheUnsubscribeResult<I> unsubscribe(CacheUnsubscribeRequestDetails<I> requestDetails, ClientSession session);
 
     void handleDeleteCache(DeleteCacheResult<I> requestDetails, MutableDirectBuffer egressBuffer, int length, long excludeSessionId);
