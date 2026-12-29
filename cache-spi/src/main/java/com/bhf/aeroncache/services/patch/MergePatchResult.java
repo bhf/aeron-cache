@@ -10,7 +10,7 @@ public record MergePatchResult(Kind kind, String delta) {
         DELTA,
         /** The two values were equal; no update need be sent. */
         UNCHANGED,
-        /** A delta could not be produced (unparseable or null input); emit the whole value instead. */
+        /** A delta could not be produced (unparseable or null input, or a field set to null); emit the whole value. */
         FAILED
     }
 

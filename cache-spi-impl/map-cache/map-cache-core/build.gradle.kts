@@ -10,7 +10,6 @@ dependencies {
     implementation(libs.aeron)
     implementation(libs.log4j.api)
     implementation(libs.log4j.core)
-    implementation(libs.jackson.core)
 
     implementation(project(":cache-spi"))
     implementation(project(":cache-common"))
@@ -19,6 +18,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit)
     testImplementation(libs.junit.params)
+    testImplementation(libs.jackson.core)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.mockito)
     testImplementation(libs.mockito.junit)

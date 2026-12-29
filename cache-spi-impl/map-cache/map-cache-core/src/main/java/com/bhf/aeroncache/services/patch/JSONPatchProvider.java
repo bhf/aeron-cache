@@ -4,7 +4,10 @@ import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.PatchValueResult;
+import com.bhf.aeroncache.types.ReusableBytes;
+import lombok.extern.log4j.Log4j2;
 
+@Log4j2
 public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends Reusable> implements ValuePatchProvider<I,K,V>{
 
     /**
@@ -18,15 +21,14 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
      */
     @Override
     public <V extends Reusable> boolean applyPatch(V patch, V existingValue){
-        // Read and write the value as text via the TextValue seam, so the provider works whether the
-        // value is backed by a String (ReusableString) or a byte buffer (ReusableBytes).
-        var existingText = (TextValue) existingValue;
-        return JsonMergePatch.applyMergePatchChecked(existingText.asText(), ((TextValue) patch).asText())
-                .map(mergedJson -> {
-                    existingText.fromText(mergedJson);
-                    return true;
-                })
-                .orElse(false);
+        final MergePatchEngine engine = MergePatchEngine.forThisThread();
+        load(engine, existingValue, patch);
+        if (!engine.apply()) {
+            log.warn("Failed to apply merge patch, the existing value or the patch is not valid JSON");
+            return false;
+        }
+        store(engine, existingValue);
+        return true;
     }
 
     /**
@@ -36,7 +38,8 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
      *   <li>{@code SUCCESS} - a non-empty delta, carried as the entry value.</li>
      *   <li>{@code UNKNOWN_KEY} - a first insert, so no delta; the caller should send the whole value as a
      *       baseline so a patch subscriber that joined earlier is not left stale.</li>
-     *   <li>{@code ERROR} - no valid patch could be computed (unparseable JSON); send the whole value.</li>
+     *   <li>{@code ERROR} - no valid patch could be computed (unparseable JSON, or a field set to
+     *       null, which a patch cannot express); send the whole value.</li>
      *   <li>{@code NONE} - the values were equal; send nothing.</li>
      * </ul>
      */
@@ -50,16 +53,33 @@ public class JSONPatchProvider<I extends Reusable, K extends Reusable, V extends
         }
         mergePatchOut.getEntryKey().copyFrom(key);
 
-        MergePatchResult result =
-                JsonMergePatch.computeMergePatch(((TextValue) previousValue).asText(), ((TextValue) newValue).asText());
-        switch (result.kind()) {
+        final MergePatchEngine engine = MergePatchEngine.forThisThread();
+        load(engine, previousValue, newValue);
+        switch (engine.diff()) {
             case DELTA -> {
-                ((TextValue) mergePatchOut.getEntryValue()).fromText(result.delta());
+                store(engine, mergePatchOut.getEntryValue());
                 mergePatchOut.setStatus(CacheOperationStatus.SUCCESS);
             }
             case FAILED -> mergePatchOut.setStatus(CacheOperationStatus.ERROR);
             // UNCHANGED: nothing changed, leave the out-parameter cleared (NONE), no patch update required.
             case UNCHANGED -> { }
+        }
+    }
+
+    /** Values held as bytes are read directly. Any other kind goes through its text, which allocates. */
+    private static void load(MergePatchEngine engine, Reusable first, Reusable second) {
+        if (first instanceof ReusableBytes firstBytes && second instanceof ReusableBytes secondBytes) {
+            engine.load(firstBytes, secondBytes);
+        } else {
+            engine.load(((TextValue) first).asText(), ((TextValue) second).asText());
+        }
+    }
+
+    private static void store(MergePatchEngine engine, Reusable target) {
+        if (target instanceof ReusableBytes bytes) {
+            bytes.copyFrom(engine.result());
+        } else {
+            ((TextValue) target).fromText(engine.resultAsString());
         }
     }
 }
