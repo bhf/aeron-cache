@@ -29,7 +29,7 @@ name: Snapshot Compatibility
 # jmh-results-* artifacts.
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, allocation-optimisations ]
   workflow_dispatch:
     inputs:
       versions:

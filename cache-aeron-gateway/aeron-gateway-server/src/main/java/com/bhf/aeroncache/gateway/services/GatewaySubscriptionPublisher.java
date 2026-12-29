@@ -19,6 +19,7 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.services.cache.impl.CacheResponseBytesMapObservers;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.subscription.SubscriberCounts;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.*;
@@ -26,7 +27,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 /**
  * Fan-out subscription publisher for the gateway. Many gateway client sessions share one cluster subscription per
@@ -54,6 +54,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     private final Map<ReusableBytes, List<KeyFilteredConsumer>> cacheSubscriptions;
     private final ReusableBytes sharedCacheIdProbe = new ReusableBytes();
     private final Set<String> clusterSubscriptionKeys;
+    private final SubscriberCounts subscriberCounts = new SubscriberCounts();
     private final GatewayStreamUpdate streamUpdate = new GatewayStreamUpdate();
     private final GatewayNearCacheCoordinator nearCache;
 
@@ -132,7 +133,12 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             @Override
             public void clear() {
                 clusterSubscriptionKeys.clear();
-                cacheSubscriptions.clear();
+                for (var cacheKey : new ArrayList<>(cacheSubscriptions.keySet())) {
+                    cacheSubscriptions.computeIfPresent(cacheKey, (id, subscribers) -> {
+                        subscribers.forEach(GatewaySubscriptionPublisher.this::countRemoved);
+                        return null;
+                    });
+                }
                 publishSubscriptionMetrics();
             }
 
@@ -145,24 +151,37 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
     /** Publish the subscription gauges, excluding the internal near cache session so they reflect client traffic. */
     private void publishSubscriptionMetrics() {
-        var clientSubscribers = cacheSubscriptions.values().stream()
-                .flatMap(List::stream)
-                .filter(subscriber -> !nearCache.isInternalSession(subscriber.getId()))
-                .toList();
-        var keyedCount = clientSubscribers.stream().filter(KeyFilteredConsumer::isKeyed).count();
-        var wholeCacheCount = clientSubscribers.size() - keyedCount;
-        metrics.setSubscriptions(metricsDomain, wholeCacheCount, keyedCount,
-                distinctSessions(clientSubscribers, subscriber -> true));
+        metrics.setSubscriptions(metricsDomain, subscriberCounts.wholeSubscriptions(),
+                subscriberCounts.keyedSubscriptions(), subscriberCounts.sessions());
         if (nearCache.isNearCacheEnabled()) {
-            metrics.setNearCache(metricsDomain, nearCache.warmCacheCount(),
-                    distinctSessions(clientSubscribers, subscriber -> !subscriber.isKeyed()),
-                    distinctSessions(clientSubscribers, KeyFilteredConsumer::isKeyed),
-                    distinctSessions(clientSubscribers, KeyFilteredConsumer::generatesPatch));
+            metrics.setNearCache(metricsDomain, nearCache.warmCacheCount(), subscriberCounts.wholeSessions(),
+                    subscriberCounts.keyedSessions(), subscriberCounts.patchSessions());
         }
     }
 
-    private static long distinctSessions(List<KeyFilteredConsumer> subscribers, Predicate<KeyFilteredConsumer> filter) {
-        return subscribers.stream().filter(filter).map(KeyFilteredConsumer::getId).distinct().count();
+    /** Count an added subscriber, unless it is the near cache's own. Runs atomically with the add. */
+    private void countAdded(KeyFilteredConsumer subscriber) {
+        if (!nearCache.isInternalSession(subscriber.getId())) {
+            subscriberCounts.add(subscriber.getId(), subscriber.isKeyed(), subscriber.generatesPatch());
+        }
+    }
+
+    /** Discount a removed subscriber, unless it is the near cache's own. Runs atomically with the removal. */
+    private void countRemoved(KeyFilteredConsumer subscriber) {
+        if (!nearCache.isInternalSession(subscriber.getId())) {
+            subscriberCounts.remove(subscriber.getId(), subscriber.isKeyed(), subscriber.generatesPatch());
+        }
+    }
+
+    /** Remove a session's subscribers from a cache's list. */
+    private boolean removeSessionFrom(List<KeyFilteredConsumer> subscribers, String sessionId) {
+        return subscribers.removeIf(subscriber -> {
+            if (!subscriber.getId().equals(sessionId)) {
+                return false;
+            }
+            countRemoved(subscriber);
+            return true;
+        });
     }
 
     private static String clusterSubscriptionKey(String cacheId, String key, SubscriptionMode mode) {
@@ -350,6 +369,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                 var current = (subscribers == null) ? newSubscriberList() : subscribers;
                 onRegistered.accept(cacheId, keys);
                 current.add(subscriber);
+                countAdded(subscriber);
                 return current;
             });
         });
@@ -486,7 +506,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     private boolean removeSubscriber(String requestId, String sessionId, String cacheId) {
         var removed = new boolean[1];
         cacheSubscriptions.computeIfPresent(cacheIdProbe(cacheId), (id, subscribers) -> {
-            if (!subscribers.removeIf(subscriber -> subscriber.getId().equals(sessionId))) {
+            if (!removeSessionFrom(subscribers, sessionId)) {
                 return subscribers;
             }
             removed[0] = true;

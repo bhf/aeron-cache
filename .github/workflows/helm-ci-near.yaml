@@ -27,7 +27,7 @@ on:
       - 'k8s/helm/**'
       - '.github/workflows/helm-ci-near.yaml'
   pull_request:
-    branches: [ main ]
+    branches: [ main, allocation-optimisations ]
     paths:
       - 'cache-near/**'
       - 'cache-client/**'

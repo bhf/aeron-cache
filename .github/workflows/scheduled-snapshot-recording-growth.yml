@@ -25,7 +25,7 @@ on:
         required: false
         default: '2'
   pull_request:
-    branches: [ main ]
+    branches: [ main, allocation-optimisations ]
     # Heavyweight Testcontainers soak - only run when the scheduler, the check, or something they depend
     # on changes.
     paths:

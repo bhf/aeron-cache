@@ -9,6 +9,7 @@ import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.ws.application.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.ws.application.WebsocketApplication;
 import io.jooby.Context;
+import io.jooby.Server;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
 import io.jooby.WebSocketConfigurer;
@@ -204,7 +205,12 @@ public abstract class AbstractWsRouteHandlers {
     }
 
     private void onWsError(WebSocket ws, Throwable cause) {
-        log.warn("Got websocket error on sessionId {}", sessionId(ws), cause);
+        if (Server.connectionLost(cause)) {
+            // An ordinary disconnect, so not worth a stack trace.
+            log.info("Websocket connection lost on sessionId: {}: {}", sessionId(ws), cause.toString());
+        } else {
+            log.warn("Got websocket error on sessionId {}", sessionId(ws), cause);
+        }
         final var cluster = WebsocketApplication.getCache();
         final var requestId = getRequestId(ws.getContext());
         final var sessionId = sessionId(ws);
