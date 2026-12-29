@@ -37,7 +37,8 @@ public class EphemeralCacheServiceAgent implements Agent {
     private final EphemeralSessionRegistry registry;
 
     private final ManyToOneConcurrentArrayQueue<Image> unavailableImages = new ManyToOneConcurrentArrayQueue<>(1024);
-    private final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
+    // Holds a reassembly buffer per session that has sent a fragmented request, freed on teardown. Visible for testing.
+    final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
 
     private Subscription subscription;
     private long msgCount = 0;
@@ -116,6 +117,8 @@ public class EphemeralCacheServiceAgent implements Agent {
             service.onSessionClose(session, System.currentTimeMillis(), CloseReason.CLIENT_ACTION);
         }
         registry.remove(correlationId);
+        // Keyed by the Aeron session id, unlike the correlation id keyed registry.
+        fragmentAssembler.freeSessionBuffer(image.sessionId());
     }
 
     @Override
