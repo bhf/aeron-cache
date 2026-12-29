@@ -2,6 +2,7 @@ package com.bhf.aeroncache.gateway.codec;
 
 import java.util.ArrayList;
 import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
@@ -93,7 +94,7 @@ class GatewayResponseWriterTest {
         items.put("k2", "v2");
 
         // Act
-        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", nearEntries(items), true, 0xABCDL);
+        writer.writeEntries(publication, bytes("corr-1"), CacheOperationStatus.SUCCESS, bytes("cacheA"), nearEntries(items), true, 0xABCDL);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -128,7 +129,7 @@ class GatewayResponseWriterTest {
         // (no items in the terminal batch)
 
         // Act
-        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", nearEntries(Map.of()), true, 0L);
+        writer.writeEntries(publication, bytes("corr-2"), CacheOperationStatus.SUCCESS, bytes("cacheB"), nearEntries(Map.of()), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -149,7 +150,7 @@ class GatewayResponseWriterTest {
         Map<String, String> items = Map.of("only", "one");
 
         // Act
-        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", nearEntries(items), false, 0L);
+        writer.writeEntries(publication, bytes("corr-3"), CacheOperationStatus.SUCCESS, bytes("cacheC"), nearEntries(items), false, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -168,7 +169,7 @@ class GatewayResponseWriterTest {
         items.put("nullVal", null);
 
         // Act
-        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", nearEntries(items), true, 0L);
+        writer.writeEntries(publication, bytes("corr-4"), CacheOperationStatus.SUCCESS, bytes("cacheD"), nearEntries(items), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -191,9 +192,9 @@ class GatewayResponseWriterTest {
         Map<String, String> finalBatch = Map.of("b", "2");
 
         // Act
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(firstBatch), false, 0L);
+        writer.writeEntries(publication, bytes("corr-5"), CacheOperationStatus.SUCCESS, bytes("cacheE"), nearEntries(firstBatch), false, 0L);
         BooleanType firstEndOfBatch = decodeEndOfBatch(lastFrame());
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(finalBatch), true, 0L);
+        writer.writeEntries(publication, bytes("corr-5"), CacheOperationStatus.SUCCESS, bytes("cacheE"), nearEntries(finalBatch), true, 0L);
         BooleanType finalEndOfBatch = decodeEndOfBatch(lastFrame());
 
         // Assert
@@ -218,7 +219,7 @@ class GatewayResponseWriterTest {
                 new StatEntry("cacheB", 5L, 0L, 0L, 5L));
 
         // Act
-        writer.writeStats(publication, "corr-stats", CacheOperationStatus.SUCCESS, stats, true);
+        writer.writeStats(publication, requestId("corr-stats"), CacheOperationStatus.SUCCESS, stats, true);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -331,7 +332,7 @@ class GatewayResponseWriterTest {
     @DisplayName("Should encode a hash response that round-trips through the decoder")
     void shouldEncodeHashResponseThatRoundTrips() {
         // Act
-        writer.writeHash(publication, "corr-hash", CacheOperationStatus.SUCCESS, "cacheH", 0xDEADBEEFL);
+        writer.writeHash(publication, bytes("corr-hash"), CacheOperationStatus.SUCCESS, bytes("cacheH"), 0xDEADBEEFL);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -351,7 +352,7 @@ class GatewayResponseWriterTest {
     @DisplayName("Should encode a hash response carrying an UNKNOWN_CACHE status")
     void shouldEncodeUnknownCacheHashResponse() {
         // Act
-        writer.writeHash(publication, "corr-hash-2", CacheOperationStatus.UNKNOWN_CACHE, "missing", 0L);
+        writer.writeHash(publication, bytes("corr-hash-2"), CacheOperationStatus.UNKNOWN_CACHE, bytes("missing"), 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -434,12 +435,12 @@ class GatewayResponseWriterTest {
         var counter = new ReusableLong();
         counter.set(-12L);
         var operations = List.of(
-                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, "op-1", ReusableBytes.build("cl\u00e9"), ReusableBytes.build("k1"), counter),
-                new BulkOpResultEntry(CacheOperationStatus.UNKNOWN_KEY, "op-2", "cacheB", "k2", null),
-                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, "op-3", ReusableString.build("cacheC"), ReusableBytes.build(""), 7L));
+                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, requestId("op-1"), ReusableBytes.build("cl\u00e9"), ReusableBytes.build("k1"), counter),
+                new BulkOpResultEntry(CacheOperationStatus.UNKNOWN_KEY, requestId("op-2"), "cacheB", "k2", null),
+                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, requestId("op-3"), ReusableString.build("cacheC"), ReusableBytes.build(""), 7L));
 
         // Act
-        writer.writeBulkResponse(publication, "corr-bulk", operations, true);
+        writer.writeBulkResponse(publication, requestId("corr-bulk"), operations, true);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -454,7 +455,7 @@ class GatewayResponseWriterTest {
         assertEquals("corr-bulk", bulk.correlationId());
 
         // Act
-        writer.writeTimers(publication, "corr-timers", CacheOperationStatus.SUCCESS, List.of(
+        writer.writeTimers(publication, requestId("corr-timers"), CacheOperationStatus.SUCCESS, List.of(
                 new TimerEntry("COUNTER", ReusableBytes.build("cacheA"), ReusableBytes.build("k1"), 5L),
                 new TimerEntry("CACHE", "cacheB", "k2", 6L)), true);
 
@@ -478,5 +479,15 @@ class GatewayResponseWriterTest {
         var entries = new NearEntries();
         entries.copyFrom(cache);
         return entries;
+    }
+
+    private static RequestId requestId(String id) {
+        var requestId = new RequestId();
+        requestId.setRequestId(id);
+        return requestId;
+    }
+
+    private static DirectBuffer bytes(String text) {
+        return new UnsafeBuffer(text.getBytes(StandardCharsets.UTF_8));
     }
 }

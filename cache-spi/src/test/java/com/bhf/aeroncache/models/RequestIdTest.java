@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.models;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.DisplayName;
@@ -54,5 +56,21 @@ class RequestIdTest {
 
     private static String text(DirectBuffer bytes) {
         return bytes.getStringWithoutLengthUtf8(0, bytes.capacity());
+    }
+
+    @Test
+    @DisplayName("Should keep the bytes of an id set as a String, and still give the String back")
+    void shouldKeepEncodedBytes() {
+        var requestId = new RequestId();
+        requestId.setRequestId("id-é★");
+        assertFalse(requestId.isByteBacked());
+        requestId.asBytes();
+
+        assertTrue(requestId.isByteBacked());
+        assertEquals("id-é★", requestId.getRequestId());
+        var copy = new RequestId();
+        copy.copyFrom(requestId);
+        assertEquals("id-é★", copy.getRequestId());
+        assertEquals("id-é★", text(copy.asBytes()));
     }
 }

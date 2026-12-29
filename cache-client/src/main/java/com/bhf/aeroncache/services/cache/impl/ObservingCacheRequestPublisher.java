@@ -223,6 +223,41 @@ public class ObservingCacheRequestPublisher<I extends Reusable, K extends Reusab
 
     // Full zero-copy overloads: requestId is a DirectBuffer view too. Only valid against a byte-keyed observer store.
 
+    public void sendCreateCache(DirectBuffer requestId, DirectBuffer cacheId, Consumer<CreateCacheResult<I>> c) {
+        cacheResponseObservers.sendCreateCache(requestId, c);
+        rbPublisher.sendCreateCache(requestId, cacheId);
+    }
+
+    public void clearCache(DirectBuffer requestId, DirectBuffer cacheId, Consumer<ClearCacheResult<I>> c) {
+        cacheResponseObservers.clearCache(requestId, c);
+        rbPublisher.clearCache(requestId, cacheId);
+    }
+
+    public void deleteCache(DirectBuffer requestId, DirectBuffer cacheId, Consumer<DeleteCacheResult<I>> c) {
+        cacheResponseObservers.deleteCache(requestId, c);
+        rbPublisher.deleteCache(requestId, cacheId);
+    }
+
+    public void cancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, Consumer<CancelItemRemovalResult<I, K>> c) {
+        cacheResponseObservers.cancelItemRemoval(requestId, c);
+        rbPublisher.cancelItemRemoval(requestId, cacheId, key);
+    }
+
+    public void getAllCacheStats(DirectBuffer requestId, Consumer<CacheStatsResult<I>> c) {
+        cacheResponseObservers.getAllCacheStats(requestId, c);
+        rbPublisher.getAllCacheStats(requestId);
+    }
+
+    public void getAllTimers(DirectBuffer requestId, Consumer<AllTimersResult<I, K>> c) {
+        cacheResponseObservers.getAllTimers(requestId, c);
+        rbPublisher.getAllTimers(requestId);
+    }
+
+    public void sendBulkOperationsRequest(DirectBuffer requestId, BulkOpsRequest request, Consumer<BulkCacheOpsResult<I, K, V>> c) {
+        cacheResponseObservers.sendBulkOperationsRequest(requestId, c);
+        rbPublisher.sendBulkOperationsRequest(requestId, request);
+    }
+
     public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, Consumer<AddCacheEntryResult<I, K>> c) {
         cacheResponseObservers.addCacheEntry(requestId, c);
         rbPublisher.addCacheEntry(requestId, cacheId, key, value, ttl);

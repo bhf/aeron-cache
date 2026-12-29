@@ -38,6 +38,12 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     private final Map<ReusableBytes, Registration> incrementCounterByteObservers;
     private final Map<ReusableBytes, Registration> decrementCounterByteObservers;
     private final Map<ReusableBytes, Registration> setCounterByteObservers;
+    private final Map<ReusableBytes, Registration> createCacheByteObservers;
+    private final Map<ReusableBytes, Registration> clearCacheByteObservers;
+    private final Map<ReusableBytes, Registration> deleteCacheByteObservers;
+    private final Map<ReusableBytes, Registration> itemRemovalCancelledByteObservers;
+    private final Map<ReusableBytes, Registration> allCacheStatsByteObservers;
+    private final Map<ReusableBytes, Registration> allTimersByteObservers;
 
     private final boolean concurrent;
     private final ReusableBytes sharedProbe = new ReusableBytes();
@@ -57,6 +63,12 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
         incrementCounterByteObservers = newMap(concurrent);
         decrementCounterByteObservers = newMap(concurrent);
         setCounterByteObservers = newMap(concurrent);
+        createCacheByteObservers = newMap(concurrent);
+        clearCacheByteObservers = newMap(concurrent);
+        deleteCacheByteObservers = newMap(concurrent);
+        itemRemovalCancelledByteObservers = newMap(concurrent);
+        allCacheStatsByteObservers = newMap(concurrent);
+        allTimersByteObservers = newMap(concurrent);
     }
 
     private static Map<ReusableBytes, Registration> newMap(boolean concurrent) {
@@ -141,6 +153,36 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     }
 
     @Override
+    public void sendCreateCache(String requestId, BI cacheId, Consumer<CreateCacheResult<I>> c) {
+        register(createCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void clearCache(String requestId, BI cacheId, Consumer<ClearCacheResult<I>> c) {
+        register(clearCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void deleteCache(String requestId, BI cacheId, Consumer<DeleteCacheResult<I>> c) {
+        register(deleteCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void cancelItemRemoval(String requestId, BI cacheId, BK key, Consumer<CancelItemRemovalResult<I, K>> c) {
+        register(itemRemovalCancelledByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getAllCacheStats(String requestId, Consumer<CacheStatsResult<I>> c) {
+        register(allCacheStatsByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getAllTimers(String requestId, Consumer<AllTimersResult<I, K>> c) {
+        register(allTimersByteObservers, requestId, c);
+    }
+
+    @Override
     public void getCacheEntry(String requestId, BI cacheId, BK key, Consumer<GetCacheEntryResult<I, K, V>> c) {
         register(getCacheEntryByteObservers, requestId, c);
     }
@@ -191,6 +233,41 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     }
 
     @Override
+    public void sendCreateCache(DirectBuffer requestId, Consumer<CreateCacheResult<I>> c) {
+        registerView(createCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void clearCache(DirectBuffer requestId, Consumer<ClearCacheResult<I>> c) {
+        registerView(clearCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void deleteCache(DirectBuffer requestId, Consumer<DeleteCacheResult<I>> c) {
+        registerView(deleteCacheByteObservers, requestId, c);
+    }
+
+    @Override
+    public void cancelItemRemoval(DirectBuffer requestId, Consumer<CancelItemRemovalResult<I, K>> c) {
+        registerView(itemRemovalCancelledByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getAllCacheStats(DirectBuffer requestId, Consumer<CacheStatsResult<I>> c) {
+        registerView(allCacheStatsByteObservers, requestId, c);
+    }
+
+    @Override
+    public void getAllTimers(DirectBuffer requestId, Consumer<AllTimersResult<I, K>> c) {
+        registerView(allTimersByteObservers, requestId, c);
+    }
+
+    @Override
+    public void sendBulkOperationsRequest(DirectBuffer requestId, Consumer<BulkCacheOpsResult<I, K, V>> c) {
+        registerView(bulkOpsByteObservers, requestId, c);
+    }
+
+    @Override
     public void getCacheEntry(DirectBuffer requestId, Consumer<GetCacheEntryResult<I, K, V>> c) {
         registerView(getCacheEntryByteObservers, requestId, c);
     }
@@ -233,6 +310,36 @@ public class CacheResponseBytesMapObservers<I extends Reusable, K extends Reusab
     @Override
     public void setCounter(DirectBuffer requestId, Consumer<SetCounterResult<I, K>> c) {
         registerView(setCounterByteObservers, requestId, c);
+    }
+
+    @Override
+    public void handleCacheCreated(CreateCacheResult<I> result) {
+        resolve(createCacheByteObservers, result.requestId(), result, true, createCacheConsumer);
+    }
+
+    @Override
+    public void handleCacheCleared(ClearCacheResult<I> result) {
+        resolve(clearCacheByteObservers, result.requestId(), result, true, clearCacheConsumer);
+    }
+
+    @Override
+    public void handleCacheDeleted(DeleteCacheResult<I> result) {
+        resolve(deleteCacheByteObservers, result.requestId(), result, true, deleteCacheConsumer);
+    }
+
+    @Override
+    public void handleItemRemovalCancelled(CancelItemRemovalResult<I, K> result) {
+        resolve(itemRemovalCancelledByteObservers, result.requestId(), result, true, itemRemovalCancelledConsumer);
+    }
+
+    @Override
+    public void handleAllCacheStats(CacheStatsResult<I> result) {
+        resolve(allCacheStatsByteObservers, result.requestId(), result, true, null);
+    }
+
+    @Override
+    public void handleAllTimers(AllTimersResult<I, K> result) {
+        resolve(allTimersByteObservers, result.requestId(), result, result.isEndOfBatch(), null);
     }
 
     @Override

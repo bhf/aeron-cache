@@ -2,6 +2,7 @@ package com.bhf.aeroncache.gateway.model;
 
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.gateway.codec.GatewayResponseWriter;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 
 /**
@@ -10,12 +11,12 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
  * Mutable so response-side callers can reuse instances across batches via a {@link FlyweightList}; see
  * {@link StatEntry}. Encoded onto the wire by {@link GatewayResponseWriter#writeBulkResponse}.
  * <p>
- * Its ids, keys and values are Strings or reusables, held by reference until the frame is written.
+ * Its cache id, key and value are Strings or reusables; all fields are held by reference until the frame is written.
  */
 @Flyweight
 public final class BulkOpResultEntry {
     private CacheOperationStatus status;
-    private String requestId;
+    private RequestId requestId;
     private Object cacheId;
     private Object key;
     private Object value;
@@ -23,11 +24,11 @@ public final class BulkOpResultEntry {
     public BulkOpResultEntry() {
     }
 
-    public BulkOpResultEntry(CacheOperationStatus status, String requestId, Object cacheId, Object key, Object value) {
+    public BulkOpResultEntry(CacheOperationStatus status, RequestId requestId, Object cacheId, Object key, Object value) {
         set(status, requestId, cacheId, key, value);
     }
 
-    public void set(CacheOperationStatus status, String requestId, Object cacheId, Object key, Object value) {
+    public void set(CacheOperationStatus status, RequestId requestId, Object cacheId, Object key, Object value) {
         this.status = status;
         this.requestId = requestId;
         this.cacheId = cacheId;
@@ -39,7 +40,7 @@ public final class BulkOpResultEntry {
         return status;
     }
 
-    public String requestId() {
+    public RequestId requestId() {
         return requestId;
     }
 

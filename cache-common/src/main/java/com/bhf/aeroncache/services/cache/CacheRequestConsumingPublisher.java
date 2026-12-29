@@ -85,6 +85,34 @@ public interface CacheRequestConsumingPublisher<RI extends Reusable, RK extends 
 
     // Register-by-view overloads: keyed only on a zero-copy requestId view; only a byte-keyed store overrides them.
 
+    default void sendCreateCache(DirectBuffer requestId, Consumer<CreateCacheResult<RI>> c) {
+        throw new UnsupportedOperationException("View-keyed sendCreateCache not supported by this store");
+    }
+
+    default void clearCache(DirectBuffer requestId, Consumer<ClearCacheResult<RI>> c) {
+        throw new UnsupportedOperationException("View-keyed clearCache not supported by this store");
+    }
+
+    default void deleteCache(DirectBuffer requestId, Consumer<DeleteCacheResult<RI>> c) {
+        throw new UnsupportedOperationException("View-keyed deleteCache not supported by this store");
+    }
+
+    default void cancelItemRemoval(DirectBuffer requestId, Consumer<CancelItemRemovalResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed cancelItemRemoval not supported by this store");
+    }
+
+    default void getAllCacheStats(DirectBuffer requestId, Consumer<CacheStatsResult<RI>> c) {
+        throw new UnsupportedOperationException("View-keyed getAllCacheStats not supported by this store");
+    }
+
+    default void getAllTimers(DirectBuffer requestId, Consumer<AllTimersResult<RI, RK>> c) {
+        throw new UnsupportedOperationException("View-keyed getAllTimers not supported by this store");
+    }
+
+    default void sendBulkOperationsRequest(DirectBuffer requestId, Consumer<BulkCacheOpsResult<RI, RK, RV>> c) {
+        throw new UnsupportedOperationException("View-keyed sendBulkOperationsRequest not supported by this store");
+    }
+
     default void getCacheEntry(DirectBuffer requestId, Consumer<GetCacheEntryResult<RI, RK, RV>> c) {
         throw new UnsupportedOperationException("View-keyed getCacheEntry not supported by this store");
     }

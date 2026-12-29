@@ -3,6 +3,8 @@ package com.bhf.aeroncache.codecs.response;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
+import com.bhf.aeroncache.models.results.CacheStats;
+import com.bhf.aeroncache.models.results.CacheStatsResult;
 import com.bhf.aeroncache.models.results.AllTimersResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
@@ -139,5 +141,64 @@ class ReusableBytesDecoderReuseTest {
                 onFrame.accept(frame);
             }
         };
+    }
+
+    @Test
+    @DisplayName("Should decode every stat of successive results, whichever decoder reads them")
+    void shouldDecodeStats() {
+        statsRoundTrip(new ReusableBytesCacheResponseEncoder(), new ReusableBytesCacheResponseDecoder());
+        statsRoundTrip(new ReusableBytesCountersCacheResponseEncoder(), new ReusableBytesCountersCacheResponseDecoder());
+    }
+
+    private void statsRoundTrip(CacheResponseEncoder<ReusableBytes, ReusableBytes, ?> encoder,
+                                CacheResponseDecoder<ReusableBytes, ReusableBytes, ?> decoder) {
+        var decoded = new CacheStatsResult<ReusableBytes>();
+        for (int size : new int[]{20, 3, 0, 12}) {
+            var result = new CacheStatsResult<ReusableBytes>();
+            result.setRequestId("request" + size);
+            for (int i = 0; i < size; i++) {
+                var stats = new CacheStats<>(ReusableBytes.build("c".repeat(1 + (i + size) % 9) + i));
+                stats.addedCount = size + i;
+                stats.removedCount = i;
+                stats.clearedCount = 2L * i;
+                stats.size = size;
+                result.getStats().add(stats);
+            }
+
+            encoder.encodeCacheStatsResult(result, buffer);
+            decoder.decodeAllCacheStatsResult(buffer, 0, decoded);
+
+            assertEquals(statsText(result), statsText(decoded));
+            assertEquals("request" + size, decoded.getRequestId());
+        }
+    }
+
+    private static List<String> statsText(CacheStatsResult<ReusableBytes> result) {
+        return result.getStats().stream().map(stats -> stats.getCacheId() + " " + stats.addedCount + " "
+                + stats.removedCount + " " + stats.clearedCount + " " + stats.size).toList();
+    }
+
+    @Test
+    @DisplayName("Decoded entries should behave as a map of only the current entries")
+    void decodedEntriesShouldBehaveAsAMap() {
+        var entries = new DecodedEntries<>(ReusableBytes::new);
+        for (int size : new int[]{3, 1}) {
+            entries.clear();
+            var expected = new HashMap<ReusableBytes, ReusableBytes>();
+            for (int i = 0; i < size; i++) {
+                var entry = entries.next();
+                entry.getKey().copyFromUtf8("k" + i);
+                entry.getValue().copyFromUtf8("v" + i + size);
+                expected.put(ReusableBytes.build("k" + i), ReusableBytes.build("v" + i + size));
+            }
+
+            assertEquals(size, entries.size());
+            assertEquals(expected, entries);
+            assertEquals(expected.get(ReusableBytes.build("k0")), entries.get(ReusableBytes.build("k0")));
+            assertEquals(size == 3, entries.containsKey(ReusableBytes.build("k2")));
+            var visited = new HashMap<ReusableBytes, ReusableBytes>();
+            entries.forEach(visited::put);
+            assertEquals(expected, visited);
+        }
     }
 }

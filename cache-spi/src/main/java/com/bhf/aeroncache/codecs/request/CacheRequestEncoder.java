@@ -92,6 +92,34 @@ public interface CacheRequestEncoder<I, K, V> {
         throw new UnsupportedOperationException("Zero-copy requestId getCacheHash not supported by this encoder");
     }
 
+    default int encodeCreateCacheRequest(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId createCache not supported by this encoder");
+    }
+
+    default int encodeClearCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId clearCache not supported by this encoder");
+    }
+
+    default int encodeDeleteCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId deleteCache not supported by this encoder");
+    }
+
+    default int encodeCancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId cancelItemRemoval not supported by this encoder");
+    }
+
+    default int encodeGetAllCacheStats(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId getAllCacheStats not supported by this encoder");
+    }
+
+    default int encodeGetAllTimers(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId getAllTimers not supported by this encoder");
+    }
+
+    default int encodeBulkOperations(DirectBuffer requestId, BulkOpsRequest request, MutableDirectBuffer msgBuffer) {
+        throw new UnsupportedOperationException("Zero-copy requestId bulkOperations not supported by this encoder");
+    }
+
     /**
      * Encode a whole-cache subscription request in {@link SubscriptionMode#FULL} mode. Delegates to the
      * key/mode aware overload with {@code null} keys (whole-cache) and {@link SubscriptionMode#FULL} modes.

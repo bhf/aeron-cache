@@ -163,6 +163,53 @@ public class RegularStringCountersCacheRequestEncoder implements CountersCacheRe
     // Full zero-copy overloads: the requestId travels as a DirectBuffer view too, in the same var-data call order.
 
     @Override
+    public int encodeCreateCacheRequest(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        createCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return createCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeClearCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        clearCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return clearCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeDeleteCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        deleteCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return deleteCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        cancelItemRemovalEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putCounterId(key, 0, key.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return cancelItemRemovalEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetAllCacheStats(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        getCacheStatsEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getCacheStatsEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetAllTimers(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        getAllTimersEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getAllTimersEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeAddCounterEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer counterId, long initialValue, long ttl, MutableDirectBuffer msgBuffer) {
         addCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
                 .initialValue(initialValue)

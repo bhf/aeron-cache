@@ -37,7 +37,10 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
     // One each, as a result of either kind may still be in use when the other is decoded.
     private final DecodedEntries<ReusableBytes> allEntries = new DecodedEntries<>(ReusableBytes::new);
     private final DecodedEntries<ReusableBytes> subscriptionEntries = new DecodedEntries<>(ReusableBytes::new);
-    private final DecodedTimers decodedTimers = new DecodedTimers();
+    private final DecodedItems<TimerDetails<ReusableBytes, ReusableBytes>> decodedTimers =
+            new DecodedItems<>(() -> new TimerDetails<>(new ReusableBytes(), new ReusableBytes()));
+    private final DecodedItems<CacheStats<ReusableBytes>> decodedStats =
+            new DecodedItems<>(() -> new CacheStats<>(new ReusableBytes()));
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
     private final UnsafeBuffer requestIdView = new UnsafeBuffer();
@@ -51,11 +54,11 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         cacheCreatedDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var status = getOperationStatus(cacheCreatedDecoder.status());
         cacheCreatedDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheCreatedDecoder.requestId();
+        cacheCreatedDecoder.wrapRequestId(requestIdView);
 
         createCacheResult.clear();
         createCacheResult.getCacheId().copyFrom(cacheIdView);
-        createCacheResult.setRequestId(requestId);
+        createCacheResult.requestId().wrapRequestId(requestIdView);
         createCacheResult.setStatus(status);
     }
 
@@ -106,14 +109,14 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         getCacheEntriesResult.setEndOfBatch(eob == BooleanType.T);
         getCacheEntriesResult.setHash(hash);
 
-        allEntries.reset();
+        allEntries.clear();
+        getCacheEntriesResult.setValues(allEntries);
         for (AllCacheEntriesResultDecoder.ItemsDecoder item : allCacheEntriesResultDecoder.items()) {
             item.wrapKey(keyView);
             item.wrapValue(valueView);
-            allEntries.next();
-            allEntries.key().copyFrom(keyView);
-            allEntries.value().copyFrom(valueView);
-            getCacheEntriesResult.getValues().put(allEntries.key(), allEntries.value());
+            var decoded = allEntries.next();
+            decoded.getKey().copyFrom(keyView);
+            decoded.getValue().copyFrom(valueView);
         }
 
         allCacheEntriesResultDecoder.wrapRequestId(requestIdView);
@@ -211,12 +214,12 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var status = getOperationStatus(itemRemovalCancelledDecoder.status());
         itemRemovalCancelledDecoder.wrapCacheId(cacheIdView);
         itemRemovalCancelledDecoder.wrapKey(keyView);
-        var requestId = itemRemovalCancelledDecoder.requestId();
+        itemRemovalCancelledDecoder.wrapRequestId(requestIdView);
 
         cancelItemRemovalResult.clear();
         cancelItemRemovalResult.getKey().copyFrom(keyView);
         cancelItemRemovalResult.getCacheId().copyFrom(cacheIdView);
-        cancelItemRemovalResult.setRequestId(requestId);
+        cancelItemRemovalResult.requestId().wrapRequestId(requestIdView);
         cancelItemRemovalResult.setCancelled(status == CacheOperationStatus.SUCCESS);
         cancelItemRemovalResult.setStatus(status);
     }
@@ -227,11 +230,11 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
 
         var status = getOperationStatus(cacheClearedDecoder.status());
         cacheClearedDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheClearedDecoder.requestId();
+        cacheClearedDecoder.wrapRequestId(requestIdView);
 
         clearCacheResult.clear();
         clearCacheResult.getCacheId().copyFrom(cacheIdView);
-        clearCacheResult.setRequestId(requestId);
+        clearCacheResult.requestId().wrapRequestId(requestIdView);
         clearCacheResult.setStatus(status);
     }
 
@@ -241,11 +244,11 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
 
         var status = getOperationStatus(cacheDeletedDecoder.status());
         cacheDeletedDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheDeletedDecoder.requestId();
+        cacheDeletedDecoder.wrapRequestId(requestIdView);
 
         deleteCacheResult.clear();
         deleteCacheResult.getCacheId().copyFrom(cacheIdView);
-        deleteCacheResult.setRequestId(requestId);
+        deleteCacheResult.requestId().wrapRequestId(requestIdView);
         deleteCacheResult.setStatus(status);
     }
 
@@ -254,6 +257,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         allCacheStatsResultDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var status = getOperationStatus(allCacheStatsResultDecoder.status());
         cacheStatsResult.clear();
+        decodedStats.reset();
         cacheStatsResult.setOperationStatus(status);
 
         for (AllCacheStatsResultDecoder.StatsDecoder item : allCacheStatsResultDecoder.stats()) {
@@ -262,9 +266,8 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             var cleared = item.cleared();
             var size = item.size();
             item.wrapCacheId(cacheIdView);
-            var id = new ReusableBytes();
-            id.copyFrom(cacheIdView);
-            var stats = new CacheStats<>(id);
+            var stats = decodedStats.next();
+            stats.getCacheId().copyFrom(cacheIdView);
             stats.addedCount = added;
             stats.removedCount = removed;
             stats.clearedCount = cleared;
@@ -272,8 +275,8 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             cacheStatsResult.getStats().add(stats);
         }
 
-        var requestId = allCacheStatsResultDecoder.requestId();
-        cacheStatsResult.setRequestId(requestId);
+        allCacheStatsResultDecoder.wrapRequestId(requestIdView);
+        cacheStatsResult.requestId().wrapRequestId(requestIdView);
     }
 
     @Override
@@ -299,8 +302,8 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             allTimersResult.getTimers().add(timerDetails);
         }
 
-        var requestId = allTimersResultDecoder.requestId();
-        allTimersResult.setRequestId(requestId);
+        allTimersResultDecoder.wrapRequestId(requestIdView);
+        allTimersResult.requestId().wrapRequestId(requestIdView);
     }
 
     private static com.bhf.aeroncache.models.results.TimerType getTimerType(com.bhf.aeroncache.messages.TimerType timerType) {
@@ -314,33 +317,29 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
 
         cacheSubscriptionResult.clear();
 
-        if(cacheSubscriptionResult.getEntries()!=null) {
-            cacheSubscriptionResult.getEntries().clear();
-        }
-
         cacheSubscriptionResponseDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
 
         var status = getOperationStatus(cacheSubscriptionResponseDecoder.status());
         var isEob = cacheSubscriptionResponseDecoder.isEob() == BooleanType.T;
         cacheSubscriptionResult.setEob(isEob);
 
-        subscriptionEntries.reset();
+        subscriptionEntries.clear();
+        cacheSubscriptionResult.setEntries(subscriptionEntries);
         for (var item : cacheSubscriptionResponseDecoder.items()) {
             item.wrapKey(keyView);
             item.wrapValue(valueView);
             item.wrapCacheId(cacheIdView);
-            subscriptionEntries.next();
-            subscriptionEntries.key().copyFrom(keyView);
-            subscriptionEntries.value().copyFrom(valueView);
-            cacheSubscriptionResult.getEntries().put(subscriptionEntries.key(), subscriptionEntries.value());
+            var decoded = subscriptionEntries.next();
+            decoded.getKey().copyFrom(keyView);
+            decoded.getValue().copyFrom(valueView);
         }
 
         cacheSubscriptionResponseDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheSubscriptionResponseDecoder.requestId();
+        cacheSubscriptionResponseDecoder.wrapRequestId(requestIdView);
 
         cacheSubscriptionResult.getCacheId().copyFrom(cacheIdView);
         cacheSubscriptionResult.setStatus(status);
-        cacheSubscriptionResult.setRequestId(requestId);
+        cacheSubscriptionResult.requestId().wrapRequestId(requestIdView);
     }
 
     @Override
@@ -349,12 +348,12 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
 
         var status = getOperationStatus(cacheUnsubscribeResponseDecoder.status());
         cacheUnsubscribeResponseDecoder.wrapCacheId(cacheIdView);
-        var requestId = cacheUnsubscribeResponseDecoder.requestId();
+        cacheUnsubscribeResponseDecoder.wrapRequestId(requestIdView);
 
         cacheUnsubscribeResult.clear();
         cacheUnsubscribeResult.getCacheId().copyFrom(cacheIdView);
         cacheUnsubscribeResult.setStatus(status);
-        cacheUnsubscribeResult.setRequestId(requestId);
+        cacheUnsubscribeResult.requestId().wrapRequestId(requestIdView);
     }
 
     @Override

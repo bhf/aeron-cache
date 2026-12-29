@@ -19,6 +19,8 @@ public class GatewayStreamUpdate {
     private Reusable<?> key;
     private Object value;
     private final RequestId requestId = new RequestId();
+    /** The String the requestId was set from, so a snapshot's many updates encode theirs once. Null if set from bytes. */
+    private String requestIdText;
 
     /** Populate from a result flyweight: the requestId's bytes are copied in so the source may be reused; cacheId/key held by reference. */
     public void set(Reusable<?> cacheId, CacheUpdateEvent.EventType eventType, Reusable<?> key, Object value, RequestId requestId) {
@@ -26,6 +28,7 @@ public class GatewayStreamUpdate {
         this.eventType = eventType;
         this.key = key;
         this.value = value;
+        this.requestIdText = null;
         if (requestId == null) {
             this.requestId.setRequestId("");
         } else {
@@ -38,7 +41,10 @@ public class GatewayStreamUpdate {
         this.eventType = eventType;
         this.key = key;
         this.value = value;
-        this.requestId.setRequestId(requestId);
+        if (requestId == null || !requestId.equals(requestIdText)) {
+            this.requestId.setRequestId(requestId);
+            this.requestIdText = requestId;
+        }
     }
 
     public Reusable<?> cacheId() {

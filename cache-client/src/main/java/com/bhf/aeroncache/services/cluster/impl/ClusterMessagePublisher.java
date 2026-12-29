@@ -209,6 +209,48 @@ public class ClusterMessagePublisher<BI, BK, BV> implements CacheRequestPublishe
     // Full zero-copy overloads: requestId is a DirectBuffer view too, written straight to the encoder.
 
     @Override
+    public void sendCreateCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeCreateCacheRequest(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void clearCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeClearCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void deleteCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        var length = cacheRequestEncoder.encodeDeleteCache(requestId, cacheId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void cancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        var length = cacheRequestEncoder.encodeCancelItemRemoval(requestId, cacheId, key, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void getAllCacheStats(DirectBuffer requestId) {
+        var length = cacheRequestEncoder.encodeGetAllCacheStats(requestId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void getAllTimers(DirectBuffer requestId) {
+        var length = cacheRequestEncoder.encodeGetAllTimers(requestId, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
+    public void sendBulkOperationsRequest(DirectBuffer requestId, BulkOpsRequest request) {
+        var length = cacheRequestEncoder.encodeBulkOperations(requestId, request, msgBuffer);
+        publishToCache(msgBuffer, 0, length);
+    }
+
+    @Override
     public void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
         var length = cacheRequestEncoder.encodeAddCacheEntry(requestId, cacheId, key, value, ttl, msgBuffer);
         publishToCache(msgBuffer, 0, length);

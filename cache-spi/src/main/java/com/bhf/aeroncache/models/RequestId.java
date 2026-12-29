@@ -89,22 +89,23 @@ public class RequestId implements Reusable<RequestId> {
     }
 
     /**
-     * The id as UTF-8 bytes, with the buffer's capacity as its length. Allocates if the id was set as a String.
+     * The id as UTF-8 bytes, with the buffer's capacity as its length. If the id was set as a String it is encoded
+     * on the first call only.
      * The buffer is reused, so it is only valid until this id next changes.
      */
     public DirectBuffer asBytes() {
-        int size = length;
         if (!byteBacked) {
             final byte[] utf8 = requestId.getBytes(StandardCharsets.UTF_8);
-            size = utf8.length;
-            if (size > 0) {
+            if (utf8.length > 0) {
                 ownedBuffer.putBytes(0, utf8);
             }
+            length = utf8.length;
+            byteBacked = true;
         }
         if (bytesView == null) {
             bytesView = new UnsafeBuffer(0, 0);
         }
-        bytesView.wrap(ownedBuffer, 0, size);
+        bytesView.wrap(ownedBuffer, 0, length);
         return bytesView;
     }
 

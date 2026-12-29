@@ -135,6 +135,34 @@ public interface CacheRequestPublisher<BI,BK,BV> {
 
     // Full zero-copy overloads: requestId is a DirectBuffer view too (straight to putRequestId, no String).
 
+    default void sendCreateCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy requestId sendCreateCache not supported by this publisher");
+    }
+
+    default void clearCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy requestId clearCache not supported by this publisher");
+    }
+
+    default void deleteCache(DirectBuffer requestId, DirectBuffer cacheId) {
+        throw new UnsupportedOperationException("Zero-copy requestId deleteCache not supported by this publisher");
+    }
+
+    default void cancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key) {
+        throw new UnsupportedOperationException("Zero-copy requestId cancelItemRemoval not supported by this publisher");
+    }
+
+    default void getAllCacheStats(DirectBuffer requestId) {
+        throw new UnsupportedOperationException("Zero-copy requestId getAllCacheStats not supported by this publisher");
+    }
+
+    default void getAllTimers(DirectBuffer requestId) {
+        throw new UnsupportedOperationException("Zero-copy requestId getAllTimers not supported by this publisher");
+    }
+
+    default void sendBulkOperationsRequest(DirectBuffer requestId, BulkOpsRequest request) {
+        throw new UnsupportedOperationException("Zero-copy requestId sendBulkOperationsRequest not supported by this publisher");
+    }
+
     default void addCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl) {
         throw new UnsupportedOperationException("Zero-copy requestId addCacheEntry not supported by this publisher");
     }

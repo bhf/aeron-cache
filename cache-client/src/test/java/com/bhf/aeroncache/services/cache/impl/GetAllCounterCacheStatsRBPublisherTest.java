@@ -15,7 +15,7 @@ class GetAllCounterCacheStatsRBPublisherTest extends AbstractRBPublisherOperatio
 
     @Override
     void invokeWithNullRequestId() {
-        sut.getAllCacheStats(null);
+        sut.getAllCacheStats((String) null);
     }
 
     @Override

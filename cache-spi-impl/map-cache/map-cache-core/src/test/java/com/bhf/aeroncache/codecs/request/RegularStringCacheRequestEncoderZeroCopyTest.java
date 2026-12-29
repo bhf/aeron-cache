@@ -101,4 +101,21 @@ class RegularStringCacheRequestEncoderZeroCopyTest {
         int b = encoder.encodeAddCacheEntry(REQUEST_ID, view(CACHE_ID), view(KEY), view(""), TTL, viewBuffer);
         assertParity(a, b);
     }
+
+    @Test
+    @DisplayName("cache lifecycle, cancel and admin requests with the request id as bytes too")
+    void requestIdViews() {
+        assertParity(encoder.encodeCreateCacheRequest(REQUEST_ID, CACHE_ID, stringBuffer),
+                encoder.encodeCreateCacheRequest(view(REQUEST_ID), view(CACHE_ID), viewBuffer));
+        assertParity(encoder.encodeClearCache(REQUEST_ID, CACHE_ID, stringBuffer),
+                encoder.encodeClearCache(view(REQUEST_ID), view(CACHE_ID), viewBuffer));
+        assertParity(encoder.encodeDeleteCache(REQUEST_ID, CACHE_ID, stringBuffer),
+                encoder.encodeDeleteCache(view(REQUEST_ID), view(CACHE_ID), viewBuffer));
+        assertParity(encoder.encodeCancelItemRemoval(REQUEST_ID, CACHE_ID, KEY, stringBuffer),
+                encoder.encodeCancelItemRemoval(view(REQUEST_ID), view(CACHE_ID), view(KEY), viewBuffer));
+        assertParity(encoder.encodeGetAllCacheStats(REQUEST_ID, stringBuffer),
+                encoder.encodeGetAllCacheStats(view(REQUEST_ID), viewBuffer));
+        assertParity(encoder.encodeGetAllTimers(REQUEST_ID, stringBuffer),
+                encoder.encodeGetAllTimers(view(REQUEST_ID), viewBuffer));
+    }
 }
