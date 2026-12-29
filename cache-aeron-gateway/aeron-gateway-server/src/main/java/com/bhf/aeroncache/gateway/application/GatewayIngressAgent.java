@@ -23,7 +23,7 @@ import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
-import com.bhf.aeroncache.gateway.services.near.NearEntries;
+import com.bhf.aeroncache.services.near.NearEntries;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;

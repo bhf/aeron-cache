@@ -4,6 +4,7 @@ import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseBytesMapObservers;
 import lombok.extern.log4j.Log4j2;
 
 /**
@@ -39,7 +40,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     public CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
                                              boolean concurrent) {
-        super(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID, concurrent);
+        super(rbPublisher, nearCacheManager, NEAR_CACHE_SESSION_ID, concurrent,
+                new CacheResponseBytesMapObservers<>(concurrent));
     }
 
     @Override

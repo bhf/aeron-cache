@@ -63,24 +63,20 @@ class NearCachePatchEmitterTest {
         when(nearCache.get(key)).thenReturn("{\"a\":1}");
 
         // Act
-        var baseline = sut.baseline(false, cacheId, key, "{\"a\":2}");
+        var baseline = sut.baseline(cacheId, key);
 
         // Assert
         assertEquals("{\"a\":1}", baseline);
     }
 
     @Test
-    @DisplayName("baseline is null for a cluster patch, a null manager, or a non-string value")
+    @DisplayName("baseline is null without a near cache")
     void shouldReturnNullBaselineWhenNothingToDiff() {
         // Arrange
-        var withManager = new NearCachePatchEmitter(nearCacheManager, metrics);
         var withoutManager = new NearCachePatchEmitter(null, metrics);
 
         // Act / Assert
-        assertNull(withManager.baseline(true, cacheId, key, "{\"a\":2}"), "cluster patch is not diffed");
-        assertNull(withoutManager.baseline(false, cacheId, key, "{\"a\":2}"), "no near cache to diff against");
-        assertNull(withManager.baseline(false, cacheId, key, 123), "non-string value is not diffed");
-        verifyNoInteractions(nearCacheManager);
+        assertNull(withoutManager.baseline(cacheId, key), "no near cache to diff against");
     }
 
     @Test
@@ -91,12 +87,12 @@ class NearCachePatchEmitterTest {
 
         // Act / Assert - no warm cache for the id
         when(nearCacheManager.get(cacheId)).thenReturn(null);
-        assertNull(sut.baseline(false, cacheId, key, "{\"a\":2}"));
+        assertNull(sut.baseline(cacheId, key));
 
         // Act / Assert - warm cache holds a non-string prior value
         when(nearCacheManager.get(cacheId)).thenReturn(nearCache);
         when(nearCache.get(key)).thenReturn(42);
-        assertNull(sut.baseline(false, cacheId, key, "{\"a\":2}"));
+        assertNull(sut.baseline(cacheId, key));
     }
 
     @Test

@@ -3,10 +3,9 @@ package com.bhf.aeroncache.encoding;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
+import com.bhf.aeroncache.models.Reusable;
 import com.dslplatform.json.DslJson;
 import com.dslplatform.json.JsonWriter;
-import com.dslplatform.json.NumberConverter;
-import com.dslplatform.json.StringConverter;
 import com.dslplatform.json.runtime.Settings;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -55,13 +54,14 @@ public final class DslJsonStreamCodec implements StreamCodec {
 
     @Override
     public byte[] encode(StreamingUpdate update) {
-        if (!CacheUpdateEventEncoder.isStreamableValue(update.itemValue())) {
+        final Object value = update.rawItemValue();
+        if (!(value instanceof Reusable) && !CacheUpdateEventEncoder.isStreamableValue(value)) {
             return databind(update.toEvent());
         }
         final JsonWriter writer = WRITERS.get();
         writer.reset();
-        writeEvent(writer, update.cacheId(), update.eventType(), update.itemKey(), update.itemValue(),
-                update.requestId());
+        writeEvent(writer, update.rawCacheId(), update.eventType(), update.rawItemKey(), value,
+                update.rawRequestId());
         return finish(writer);
     }
 
@@ -98,11 +98,11 @@ public final class DslJsonStreamCodec implements StreamCodec {
      * fields in record order, explicit nulls, the event type as its enum name, and the opaque value with its
      * native JSON type.
      */
-    private static void writeEvent(JsonWriter writer, String cacheId, CacheUpdateEvent.EventType eventType,
-                                   String itemKey, Object itemValue, String requestId) {
+    private static void writeEvent(JsonWriter writer, Object cacheId, CacheUpdateEvent.EventType eventType,
+                                   Object itemKey, Object itemValue, Object requestId) {
         writer.writeByte((byte) '{');
         writer.writeAscii(NAME_CACHE_ID);
-        writeString(writer, cacheId);
+        JsonText.writeText(writer, cacheId);
         writer.writeAscii(NAME_EVENT_TYPE);
         if (eventType == null) {
             writer.writeNull();
@@ -110,34 +110,11 @@ public final class DslJsonStreamCodec implements StreamCodec {
             writer.writeString(eventType.name());
         }
         writer.writeAscii(NAME_ITEM_KEY);
-        writeString(writer, itemKey);
+        JsonText.writeText(writer, itemKey);
         writer.writeAscii(NAME_ITEM_VALUE);
-        writeValue(writer, itemValue);
+        JsonText.writeValue(writer, itemValue);
         writer.writeAscii(NAME_REQUEST_ID);
-        writeString(writer, requestId);
+        JsonText.writeText(writer, requestId);
         writer.writeByte((byte) '}');
-    }
-
-    private static void writeString(JsonWriter writer, String value) {
-        if (value == null) {
-            writer.writeNull();
-        } else {
-            StringConverter.serialize(value, writer);
-        }
-    }
-
-    /**
-     * Write the opaque item value with the same bytes databinding produces for the admitted runtime types: a
-     * JSON string for a {@code String}, a bare JSON number for a boxed {@code Long}/{@code Integer}, or null.
-     */
-    private static void writeValue(JsonWriter writer, Object value) {
-        switch (value) {
-            case null -> writer.writeNull();
-            case String s -> StringConverter.serialize(s, writer);
-            case Long l -> NumberConverter.serialize(l.longValue(), writer);
-            case Integer i -> NumberConverter.serialize(i.intValue(), writer);
-            default -> throw new IllegalStateException(
-                    "Not a streamable value type: " + value.getClass().getName());
-        }
     }
 }

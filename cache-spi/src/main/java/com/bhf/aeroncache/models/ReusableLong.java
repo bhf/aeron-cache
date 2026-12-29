@@ -51,6 +51,11 @@ public class ReusableLong implements Reusable<Long> {
         return set ? value : null;
     }
 
+    /** Whether there is a number to read with {@link #longValue()}, without boxing it as {@link #value()} does. */
+    public boolean isSet() {
+        return set;
+    }
+
     public Long getValue() {
         return value();
     }

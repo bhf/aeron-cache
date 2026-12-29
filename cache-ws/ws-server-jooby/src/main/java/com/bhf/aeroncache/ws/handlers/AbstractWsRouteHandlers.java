@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Shared websocket subscription wiring for a single cache flavour (regular caches or counters).
@@ -41,6 +42,8 @@ public abstract class AbstractWsRouteHandlers {
     // The streaming edge only ever pushes the two frames the StreamCodec covers; the implementation (dsl-json by
     // default, or jackson) is chosen once from STREAM_JSON_IMPL for the allocation A/B.
     private static final StreamCodec CODEC = StreamCodecs.fromEnv();
+    // One instance, as an update only reuses its encoding for the same encoder
+    private static final Function<StreamingUpdate, byte[]> UPDATE_ENCODER = CODEC::encode;
 
     protected final CacheSubscriptionRequestPublisher subscriptionService;
     protected final boolean allowPatch;
@@ -181,7 +184,7 @@ public abstract class AbstractWsRouteHandlers {
      */
     private static void sendUpdate(WebSocket ws, StreamingUpdate update) {
         try {
-            send(ws, update.encoded(CODEC::encode));
+            send(ws, update.encoded(UPDATE_ENCODER));
         } catch (Exception e) {
             log.warn("Failed to encode frame for ws sessionId {}", sessionId(ws), e);
         }

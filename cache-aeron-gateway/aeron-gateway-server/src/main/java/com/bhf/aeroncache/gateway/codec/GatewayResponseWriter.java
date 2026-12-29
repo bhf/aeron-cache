@@ -17,7 +17,7 @@ import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
-import com.bhf.aeroncache.gateway.services.near.NearEntries;
+import com.bhf.aeroncache.services.near.NearEntries;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.RequestId;

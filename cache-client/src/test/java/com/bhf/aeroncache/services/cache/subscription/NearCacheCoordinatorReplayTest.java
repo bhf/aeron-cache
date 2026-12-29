@@ -13,11 +13,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
@@ -34,12 +35,14 @@ class NearCacheCoordinatorReplayTest {
         return new NearCacheCoordinator(nearCacheManager, "near-session", subscriptions, new SubscriptionMetrics(), true);
     }
 
-    private Map<String, Object> snapshotOf(int entries) {
-        var map = new LinkedHashMap<String, Object>();
-        for (int i = 0; i < entries; i++) {
-            map.put("k" + i, "v" + i);
-        }
-        return map;
+    private void holding(int entries) {
+        doAnswer(invocation -> {
+            BiConsumer<Object, Object> visitor = invocation.getArgument(0);
+            for (int i = 0; i < entries; i++) {
+                visitor.accept("k" + i, "v" + i);
+            }
+            return null;
+        }).when(nearCache).forEachHeld(any());
     }
 
     @Test
@@ -48,7 +51,7 @@ class NearCacheCoordinatorReplayTest {
         // Arrange
         var entries = NearCacheCoordinator.REPLAY_CHUNK * 2 + 3;
         lenient().when(nearCacheManager.get("cacheA")).thenReturn(nearCache);
-        lenient().when(nearCache.snapshot()).thenReturn(snapshotOf(entries));
+        holding(entries);
         var coordinator = newCoordinator();
         var received = new ArrayList<StreamingUpdate>();
 
@@ -65,7 +68,7 @@ class NearCacheCoordinatorReplayTest {
         // Arrange
         var entries = NearCacheCoordinator.REPLAY_CHUNK * 2 + 3;
         lenient().when(nearCacheManager.get("cacheA")).thenReturn(nearCache);
-        lenient().when(nearCache.snapshot()).thenReturn(snapshotOf(entries));
+        holding(entries);
         var coordinator = newCoordinator();
         Deque<CacheClientCommand> queue = new ArrayDeque<>();
         coordinator.setTaskRunner(queue::add);

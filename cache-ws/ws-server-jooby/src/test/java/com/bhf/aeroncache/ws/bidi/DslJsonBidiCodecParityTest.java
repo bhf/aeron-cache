@@ -1,10 +1,18 @@
 package com.bhf.aeroncache.ws.bidi;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
-import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.events.StreamingUpdate;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
+import com.bhf.aeroncache.models.results.AllTimersResult;
+import com.bhf.aeroncache.models.results.BulkCacheOpsResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
+import com.bhf.aeroncache.models.results.CacheStats;
+import com.bhf.aeroncache.models.results.CacheStatsResult;
+import com.bhf.aeroncache.models.results.TimerDetails;
+import com.bhf.aeroncache.models.results.TimerType;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
@@ -18,12 +26,17 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiTimers;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -215,23 +228,128 @@ class DslJsonBidiCodecParityTest {
         assertNull(subscribeNoCaches.caches(), "caches leaked from the previous frame");
     }
 
+    // Everything that JSON escapes, and text of each UTF-8 length
+    private static final String AWKWARD = "\u0000\u0001\b\t\n\u000b\f\r\u001f \"\\/~\u007f\u0080é\u2028☕\ud7ff\ue000{\"a\":[1]}";
+
     @Test
-    void entriesViewEncodesLikeACopy() {
-        var decoded = new LinkedHashMap<ReusableString, Reusable<?>>();
-        var copy = new LinkedHashMap<String, String>();
-        for (int i = 0; i < 120; i++) {
-            var counter = new ReusableLong();
-            counter.set(-i);
-            var text = "{\"n\":\"\u00e9" + i + "\"}";
-            decoded.put(ReusableString.build("k\"" + i),
-                    i % 7 == 0 ? null : i % 2 == 0 ? ReusableString.build(text) : counter);
-            copy.put("k\"" + i, i % 7 == 0 ? null : i % 2 == 0 ? text : Long.toString(-i));
+    void decodedCommandResponseParity() {
+        for (var value : Arrays.asList(null, "", AWKWARD, ReusableBytes.build(AWKWARD), new ReusableBytes(),
+                ReusableString.build(AWKWARD), 42L, counter(Long.MIN_VALUE))) {
+            assertParity(codec -> codec.encodeCommandResponse("c\"1", CacheOperationStatus.SUCCESS, "7", value, value));
+            assertParity(codec -> codec.encodeCommandResponse(null, null, value, null, value));
         }
+    }
 
-        var frame = BidiEntries.of("c1", CacheOperationStatus.SUCCESS, "7", new DecodedEntriesView(decoded), true, 9L);
+    @Test
+    void decodedStreamUpdateParity() {
+        var requestId = new RequestId();
+        requestId.wrapRequestId(new UnsafeBuffer(AWKWARD.getBytes(StandardCharsets.UTF_8)));
+        for (var value : Arrays.asList(null, AWKWARD, ReusableBytes.build(AWKWARD), 42L, 7, counter(-42))) {
+            assertParity(codec -> codec.encodeStreamUpdate(StreamingUpdate.of(ReusableBytes.build("caché"),
+                    CacheUpdateEvent.EventType.ADD_ITEM, ReusableBytes.build("k\n"), value, requestId)));
+        }
+        assertParity(codec -> codec.encodeStreamUpdate(StreamingUpdate.of("7", CacheUpdateEvent.EventType.CLEAR_CACHE,
+                null, null, "corr1")));
+    }
 
-        assertEncodeParity(frame);
-        assertArrayEquals(dsl.encode(BidiEntries.of("c1", CacheOperationStatus.SUCCESS, "7", copy, true, 9L)), dsl.encode(frame));
-        assertEquals(copy.size(), new DecodedEntriesView(decoded).size());
+    @Test
+    void decodedEntriesParity() {
+        for (int size : new int[]{0, 1, 3, 120}) {
+            var decoded = new LinkedHashMap<Object, Object>();
+            for (int i = 0; i < size; i++) {
+                decoded.put(ReusableBytes.build("k\"" + i),
+                        i % 7 == 0 ? null : i % 2 == 0 ? ReusableBytes.build(AWKWARD + i) : counter(-i));
+            }
+            assertParity(codec -> codec.encodeEntries("c1", CacheOperationStatus.SUCCESS, ReusableBytes.build("7"),
+                    decoded::forEach, size > 1, -9L));
+        }
+    }
+
+    @Test
+    void decodedStatsParity() {
+        for (int size = 0; size < 3; size++) {
+            var result = new CacheStatsResult<ReusableBytes>();
+            for (int i = 0; i < size; i++) {
+                var stats = new CacheStats<>(ReusableBytes.build(AWKWARD + i));
+                stats.addedCount = i;
+                stats.removedCount = -1;
+                stats.clearedCount = 3;
+                stats.size = Long.MAX_VALUE;
+                result.getStats().add(stats);
+            }
+            assertParity(codec -> codec.encodeStats("c1", result));
+        }
+    }
+
+    @Test
+    void decodedTimersParity() {
+        for (int size = 0; size < 3; size++) {
+            var result = new AllTimersResult<ReusableBytes, ReusableBytes>();
+            result.setEndOfBatch(size == 1);
+            for (int i = 0; i < size; i++) {
+                var timer = new TimerDetails<>(ReusableBytes.build("7"), ReusableBytes.build(AWKWARD));
+                timer.timerType = i == 0 ? TimerType.CACHE : TimerType.COUNTER;
+                timer.deadline = 123456789L * i;
+                result.getTimers().add(timer);
+            }
+            assertParity(codec -> codec.encodeTimers("c1", result));
+        }
+    }
+
+    @Test
+    void decodedBulkResponseParity() {
+        for (int size = 0; size < 3; size++) {
+            var result = new BulkCacheOpsResult<>(ReusableBytes::new, ReusableBytes::new, ReusableBytes::new);
+            result.setEndOfBatch(size == 1);
+            for (int i = 0; i < size; i++) {
+                result.addOperationResult(i == 0 ? CacheOperationStatus.SUCCESS : CacheOperationStatus.UNKNOWN_KEY,
+                        "r" + AWKWARD, ReusableBytes.build("7"), ReusableBytes.build("k" + i), ReusableBytes.build(AWKWARD));
+            }
+            assertParity(codec -> codec.encodeBulkResponse("c1", result));
+        }
+    }
+
+    @Test
+    void textThatIsNotUtf8IsReplacedLikeAString() {
+        for (var hex : new String[]{"80", "61FF62", "C3", "C0AF", "E0809F", "EDA080", "F08080AF", "F4908080", "F5808080", "E298", "22C328", "F09F98"}) {
+            var bytes = new ReusableBytes();
+            bytes.copyFrom(new UnsafeBuffer(HexFormat.of().parseHex(hex)));
+            assertParity(codec -> codec.encodeCommandResponse("c1", CacheOperationStatus.SUCCESS, "7", "k", bytes));
+        }
+    }
+
+    @Test
+    void textInADirectBufferIsEncoded() {
+        var direct = new UnsafeBuffer(ByteBuffer.allocateDirect(256));
+        int length = direct.putStringWithoutLengthUtf8(10, AWKWARD);
+        var bytes = new ReusableBytes();
+        bytes.wrap(direct, 10, length);
+        assertParity(codec -> codec.encodeCommandResponse("c1", CacheOperationStatus.SUCCESS, "7", "k", bytes));
+        assertParity(codec -> codec.encodeCommandResponse("c1", CacheOperationStatus.SUCCESS, "7", "k", ReusableBytes.build("x".repeat(200_000))));
+    }
+
+    @Test
+    void bytesEncodeLikeTheirText() {
+        // Not compared with Jackson, which writes an emoji as two escapes
+        for (int codePoint = 0; codePoint <= Character.MAX_CODE_POINT; codePoint += codePoint < 0x3000 ? 1 : 211) {
+            if (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE) {
+                continue;
+            }
+            var text = "a" + Character.toString(codePoint) + "b";
+            assertArrayEquals(dsl.encodeCommandResponse("c1", CacheOperationStatus.SUCCESS, "7", "k", text),
+                    dsl.encodeCommandResponse("c1", CacheOperationStatus.SUCCESS, "7", "k", ReusableBytes.build(text)),
+                    () -> "U+" + Integer.toHexString(text.codePointAt(1)));
+        }
+    }
+
+    private void assertParity(Function<BidiCodec, byte[]> encoding) {
+        assertEquals(new String(encoding.apply(jackson), StandardCharsets.UTF_8),
+                new String(encoding.apply(dsl), StandardCharsets.UTF_8));
+    }
+
+    private static ReusableLong counter(long value) {
+        var counter = new ReusableLong();
+        counter.set(value);
+        return counter;
     }
 }

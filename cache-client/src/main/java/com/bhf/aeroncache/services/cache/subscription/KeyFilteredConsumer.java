@@ -1,8 +1,11 @@
 package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.events.StreamingUpdate;
+import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.models.consumer.IdentifiableConsumer;
 
+import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -16,6 +19,8 @@ final class KeyFilteredConsumer implements IdentifiableConsumer<String, Streamin
     private final Consumer<StreamingUpdate> delegate;
     /** Whether full-value updates ridden from the warm copy are turned into {@code PATCH_ITEM} deltas. */
     private final boolean generatePatch;
+    /** The keys as bytes, once an update has been matched by a byte key. */
+    private Set<ReusableBytes> byteKeys;
 
     KeyFilteredConsumer(String sessionId, Set<String> keys, boolean generatePatch, Consumer<StreamingUpdate> delegate) {
         this.sessionId = sessionId;
@@ -34,8 +39,30 @@ final class KeyFilteredConsumer implements IdentifiableConsumer<String, Streamin
         delegate.accept(event);
     }
 
-    boolean matches(String key) {
-        return keys == null || keys.isEmpty() || (key != null && keys.contains(key));
+    /**
+     * @param key a String or a {@link Reusable} holding text.
+     */
+    boolean matches(Object key) {
+        if (!isKeyed()) {
+            return true;
+        }
+        return switch (key) {
+            case null -> false;
+            case ReusableBytes bytes -> byteKeys().contains(bytes);
+            case Reusable<?> reusable -> keys.contains(String.valueOf(reusable.value()));
+            default -> keys.contains(key.toString());
+        };
+    }
+
+    private Set<ReusableBytes> byteKeys() {
+        if (byteKeys == null) {
+            var encoded = new HashSet<ReusableBytes>();
+            for (var key : keys) {
+                encoded.add(ReusableBytes.build(key));
+            }
+            byteKeys = encoded;
+        }
+        return byteKeys;
     }
 
     boolean isKeyed() {

@@ -3,6 +3,7 @@ package com.bhf.aeroncache.encoding;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.http.responses.SubscriptionAck;
+import com.bhf.aeroncache.types.ReusableBytes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +50,17 @@ class DslJsonStreamCodecParityTest {
                 event.requestId());
         assertArrayEquals(databound, jackson.encode(update), "jackson StreamingUpdate diverged from databinding");
         assertArrayEquals(databound, dsl.encode(update), "dsl StreamingUpdate diverged from databinding");
+
+        // As must one decoded to bytes, whichever codec first reads its text
+        var decoded = StreamingUpdate.of(bytes(event.cacheId()), event.eventType(), bytes(event.itemKey()),
+                event.itemValue() instanceof String text ? bytes(text) : event.itemValue(), bytes(event.requestId()));
+        assertArrayEquals(databound, dsl.encode(decoded), "dsl StreamingUpdate of bytes diverged from databinding");
+        assertArrayEquals(databound, jackson.encode(decoded), "jackson StreamingUpdate of bytes diverged from databinding");
+        assertArrayEquals(databound, dsl.encode(decoded), "dsl StreamingUpdate diverged once read as text");
+    }
+
+    private static ReusableBytes bytes(String text) {
+        return text == null ? null : ReusableBytes.build(text);
     }
 
     private void assertAckParity(SubscriptionAck ack) throws Exception {

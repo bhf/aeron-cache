@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.services.near;
+package com.bhf.aeroncache.services.near;
 
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.services.integrity.EntryHasher;
@@ -58,6 +58,13 @@ public final class NearEntries {
 
     public Object value(int index) {
         return entries.get(index).value;
+    }
+
+    /** Visit each entry's key and value, in order. */
+    public void forEach(BiConsumer<Object, Object> visitor) {
+        for (int i = 0; i < entries.size(); i++) {
+            visitor.accept(key(i), value(i));
+        }
     }
 
     private void add(Object key, Object value) {

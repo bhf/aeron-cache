@@ -3,13 +3,18 @@ package com.bhf.aeroncache.services.cache.subscription;
 import com.bhf.aeroncache.AeronCache;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.ReusableLong;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
+import com.bhf.aeroncache.services.cache.impl.CacheResponseBytesMapObservers;
 import com.bhf.aeroncache.services.cache.impl.CacheResponseMapObservers;
 import com.bhf.aeroncache.services.cache.impl.ObservingCacheRequestPublisher;
+import com.bhf.aeroncache.types.ReusableBytes;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.log4j.Log4j2;
 
@@ -45,6 +50,8 @@ import java.util.function.Consumer;
 public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reusable, V extends Reusable> extends ObservingCacheRequestPublisher<I,K,V, String, String, String> implements CacheSubscriptions, SubscriptionMetrics.Stats {
 
     private final Map<String, List<KeyFilteredConsumer>> cacheSubscriptions;
+    /** The id of each cache in {@link #cacheSubscriptions} by its bytes, to look it up from a result decoded to bytes. */
+    private final Map<ReusableBytes, String> cacheIdsByBytes;
     private final Set<String> clusterSubscriptionKeys;
     private final boolean concurrent;
 
@@ -56,9 +63,10 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     // invariant), so they need no synchronization; neither escapes a subscriber's synchronous accept. The full
     // update is shared by every full-mode subscriber (memoizing its encoding); the patch flyweight is reset per
     // PATCH subscriber (whose delta is unique), kept separate so it never clobbers the shared full update when the
-    // two kinds interleave in a cache's subscriber list. Per-session hydration/replay builds fresh StreamingUpdates.
+    // two kinds interleave in a cache's subscriber list. Per-session hydration/replay uses its own.
     private final StreamingUpdate dispatchUpdate = new StreamingUpdate();
     private final StreamingUpdate patchUpdate = new StreamingUpdate();
+    private final ReusableLong dispatchCounter = new ReusableLong();
 
     // Behind the gauges, which the Prometheus scrape thread samples. It must not iterate the subscription maps, which
     // the queued agent mutates with no concurrency guard.
@@ -87,9 +95,20 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     public CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
                                              String nearCacheSessionId, boolean concurrent) {
-        super(rbPublisher, new CacheResponseMapObservers<>(concurrent));
+        this(rbPublisher, nearCacheManager, nearCacheSessionId, concurrent, new CacheResponseMapObservers<>(concurrent));
+    }
+
+    /**
+     * @param observers matches each response to its request. Use {@link CacheResponseBytesMapObservers} for responses
+     *                  decoded to bytes, so that it needs no String for the request id.
+     */
+    protected CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
+                                                String nearCacheSessionId, boolean concurrent,
+                                                CacheResponseMapObservers<I, K, V, String, String, String> observers) {
+        super(rbPublisher, observers);
         this.concurrent = concurrent;
         this.cacheSubscriptions = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+        this.cacheIdsByBytes = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
         this.clusterSubscriptionKeys = concurrent ? ConcurrentHashMap.newKeySet() : new HashSet<>();
         this.nearCache = new NearCacheCoordinator(nearCacheManager, nearCacheSessionId,
                 new NearCacheSubscriptions(), metrics, concurrent);
@@ -376,6 +395,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             for (var cacheId : new ArrayList<>(cacheSubscriptions.keySet())) {
                 cacheSubscriptions.computeIfPresent(cacheId, (id, subscribers) -> {
                     subscribers.forEach(CacheSubscriptionRequestPublisher.this::countRemoved);
+                    cacheIdsByBytes.remove(ReusableBytes.build(id));
                     return null;
                 });
             }
@@ -413,7 +433,11 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             log.info("Adding subscription for cache {}, keys {}, send snapshot {} client session {}", cacheId, keySet, sendSnapshot, sessionId);
             var subscriber = new KeyFilteredConsumer(sessionId, keySet.isEmpty() ? null : keySet, generatePatch, consumer);
             cacheSubscriptions.compute(cacheId, (id, subscribers) -> {
-                var current = (subscribers == null) ? newSubscriberList() : subscribers;
+                var current = subscribers;
+                if (current == null) {
+                    current = newSubscriberList();
+                    cacheIdsByBytes.put(ReusableBytes.build(id), id);
+                }
                 if (clusterSubscribe) {
                     var keysOrWholeCache = keySet.isEmpty() ? Collections.<String>singleton(null) : keySet;
                     for (var key : keysOrWholeCache) {
@@ -486,11 +510,11 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             }
 
             if (subscriptionResult.getEntries() != null && !subscriptionResult.getEntries().isEmpty()) {
-                subscriptionResult.getEntries().forEach((entryKey, entryValue) -> {
-                    var key = String.valueOf(entryKey.value());
-                    streamingEventConsumer.accept(StreamingUpdate.of(subscriptionResult.getCacheId().toString(),
-                            CacheUpdateEvent.EventType.ADD_ITEM, key, entryValue.value(), requestId));
-                });
+                var snapshotUpdate = new StreamingUpdate();
+                var snapshotCacheId = text(subscriptionResult.getCacheId());
+                subscriptionResult.getEntries().forEach((entryKey, entryValue) ->
+                        streamingEventConsumer.accept(snapshotUpdate.set(snapshotCacheId,
+                                CacheUpdateEvent.EventType.ADD_ITEM, entryKey, entryValue, requestId)));
             }
 
             var terminal = (status != CacheOperationStatus.SUCCESS) || subscriptionResult.isEob();
@@ -556,10 +580,20 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                 return subscribers;
             }
             log.info("Removed last client subscription on cacheId: {}", id);
+            cacheIdsByBytes.remove(ReusableBytes.build(id));
             forgetClusterSubscriptions(id);
             sendCacheUnsubscribeRequest(cluster, requestId, id);
             return null;
         });
+    }
+
+    private static String text(Reusable<?> field) {
+        return field instanceof TextValue text ? text.asText() : String.valueOf(field.value());
+    }
+
+    /** The text of a result's cache id if it has any subscribers, or {@code null} if not. */
+    private String subscribedCacheId(Reusable<?> cacheId) {
+        return cacheId instanceof ReusableBytes bytes ? cacheIdsByBytes.get(bytes) : text(cacheId);
     }
 
     /**
@@ -570,9 +604,10 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * <p>If the operation failed, only the near cache session gets the update: the cluster doesn't have the key or
      * cache, so the local copy shouldn't either, but nothing changed for clients.
      */
-    private void dispatchShared(CacheOperationStatus status, Object cacheKey, String key, String cacheId,
-                                CacheUpdateEvent.EventType eventType, String itemKey, Object value, String requestId) {
-        var subscribers = cacheSubscriptions.get(cacheKey);
+    private void dispatchShared(CacheOperationStatus status, Reusable<?> resultCacheId, Reusable<?> key,
+                                CacheUpdateEvent.EventType eventType, Object value, RequestId requestId) {
+        var cacheId = subscribedCacheId(resultCacheId);
+        var subscribers = cacheId == null ? null : cacheSubscriptions.get(cacheId);
         if (subscribers == null) {
             return;
         }
@@ -586,7 +621,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                 continue;
             }
             if (!set) {
-                update.set(cacheId, eventType, itemKey, value, requestId);
+                update.set(cacheId, eventType, key, value, requestId);
                 set = true;
             }
             try {
@@ -600,48 +635,43 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     public void handleCacheCleared(ClearCacheResult<I> result) {
         // Drive any pending command response before dispatching the streaming event.
         super.handleCacheCleared(result);
-        var cacheId = String.valueOf(result.getCacheId());
-        dispatchShared(result.getStatus(), result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.CLEAR_CACHE,
-                null, null, result.getRequestId());
+        dispatchShared(result.getStatus(), result.getCacheId(), null, CacheUpdateEvent.EventType.CLEAR_CACHE,
+                null, result.requestId());
     }
 
     @Override
     public void handleCacheDeleted(DeleteCacheResult<I> result) {
         super.handleCacheDeleted(result);
-        nearCache.onCacheDeleted(String.valueOf(result.getCacheId().value()));
-        var cacheId = String.valueOf(result.getCacheId());
-        dispatchShared(result.getStatus(), result.getCacheId().value(), null, cacheId, CacheUpdateEvent.EventType.DELETE_CACHE,
-                null, null, result.getRequestId());
+        nearCache.onCacheDeleted(text(result.getCacheId()));
+        dispatchShared(result.getStatus(), result.getCacheId(), null, CacheUpdateEvent.EventType.DELETE_CACHE,
+                null, result.requestId());
     }
 
     @Override
     public void handleCacheEntryRemoved(RemoveCacheEntryResult<I, K> result) {
         super.handleCacheEntryRemoved(result);
-        var cacheId = String.valueOf(result.getCacheId());
-        var key = result.getKey().value().toString();
-        dispatchShared(result.getStatus(), result.getCacheId().value(), key, cacheId, CacheUpdateEvent.EventType.REMOVE_ITEM,
-                key, null, result.getRequestId());
+        dispatchShared(result.getStatus(), result.getCacheId(), result.getKey(), CacheUpdateEvent.EventType.REMOVE_ITEM,
+                null, result.requestId());
     }
 
     @Override
     public void handleCacheEntryUpdated(CacheEntryUpdateResult<I, K, V> result) {
-        var cacheId = String.valueOf(result.getCacheId());
-        var fromClusterPatch = result.isPatch();
-        var key = result.getKey().value().toString();
-        var value = result.getValue().value();
-        var requestId = result.getRequestId();
-        var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
-
-        var subscribers = cacheSubscriptions.get(result.getCacheId().value());
+        var cacheId = subscribedCacheId(result.getCacheId());
+        var subscribers = cacheId == null ? null : cacheSubscriptions.get(cacheId);
         if (subscribers == null) {
             return;
         }
+        var fromClusterPatch = result.isPatch();
+        Reusable<?> key = result.getKey();
+        Reusable<?> value = result.getValue();
+        var requestId = result.requestId();
+        var eventType = fromClusterPatch ? CacheUpdateEvent.EventType.PATCH_ITEM : CacheUpdateEvent.EventType.ADD_ITEM;
 
         // Capture the warm copy's pre-update value before the near cache session consumer overwrites it, so a
         // near-cache delta is computed old -> new. Only a full (non-cluster-patch) JSON string can be diffed.
         var patchEmitter = nearCache.patchEmitter();
-        final String prevJson = patchEmitter.baseline(fromClusterPatch, cacheId, key, value);
-        final String newJson = (value instanceof String s) ? s : null;
+        final String newJson = !fromClusterPatch && anyGeneratesPatch(subscribers) ? NearCachePatchEmitter.json(value) : null;
+        final String prevJson = newJson == null ? null : patchEmitter.baseline(cacheId, text(key));
 
         // Full-mode subscribers all get the one shared update (serialized once); PATCH subscribers get a per-
         // subscriber delta on a separate flyweight, so interleaving the two kinds never discards the shared
@@ -653,7 +683,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                 continue;
             }
             try {
-                if (subscriber.generatesPatch() && !fromClusterPatch && newJson != null) {
+                if (subscriber.generatesPatch() && newJson != null) {
                     patchEmitter.emit(subscriber, patchUpdate, cacheId, key, prevJson, newJson, requestId);
                 } else {
                     if (!fullSet) {
@@ -667,33 +697,43 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         }
     }
 
+    private static boolean anyGeneratesPatch(List<KeyFilteredConsumer> subscribers) {
+        for (var subscriber : subscribers) {
+            if (subscriber.generatesPatch()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public void handleCounterIncremented(IncrementCounterResult<I, K> result) {
         super.handleCounterIncremented(result);
-        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
-                result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
     @Override
     public void handleCounterDecremented(DecrementCounterResult<I, K> result) {
         super.handleCounterDecremented(result);
-        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
-                result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
     @Override
     public void handleCounterSet(SetCounterResult<I, K> result) {
         super.handleCounterSet(result);
-        dispatchCounterValue(result.getStatus(), result.getCacheId().value(), String.valueOf(result.getCacheId()),
-                result.getKey().value().toString(), result.getCounterValue(), result.getRequestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
     /** Fan a counter value out to a cache's subscribers as an {@code ADD_ITEM} event, unless the change failed. */
-    private void dispatchCounterValue(CacheOperationStatus status, Object cacheKey, String cacheId, String key,
-                                      Object value, String requestId) {
+    private void dispatchCounterValue(CacheOperationStatus status, Reusable<?> cacheId, Reusable<?> key, long value,
+                                      RequestId requestId) {
         if (status != CacheOperationStatus.SUCCESS) {
             return;
         }
-        dispatchShared(status, cacheKey, key, cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId);
+        dispatchCounter.set(value);
+        dispatchShared(status, cacheId, key, CacheUpdateEvent.EventType.ADD_ITEM, dispatchCounter, requestId);
     }
 }
