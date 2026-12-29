@@ -64,6 +64,8 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
      */
     @Setter
     private AgentTaskRunner taskRunner;
+    /** Replays with chunks still to run, by identity. Only used with a {@link #taskRunner}, so only on its thread. */
+    private final List<Replay> unfinishedReplays = new ArrayList<>();
     private final Set<String> warmCaches;
     private final NearCachePrimingTable primingTable;
     private final NearCachePatchEmitter patchEmitter;
@@ -157,11 +159,13 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
 
     /**
      * Stop near caching a cache: drop the internal subscription (releasing the cluster subscription if no clients
-     * remain) and the local copy. Active client subscriptions are unaffected.
+     * remain) and the local copy. Active client subscriptions are unaffected, so any still being hydrated from the
+     * local copy get the rest of it first.
      *
      * @return true if a local copy existed and was removed.
      */
     public boolean stopNearCaching(AeronCache cluster, String cacheId) {
+        finishReplays(cacheId);
         warmCaches.remove(cacheId);
         refreshWarmCount();
         primingTable.remove(cacheId);
@@ -176,6 +180,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
                 nearCacheManager.remove(cacheId);
             }
         }
+        unfinishedReplays.clear();
         warmCaches.clear();
         refreshWarmCount();
         primingTable.clear();
@@ -282,45 +287,93 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     /**
      * Replay a near-cached cache's current contents to a subscriber as {@code ADD_ITEM} events. A key-filtered
      * subscriber gets only its keys; a whole-cache subscriber (empty or {@code null} keys) gets every key.
+     *
+     * <p>With a {@link #taskRunner}, only the first chunk is replayed before this returns. The rest are submitted to it
+     * one at a time, so that a large cache can't monopolise the thread.
      */
     void replay(String cacheId, Set<String> keys, String requestId, Consumer<StreamingUpdate> consumer) {
         var nearCache = nearCacheManager.get(cacheId);
         if (nearCache == null) {
             return;
         }
-        // Chunks may run after live updates have changed the near cache, so list what it holds now. Alternates each
-        // entry's key and value.
-        var held = new ArrayList<>(2 * nearCache.size());
+        var replayKeys = new ArrayList<>(keys == null || keys.isEmpty() ? nearCache.size() : keys.size());
         if (keys == null || keys.isEmpty()) {
-            nearCache.forEachHeld((key, value) -> {
-                held.add(key);
-                held.add(value);
-            });
+            nearCache.forEachHeld((key, value) -> replayKeys.add(key));
         } else {
-            for (var key : keys) {
-                if (nearCache.containsKey(key)) {
-                    held.add(key);
-                    held.add(nearCache.get(key));
-                }
-            }
+            replayKeys.addAll(keys);
         }
-        replayChunk(cacheId, held, 0, requestId, consumer);
+        var replay = new Replay(cacheId, replayKeys, requestId, consumer);
+        if (taskRunner == null) {
+            replay.emit(replayKeys.size());
+        } else if (replay.emit(REPLAY_CHUNK)) {
+            unfinishedReplays.add(replay);
+            taskRunner.submit(() -> continueReplay(replay));
+        }
+    }
+
+    /** Run a replay's next chunk, unless it was finished or dropped while the chunk was queued. */
+    private void continueReplay(Replay replay) {
+        if (unfinishedReplays.remove(replay) && replay.emit(REPLAY_CHUNK)) {
+            unfinishedReplays.add(replay);
+            taskRunner.submit(() -> continueReplay(replay));
+        }
+    }
+
+    /** Emit all that is left of a cache's replays. */
+    private void finishReplays(String cacheId) {
+        unfinishedReplays.removeIf(replay -> {
+            if (!replay.cacheId.equals(cacheId)) {
+                return false;
+            }
+            try {
+                replay.emit(Integer.MAX_VALUE);
+            } catch (Exception e) {
+                log.warn("Error hydrating a subscriber for cacheId {}", cacheId, e);
+            }
+            return true;
+        });
     }
 
     /**
-     * Emit a bounded number of replay entries. When a {@link #taskRunner} is set and entries remain, the rest are
-     * re-submitted to the agent thread rather than drained in one go, so one large hydration cannot monopolise the
-     * thread; with no runner everything is emitted inline.
+     * One subscriber's replay of a cache. Live updates may reach the subscriber between chunks, so only the keys are
+     * listed up front. Each entry is read as it is emitted, and skipped if it has gone, so that a replay never undoes
+     * an update the subscriber already has. Entries added since are not replayed, as the subscriber got them live.
      */
-    private void replayChunk(String cacheId, List<Object> held, int start, String requestId,
-                             Consumer<StreamingUpdate> consumer) {
-        int end = (taskRunner == null) ? held.size() : Math.min(held.size(), start + 2 * REPLAY_CHUNK);
-        var update = new StreamingUpdate();
-        for (int i = start; i < end; i += 2) {
-            consumer.accept(update.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, held.get(i), held.get(i + 1), requestId));
+    private final class Replay {
+
+        private final String cacheId;
+        private final List<Object> keys;
+        private final String requestId;
+        private final Consumer<StreamingUpdate> consumer;
+        private int next;
+
+        private Replay(String cacheId, List<Object> keys, String requestId, Consumer<StreamingUpdate> consumer) {
+            this.cacheId = cacheId;
+            this.keys = keys;
+            this.requestId = requestId;
+            this.consumer = consumer;
         }
-        if (end < held.size()) {
-            taskRunner.submit(() -> replayChunk(cacheId, held, end, requestId, consumer));
+
+        /**
+         * Emit the entries for up to {@code limit} more keys.
+         *
+         * @return whether any are left.
+         */
+        private boolean emit(int limit) {
+            var nearCache = nearCacheManager.get(cacheId);
+            if (nearCache == null) {
+                return false;
+            }
+            int end = next + Math.min(limit, keys.size() - next);
+            var update = new StreamingUpdate();
+            while (next < end) {
+                var key = keys.get(next++);
+                var value = nearCache.getHeld(key);
+                if (value != NearCacheManager.NEAR_CACHE_MISS) {
+                    consumer.accept(update.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, value, requestId));
+                }
+            }
+            return next < keys.size();
         }
     }
 
