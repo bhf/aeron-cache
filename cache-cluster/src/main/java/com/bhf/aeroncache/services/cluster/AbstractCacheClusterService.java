@@ -70,6 +70,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     // against the ingress buffer while the response is built in the separate egressBuffer, and the service
     // is single-writer so one shared view instance is enough.
     private final UnsafeBuffer requestIdView = new UnsafeBuffer(new byte[0]);
+    private final MutableDirectBuffer timerRequestIdBuffer = new ExpandableArrayBuffer(32);
+    private final UnsafeBuffer timerRequestIdView = new UnsafeBuffer(0, 0);
     private final CacheTracingService tracingService;
     private final SubscriptionServiceMetricsFactory subscriptionMetricsFactory;
     private final PublicationFailureHandler publicationFailureHandler = new NoOpPublicationFailureHandler();
@@ -318,17 +320,25 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         this.countersSubscriptionService = new CacheSubscriptionServiceImpl<>(idleStrategy, countersSubscribeResult, unsubscribeResult, indexSupplier, cacheManagerFactory.getKeySupplier(), subscriptionMetricsFactory.create("counters"));
     }
 
+    /** The request id that timed removals carry, "timer-" and the timer's correlation id. Valid until the next call. */
+    private DirectBuffer timerRequestId(long correlationId) {
+        int length = timerRequestIdBuffer.putStringWithoutLengthAscii(0, "timer-");
+        length += timerRequestIdBuffer.putLongAscii(length, correlationId);
+        timerRequestIdView.wrap(timerRequestIdBuffer, 0, length);
+        return timerRequestIdView;
+    }
+
     private Consumer<TimerDetailsFlyweight<I, K>> getCountersTimerDetailsFlyweightConsumer() {
         Consumer<TimerDetailsFlyweight<I, K>> consumer = timerDetailsFlyweight -> {
             var cache = timerDetailsFlyweight.getCache();
             var key = timerDetailsFlyweight.getKey();
             var correlationId = timerDetailsFlyweight.getCorrelationId();
 
-            var removeResult = processRemoveCacheEntry(cache, key, "timer-" + correlationId, countersCacheManager);
+            var removeResult = processRemoveCacheEntry(cache, key, countersCacheManager);
 
             if (removeResult.getStatus() == CacheOperationStatus.SUCCESS) {
                 // update the subscription service
-                handlePostRemoveTimerCacheEntry(cache, key, removeResult, countersResponseEncoder, countersSubscriptionService);
+                handlePostRemoveTimerCacheEntry(cache, key, removeResult, countersResponseEncoder, countersSubscriptionService, timerRequestId(correlationId));
             }
         };
         return consumer;
@@ -340,11 +350,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
             var key = timerDetailsFlyweight.getKey();
             var correlationId = timerDetailsFlyweight.getCorrelationId();
 
-            var removeResult = processRemoveCacheEntry(cache, key, "timer-" + correlationId, cacheManager);
+            var removeResult = processRemoveCacheEntry(cache, key, cacheManager);
 
             if (removeResult.getStatus() == CacheOperationStatus.SUCCESS) {
                 // update the subscription service
-                handlePostRemoveTimerCacheEntry(cache, key, removeResult, encoder, subscriptionService);
+                handlePostRemoveTimerCacheEntry(cache, key, removeResult, encoder, subscriptionService, timerRequestId(correlationId));
             }
         };
         return consumer;
@@ -373,43 +383,29 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = setCounterRequestDetails.getCacheId();
         K counterId = setCounterRequestDetails.getCounterId();
         long counterValue = setCounterRequestDetails.getCounterValue();
-        var result = processSetCounter(cacheId, counterId, counterValue, null, countersCacheManager);
+        var result = processSetCounter(cacheId, counterId, counterValue, countersCacheManager);
         log.info("Result for set counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
         handlePostSetCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endSetCounterRequest(setCounterRequestDetails);
     }
 
-    private SetCounterResult<I, K> processSetCounter(I cacheId, K counterId, long counterValue, String requestId,
+    private SetCounterResult<I, K> processSetCounter(I cacheId, K counterId, long counterValue,
                                                       CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        log.info("Got set counter request for cache id {}, counterId {}, counterValue {}, request Id: {}", cacheId, counterId, counterValue, requestId);
+        log.info("Got set counter request for cache id {}, counterId {}, counterValue {}", cacheId, counterId, counterValue);
         var counterOpResult = countersCacheManager.setCounter(cacheId, counterId, counterValue);
         setCounterResult.clear();
         setCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         setCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
-        // path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            setCounterResult.setRequestId(requestId);
-        }
         setCounterResult.setStatus(counterOpResult.getStatus());
         setCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return setCounterResult;
     }
 
-    protected void handlePostSetCounter(I cacheId, SetCounterResult<I, K> result, ClientSession session,
-                                        CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
-                                        CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
-        var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
     /**
-     * Allocation-free variant of {@link #handlePostSetCounter} used by the direct counter path. The echoed
-     * requestId is written straight from {@code requestIdView} into the response; the subscriber update
-     * reuses that same encoded message. The result's own String requestId is not read on this path.
+     * After a counter is set, send the result to the requester and any subscribers.
+     *
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected void handlePostSetCounter(I cacheId, SetCounterResult<I, K> result, ClientSession session,
                                         CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
@@ -444,43 +440,29 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = decrementCounterRequestDetails.getCacheId();
         K counterId = decrementCounterRequestDetails.getCounterId();
         long amount = decrementCounterRequestDetails.getAmount();
-        var result = processDecrementCounter(cacheId, counterId, amount, null, countersCacheManager);
+        var result = processDecrementCounter(cacheId, counterId, amount, countersCacheManager);
         log.info("Result for decrement counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
         handlePostDecrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endDecrementCounterRequest(decrementCounterRequestDetails);
     }
 
-    private DecrementCounterResult<I, K> processDecrementCounter(I cacheId, K counterId, long amount, String requestId,
+    private DecrementCounterResult<I, K> processDecrementCounter(I cacheId, K counterId, long amount,
                                                                   CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        log.info("Got decrement counter request for cache id {}, counterId {}, amount {}, request Id: {}", cacheId, counterId, amount, requestId);
+        log.info("Got decrement counter request for cache id {}, counterId {}, amount {}", cacheId, counterId, amount);
         var counterOpResult = countersCacheManager.decrementCounter(cacheId, counterId, amount);
         decrementCounterResult.clear();
         decrementCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         decrementCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
-        // path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            decrementCounterResult.setRequestId(requestId);
-        }
         decrementCounterResult.setStatus(counterOpResult.getStatus());
         decrementCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return decrementCounterResult;
     }
 
-    protected void handlePostDecrementCounter(I cacheId, DecrementCounterResult<I, K> result, ClientSession session,
-                                              CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
-                                              CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
-        var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
     /**
-     * Allocation-free variant of {@link #handlePostDecrementCounter} used by the direct counter path. The
-     * echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
-     * update reuses that same encoded message. The result's own String requestId is not read on this path.
+     * After a counter is decremented, send the result to the requester and any subscribers.
+     *
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected void handlePostDecrementCounter(I cacheId, DecrementCounterResult<I, K> result, ClientSession session,
                                               CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
@@ -515,43 +497,29 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = incrementCounterRequestDetails.getCacheId();
         K counterId = incrementCounterRequestDetails.getCounterId();
         long amount = incrementCounterRequestDetails.getAmount();
-        var result = processIncrementCounter(cacheId, counterId, amount, null, countersCacheManager);
+        var result = processIncrementCounter(cacheId, counterId, amount, countersCacheManager);
         log.info("Result for increment counter, cacheId: {}, counterId: {}, status: {}, counterValue: {}", cacheId, counterId, result.getStatus(), result.getCounterValue());
         handlePostIncrementCounter(cacheId, result, session, countersResponseEncoder, countersSubscriptionService, requestIdView);
         tracingService.endIncrementCounterRequest(incrementCounterRequestDetails);
     }
 
-    private IncrementCounterResult<I, K> processIncrementCounter(I cacheId, K counterId, long amount, String requestId,
+    private IncrementCounterResult<I, K> processIncrementCounter(I cacheId, K counterId, long amount,
                                                                   CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
-        log.info("Got increment counter request for cache id {}, counterId {}, amount {}, request Id: {}", cacheId, counterId, amount, requestId);
+        log.info("Got increment counter request for cache id {}, counterId {}, amount {}", cacheId, counterId, amount);
         var counterOpResult = countersCacheManager.incrementCounter(cacheId, counterId, amount);
         incrementCounterResult.clear();
         incrementCounterResult.getCacheId().copyFrom(counterOpResult.getCacheId());
         incrementCounterResult.getKey().copyFrom(counterOpResult.getKey());
-        // On the direct counter path requestId is null and travels via requestIdView instead; the bulk
-        // path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            incrementCounterResult.setRequestId(requestId);
-        }
         incrementCounterResult.setStatus(counterOpResult.getStatus());
         incrementCounterResult.setCounterValue(counterOpResult.getCounterValue());
         return incrementCounterResult;
     }
 
-    protected void handlePostIncrementCounter(I cacheId, IncrementCounterResult<I, K> result, ClientSession session,
-                                              CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
-                                              CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
-        var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
     /**
-     * Allocation-free variant of {@link #handlePostIncrementCounter} used by the direct counter path. The
-     * echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
-     * update reuses that same encoded message. The result's own String requestId is not read on this path.
+     * After a counter is incremented, send the result to the requester and any subscribers.
+     *
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected void handlePostIncrementCounter(I cacheId, IncrementCounterResult<I, K> result, ClientSession session,
                                               CountersCacheResponseEncoder<I, K, ReusableLong> countersResponseEncoder,
@@ -578,20 +546,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         tracingService.startHandleDeleteCache(requestDetails);
         I cacheId = requestDetails.getCacheId();
         log.info("DELETE CACHE ID ON REQUEST {}", cacheId);
-        var deleteCacheResult = processDeleteCache(cacheId, null, cacheManager);
+        var deleteCacheResult = processDeleteCache(cacheId, cacheManager);
         log.info("DELETE RESULT CACHE ID {}", deleteCacheResult.getCacheId());
         handlePostDeleteCache(cacheId, deleteCacheResult, session, responseEncoder, subscriptionService, requestIdView);
         tracingService.endHandleDeleteCache(requestDetails);
     }
 
-    private <VT extends Reusable> DeleteCacheResult<I> processDeleteCache(I cacheId, String requestId, CacheManager<I, K, VT> cacheManager) {
-        log.info("Got delete cache request for cache id {}, request id {}", cacheId, requestId);
+    private <VT extends Reusable> DeleteCacheResult<I> processDeleteCache(I cacheId, CacheManager<I, K, VT> cacheManager) {
+        log.info("Got delete cache request for cache id {}", cacheId);
         var res = cacheManager.deleteCache(cacheId);
-        // On the direct delete path requestId is null and travels via requestIdView instead; the bulk
-        // path still supplies a String to stamp onto the result.
-        if (requestId != null) {
-            res.setRequestId(requestId);
-        }
         return res;
     }
 
@@ -609,19 +572,14 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestDetails = getClearCacheRequestDetails(session, buffer, offset, decoder, clearCacheRequestDetails, requestIdView);
         tracingService.startHandleClearCache(requestDetails);
         I cacheId = requestDetails.getCacheId();
-        var clearCacheResult = processClearCache(cacheId, null, cacheManager);
+        var clearCacheResult = processClearCache(cacheId, cacheManager);
         handlePostClearCache(cacheId, clearCacheResult, session, responseEncoder, subscriptionService, requestIdView);
         tracingService.endHandleClearCache(requestDetails);
     }
 
-    private <VT extends Reusable> ClearCacheResult<I> processClearCache(I cacheId, String requestId, CacheManager<I, K, VT> cacheManager) {
-        log.info("Got clear cache request for cache id {} with requestId {}", cacheId, requestId);
+    private <VT extends Reusable> ClearCacheResult<I> processClearCache(I cacheId, CacheManager<I, K, VT> cacheManager) {
+        log.info("Got clear cache request for cache id {}", cacheId);
         var clearCacheResult = cacheManager.clearCache(cacheId);
-        // On the direct clear path requestId is null and travels via requestIdView instead; the bulk
-        // path still supplies a String to stamp onto the result.
-        if (requestId != null) {
-            clearCacheResult.setRequestId(requestId);
-        }
         return clearCacheResult;
     }
 
@@ -640,19 +598,14 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         tracingService.startRemoveCacheEntry(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
-        var removeCacheEntryResult = processRemoveCacheEntry(cacheId, key, null, cacheManager);
+        var removeCacheEntryResult = processRemoveCacheEntry(cacheId, key, cacheManager);
         handlePostRemoveCacheEntry(cacheId, key, removeCacheEntryResult, session, responseEncoder, subscriptionService, requestIdView);
         tracingService.endRemoveCacheEntry(requestDetails);
     }
 
-    private <VT extends Reusable> RemoveCacheEntryResult<I, K> processRemoveCacheEntry(I cacheId, K key, String requestId, CacheManager<I, K, VT> cacheManager) {
-        log.info("Got remove cache entry request for cache id {}, key {}, request Id: {}", cacheId, key, requestId);
+    private <VT extends Reusable> RemoveCacheEntryResult<I, K> processRemoveCacheEntry(I cacheId, K key, CacheManager<I, K, VT> cacheManager) {
+        log.info("Got remove cache entry request for cache id {}, key {}", cacheId, key);
         var removeCacheEntryResult = cacheManager.removeCacheEntry(cacheId, key);
-        // On the direct remove path requestId is null and travels via requestIdView instead; the bulk
-        // path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            removeCacheEntryResult.setRequestId(requestId);
-        }
         return removeCacheEntryResult;
     }
 
@@ -663,22 +616,17 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         tracingService.startCancelItemRemoval(cancelItemRemovalRequestDetails);
         I cacheId = cancelItemRemovalRequestDetails.getCacheId();
         K key = cancelItemRemovalRequestDetails.getKey();
-        var result = processCancelItemRemoval(cacheId, key, null, timerService);
+        var result = processCancelItemRemoval(cacheId, key, timerService);
         var length = responseEncoder.encodeItemRemovalCancelled(cacheId, key, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
         tracingService.endCancelItemRemoval(cancelItemRemovalRequestDetails);
     }
 
-    private CancelItemRemovalResult<I, K> processCancelItemRemoval(I cacheId, K key, String requestId, CacheTimerService<I, K> timerService) {
-        log.info("Got cancel item removal request for cache id {}, key {}, request Id: {}", cacheId, key, requestId);
+    private CancelItemRemovalResult<I, K> processCancelItemRemoval(I cacheId, K key, CacheTimerService<I, K> timerService) {
+        log.info("Got cancel item removal request for cache id {}, key {}", cacheId, key);
         cancelItemRemovalResult.clear();
         cancelItemRemovalResult.getCacheId().copyFrom(cacheId);
         cancelItemRemovalResult.getKey().copyFrom(key);
-        // On the direct cancel path requestId is null and travels via requestIdView instead; the bulk
-        // path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            cancelItemRemovalResult.setRequestId(requestId);
-        }
         boolean cancelled = timerService.cancelItemRemoval(cacheId, key);
         cancelItemRemovalResult.setCancelled(cancelled);
         cancelItemRemovalResult.setStatus(cancelled ? CacheOperationStatus.SUCCESS : CacheOperationStatus.UNKNOWN_KEY);
@@ -702,19 +650,14 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
         VT patch = requestDetails.getValue();
-        var patchValueResult = processPatchValue(cacheId, key, patch, null, cacheManager);
+        var patchValueResult = processPatchValue(cacheId, key, patch, cacheManager);
         handlePostPatchValue(cacheId, key, patch, patchValueResult, session, responseEncoder, subscriptionService, patchSubscriptionService, requestIdView);
         tracingService.endPatchValue(requestDetails);
     }
 
-    private <VT extends Reusable> PatchValueResult<I, K, VT> processPatchValue(I cacheId, K key, VT patch, String requestId, CacheManager<I, K, VT> cacheManager) {
-        log.info("Got patch value request for cache id {}, key {}, request Id: {}", cacheId, key, requestId);
+    private <VT extends Reusable> PatchValueResult<I, K, VT> processPatchValue(I cacheId, K key, VT patch, CacheManager<I, K, VT> cacheManager) {
+        log.info("Got patch value request for cache id {}, key {}", cacheId, key);
         var patchValueResult = cacheManager.patchValue(cacheId, key, patch);
-        // On the direct patch path requestId is null and travels via requestIdView instead (written straight
-        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            patchValueResult.setRequestId(requestId);
-        }
         return patchValueResult;
     }
 
@@ -735,15 +678,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         K key = requestDetails.getKey();
         VT value = requestDetails.getValue();
         long ttl = requestDetails.getTtl();
-        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, null, session, buffer, offset, requestIdView, responseEncoder, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, session, buffer, offset, requestIdView, responseEncoder, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
 
         log.info("Result for add entry, key: {}, status: {}, ", addCacheEntryResult.getEntryKey(), addCacheEntryResult.getStatus());
         handlePostAddCacheEntry(cacheId, key, value, addCacheEntryResult, session, responseEncoder, subscriptionService, patchSubscriptionService, mergePatchOut, requestIdView);
         tracingService.endAddCacheEntry(requestDetails);
     }
 
-    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, String requestId, ClientSession session, DirectBuffer buffer, int offset, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
-        log.info("Got add cache entry request for cache id {}, key {}, value {}, ttl {}, request Id: {}", cacheId, key, value, ttl, requestId);
+    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, ClientSession session, DirectBuffer buffer, int offset, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
+        log.info("Got add cache entry request for cache id {}, key {}, value {}, ttl {}", cacheId, key, value, ttl);
         var cache = cacheManager.getCache(cacheId);
 
         if (cache == null) {
@@ -753,15 +696,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 cache = cacheManager.getCache(cacheId);
             } else {
                 if(session!=null){
-                    // Direct (non-bulk) path: the requestId lives in requestIdView, not a String.
                     handleMissingCacheOnAddEntry(session, buffer, offset, cacheId, key, value, requestIdView, responseEncoder, subscriptionService);
                 }
                 addEntryFailureResult.clear();
-                // On the direct add path requestId is null and travels via requestIdView instead; the bulk
-                // path supplies a String that still needs stamping onto the result for the bulk response.
-                if (requestId != null) {
-                    addEntryFailureResult.setRequestId(requestId);
-                }
                 addEntryFailureResult.getCacheId().copyFrom(cacheId);
                 addEntryFailureResult.getEntryKey().copyFrom(key);
                 addEntryFailureResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
@@ -784,11 +721,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         }
 
         var addCacheEntryResult = cache.add(key, value, patchOut);
-        // On the direct add path requestId is null (it travels via requestIdView and is written straight
-        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            addCacheEntryResult.setRequestId(requestId);
-        }
 
         if (ttl > 0 && addCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
             long now = cluster.time();
@@ -832,20 +764,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         tracingService.startGetCacheEntry(requestDetails);
         I cacheId = requestDetails.getCacheId();
         K key = requestDetails.getKey();
-        var getCacheEntryResult = processGetCacheEntry(cacheId, key, null, cacheManager);
+        var getCacheEntryResult = processGetCacheEntry(cacheId, key, cacheManager);
         log.info("Sending GET result: cacheId {}, key {}, value {}, status {}", cacheId, key, getCacheEntryResult.getEntryValue(), getCacheEntryResult.getStatus());
         handlePostGetCacheEntry(cacheId, key, getCacheEntryResult, session, responseEncoder, requestIdView);
         tracingService.endGetCacheEntry(requestDetails);
     }
 
-    private <VT extends Reusable> GetCacheEntryResult<I, K, VT> processGetCacheEntry(I cacheId, K key, String requestId, CacheManager<I, K, VT> cacheManager) {
-        log.info("Got get cache entry for cache id {} on key {}, requestId {}", cacheId, key, requestId);
+    private <VT extends Reusable> GetCacheEntryResult<I, K, VT> processGetCacheEntry(I cacheId, K key, CacheManager<I, K, VT> cacheManager) {
+        log.info("Got get cache entry for cache id {} on key {}", cacheId, key);
         var getCacheEntryResult = cacheManager.getCacheEntry(cacheId, key);
-        // On the direct get path requestId is null and travels via requestIdView instead (written straight
-        // into the response); the bulk path supplies a String that the bulk response reads back off the result.
-        if (requestId != null) {
-            getCacheEntryResult.setRequestId(requestId);
-        }
         return getCacheEntryResult;
     }
 
@@ -862,11 +789,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var requestDetails = getAllCacheEntriesRequestDetails(session, buffer, offset, decoder, getAllCacheEntriesRequestDetails);
         tracingService.startGetAllCacheEntries(requestDetails);
         I cacheId = requestDetails.getCacheId();
-        var requestId = requestDetails.getRequestId();
+        var requestId = requestDetails.requestId();
         log.info("Got get cache content for cache id {}, requestId {}", cacheId, requestId);
 
         var getAllCacheEntriesResult = cacheManager.getAllCacheEntries(cacheId);
-        getAllCacheEntriesResult.setRequestId(requestId);
+        getAllCacheEntriesResult.requestId().copyFrom(requestId);
         getAllCacheEntriesResult.getCacheId().copyFrom(cacheId);
         handlePostGetAllCacheEntries(cacheId, getAllCacheEntriesResult, session, encoder);
         tracingService.endGetAllCacheEntries(requestDetails);
@@ -912,20 +839,15 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         CreateCacheRequestDetails<I> requestDetails = getCreateCacheRequestDetails(session, buffer, offset, decoder, createCacheRequestDetails, requestIdView);
         tracingService.startCreateCacheRequest(requestDetails);
         I cacheId = requestDetails.getCacheId();
-        var cacheCreationResult = processCreateCache(cacheId, null, cacheManager);
+        var cacheCreationResult = processCreateCache(cacheId, cacheManager);
         log.info("Will send result: " + cacheCreationResult.getStatus());
         handlePostCreateCache(cacheId, cacheCreationResult, session, encoder, requestIdView);
         tracingService.endCreateCacheRequest(requestDetails);
     }
 
-    private <VT extends Reusable> CreateCacheResult<I> processCreateCache(I cacheId, String requestId, CacheManager<I,K, VT> cacheManager) {
-        log.info("Got create cache request for cache id {}, request Id: {}", cacheId, requestId);
+    private <VT extends Reusable> CreateCacheResult<I> processCreateCache(I cacheId, CacheManager<I,K, VT> cacheManager) {
+        log.info("Got create cache request for cache id {}", cacheId);
         var cacheCreationResult = cacheManager.createCache(cacheId);
-        // On the direct create path requestId is null and travels via requestIdView instead; the bulk
-        // path still supplies a String to stamp onto the result.
-        if (requestId != null) {
-            cacheCreationResult.setRequestId(requestId);
-        }
         return cacheCreationResult;
     }
 
@@ -962,13 +884,13 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     void handleGetAllTimers(ClientSession session, DirectBuffer buffer, int offset) {
         decoder.decodeGetAllTimersRequest(buffer, offset, getAllTimersRequestDetails);
         tracingService.startGetAllTimersRequest(getAllTimersRequestDetails);
-        var requestId = getAllTimersRequestDetails.getRequestId();
+        var requestId = getAllTimersRequestDetails.requestId();
         log.info("Got request for all timers, request Id: {}", requestId);
 
         allTimersResult.clear();
         allTimersResult.setOperationStatus(CacheOperationStatus.SUCCESS);
         allTimersResult.setEndOfBatch(true);
-        allTimersResult.setRequestId(requestId);
+        allTimersResult.requestId().copyFrom(requestId);
 
         cacheTimerService.forEachTimer(cacheTimerCollector);
         cacheCountersTimerService.forEachTimer(counterTimerCollector);
@@ -1008,7 +930,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     <VT extends Reusable> void handleCacheSubscriptionRequest(ClientSession session, DirectBuffer buffer, int offset, CacheRequestDecoder<I, K, VT> decoder, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I,K, VT> subscriptionService, CacheSubscriptionService<I,K, VT> patchSubscriptionService, CacheManager<I,K, VT> cacheManager) {
         CacheSubscriptionRequestDetails<I, K> requestDetails = getCacheSubscriptionRequest(session, buffer, offset, decoder, cacheSubscribeRequestDetails);
         tracingService.startCacheSubscriptionRequest(requestDetails);
-        var requestId = requestDetails.getRequestId();
+        var requestId = requestDetails.requestId();
         var cacheIds = requestDetails.getCacheId();
         var keys = requestDetails.getSubscriptionKey();
         var modes = requestDetails.getSubscriptionMode();
@@ -1111,9 +1033,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                               CacheTimerService<I, K> cacheTimerService_, CacheTimerService<I, K> cacheCountersTimerService_) {
         BulkCacheOpsRequestDetails<I,K,V> requestDetails = getBulkOpsRequest(session, buffer, offset, bulkCacheOpsRequestDetails);
         tracingService.startBulkOpsRequest(requestDetails);
-        var requestId = requestDetails.getRequestId();
-        log.info("Got bulk operations request with Id: {}", requestId);
-        processBulkOperations(session, requestId, requestDetails, cacheManager, countersCacheManager_, encoder, countersEncoder, subscriptionService, countersSubscriptionService_, counterCacheValueSupplier, cacheTimerService_, cacheCountersTimerService_);
+        log.info("Got bulk operations request with Id: {}", requestDetails.requestId());
+        processBulkOperations(session, requestDetails, cacheManager, countersCacheManager_, encoder, countersEncoder, subscriptionService, countersSubscriptionService_, counterCacheValueSupplier, cacheTimerService_, cacheCountersTimerService_);
 
         tracingService.endBulkOpsRequest(requestDetails);
 
@@ -1123,7 +1044,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     /**
      * Process every operation in a bulk request, publishing the response in chunks.
      */
-    private void processBulkOperations(ClientSession session, String requestId, BulkCacheOpsRequestDetails<I,K,V> requestDetails,
+    private void processBulkOperations(ClientSession session, BulkCacheOpsRequestDetails<I,K,V> requestDetails,
                                        CacheManager<I, K, V> cacheManager, CountersCacheManager<I, K, ReusableLong> countersCacheManager,
                                        CacheResponseEncoder<I, K, V> encoder_,
                                        CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder,
@@ -1133,7 +1054,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                        CacheTimerService<I, K> cacheTimerService_, CacheTimerService<I, K> cacheCountersTimerService_) {
 
         bulkOpsResult.clear();
-        bulkOpsResult.setRequestId(requestId);
+        bulkOpsResult.requestId().copyFrom(requestDetails.requestId());
 
         var operations = requestDetails.getOperations();
         int total = operations.size();
@@ -1163,7 +1084,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 case DECREMENT_COUNTER -> handleBulkOpDecrementCounter(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
                 case SET_COUNTER -> handleBulkOpSetCounter(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
 
-                case NONE -> log.warn("Ignoring bulk operation with type NONE for request {}", op.getRequestId());
+                case NONE -> log.warn("Ignoring bulk operation with type NONE for request {}", op.requestId());
             }
             sinceFlush++;
 
@@ -1191,14 +1112,13 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long amount = op.getCounterValue();
-        var requestId = op.getRequestId();
-        var result = processDecrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
+        var result = processDecrementCounter(cacheId, counterId, amount, countersCacheManager);
         log.debug("Bulk request, decrement counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostDecrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+            handlePostDecrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService, op.requestId().asBytes());
         }
     }
 
@@ -1206,37 +1126,34 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long amount = op.getCounterValue();
-        var requestId = op.getRequestId();
-        var result = processIncrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
+        var result = processIncrementCounter(cacheId, counterId, amount, countersCacheManager);
         log.debug("Bulk request, increment counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostIncrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+            handlePostIncrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService, op.requestId().asBytes());
         }
     }
 
     private <VT extends Reusable> void handleBulkOpRemoveItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService) {
         I cacheId = op.getCacheId();
-        var requestId = op.getRequestId();
         K key = op.getKey();
-        var result = processRemoveCacheEntry(cacheId, key, requestId, cacheManager);
+        var result = processRemoveCacheEntry(cacheId, key, cacheManager);
 
         log.debug("Bulk request, remove item result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
             // update the subscription service
-            handlePostRemoveCacheEntry(cacheId, key, result, null, encoder_, subscriptionService);
+            handlePostRemoveCacheEntry(cacheId, key, result, null, encoder_, subscriptionService, op.requestId().asBytes());
         }
     }
 
     private void handleBulkOpCancelItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheTimerService<I, K> timerService) {
         I cacheId = op.getCacheId();
         K key = op.getKey();
-        var requestId = op.getRequestId();
-        var result = processCancelItemRemoval(cacheId, key, requestId, timerService);
+        var result = processCancelItemRemoval(cacheId, key, timerService);
         log.debug("Bulk request, cancel item removal result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
     }
@@ -1245,62 +1162,58 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long counterValue = op.getCounterValue();
-        var requestId = op.getRequestId();
-        var result = processSetCounter(cacheId, counterId, counterValue, requestId, countersCacheManager);
+        var result = processSetCounter(cacheId, counterId, counterValue, countersCacheManager);
         log.debug("Bulk request, set counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostSetCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+            handlePostSetCounter(cacheId, result, null, countersEncoder, countersSubscriptionService, op.requestId().asBytes());
         }
     }
 
     private <VT extends Reusable> void handleBulkOpPatchItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, VT patch, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService) {
         I cacheId = op.getCacheId();
         K key = op.getKey();
-        var requestId = op.getRequestId();
-        var result = processPatchValue(cacheId, key, patch, requestId, cacheManager);
+        var result = processPatchValue(cacheId, key, patch, cacheManager);
         log.debug("Bulk request, patch item result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostPatchValue(cacheId, key, patch, result, null, encoder_, subscriptionService, patchSubscriptionService);
+            handlePostPatchValue(cacheId, key, patch, result, null, encoder_, subscriptionService, patchSubscriptionService, op.requestId().asBytes());
         }
     }
 
     private <VT extends Reusable> void handleBulkOpDeleteCache(CacheOperationRequestDetails<I,K,V> op, BulkCacheOpsResult<I,K,V> bulkOpsResult, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService) {
         I cacheId = op.getCacheId();
-        var result = processDeleteCache(cacheId, op.getRequestId(), cacheManager);
+        var result = processDeleteCache(cacheId, cacheManager);
         log.debug("Bulk request, delete cache result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostDeleteCache(cacheId, result, null, encoder_, subscriptionService);
+            handlePostDeleteCache(cacheId, result, null, encoder_, subscriptionService, op.requestId().asBytes());
         }
     }
 
     private <VT extends Reusable> void handleBulkOpGetItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager) {
         I cacheId = op.getCacheId();
-        var requestId = op.getRequestId();
         K key = op.getKey();
-        GetCacheEntryResult<I, K, VT> result = processGetCacheEntry(cacheId, key, requestId, cacheManager);
+        GetCacheEntryResult<I, K, VT> result = processGetCacheEntry(cacheId, key, cacheManager);
         log.debug("Bulk request, get item result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey(), result.getEntryValue());
     }
 
     private <VT extends Reusable> void handleBulkOpClearCache(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService) {
         I cacheId = op.getCacheId();
-        var requestId = op.getRequestId();
-        var result = processClearCache(cacheId, requestId, cacheManager);
+        var result = processClearCache(cacheId, cacheManager);
         log.debug("Bulk request, clear cache result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostClearCache(cacheId, result, null, encoder_, subscriptionService);
+            handlePostClearCache(cacheId, result, null, encoder_, subscriptionService, op.requestId().asBytes());
         }
     }
 
@@ -1308,14 +1221,13 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         K key = op.getKey();
         var ttl = op.getTtl();
-        var requestId = op.getRequestId();
-        var result = processAddCacheEntry(cacheId, key, value, ttl, requestId, null, null, 0, null, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var result = processAddCacheEntry(cacheId, key, value, ttl, null, null, 0, null, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
         log.info("Bulk request, add item result: {}, value: {}", result, value);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey());
 
         // update the subscription service
         if (result.getStatus() == CacheOperationStatus.SUCCESS) {
-            handlePostAddCacheEntry(cacheId, key, value, result, null, encoder_, subscriptionService, patchSubscriptionService, mergePatchOut);
+            handlePostAddCacheEntry(cacheId, key, value, result, null, encoder_, subscriptionService, patchSubscriptionService, mergePatchOut, op.requestId().asBytes());
         }
     }
 
@@ -1330,8 +1242,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
 
     private <VT extends Reusable> void handleBulkOpCreateCache(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager) {
         I cacheId = op.getCacheId();
-        var requestId = op.getRequestId();
-        var result = processCreateCache(cacheId, requestId, cacheManager);
+        var result = processCreateCache(cacheId, cacheManager);
         log.debug("Bulk request, create cache result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId());
     }
@@ -1611,18 +1522,16 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
-     * After an entry is added to a cache, send out a EntryCreated message.
+     * After an entry is added, send the result to the requester and the update to any subscribers.
      *
-     * @param cacheId             The ID of the cache in which the entry was created.
-     * @param addCacheEntryResult The result from the request to add an entry.
-     * @param session             The client session.
-     * @param encoder
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
-    protected <VT extends Reusable> void handlePostAddCacheEntry(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchResult) {
-        var addCacheEntryResultLength = encoder.encodeAddCacheEntryResult(cacheId, key, addCacheEntryResult, egressBuffer);
+    protected <VT extends Reusable> void handlePostAddCacheEntry(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchResult, DirectBuffer requestIdView) {
+        var addCacheEntryResultLength = encoder.encodeAddCacheEntryResult(cacheId, key, addCacheEntryResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, addCacheEntryResultLength);
 
-        var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, addCacheEntryResult, egressBuffer);
+        var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, addCacheEntryResult, requestIdView, egressBuffer);
         subscriptionService.handleEntryAdded(addCacheEntryResult, egressBuffer, key, value, entryUpdatedLength);
 
         // If a patch subscriber is listening, notify it of the add according to the merge patch outcome:
@@ -1643,40 +1552,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
             if (patchStatus == CacheOperationStatus.SUCCESS) {
                 VT patchValue = mergePatchResult.getEntryValue();
                 patchEntryUpdateResult.clear();
-                patchEntryUpdateResult.setRequestId(addCacheEntryResult.getRequestId());
-                patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
-                patchEntryUpdateResult.getEntryKey().copyFrom(key);
-                patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
-
-                var entryPatchedLength = encoder.encodeEntryPatched(key, patchValue, patchEntryUpdateResult, egressBuffer);
-                patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, patchValue, entryPatchedLength);
-            } else if (patchStatus == CacheOperationStatus.UNKNOWN_KEY || patchStatus == CacheOperationStatus.ERROR) {
-                notifyPatchSubscriberWithFullValue(cacheId, key, value, addCacheEntryResult, encoder, patchSubscriptionService);
-            }
-        }
-    }
-
-    /**
-     * Allocation-free variant of {@link #handlePostAddCacheEntry} used by the direct (non-bulk) add path.
-     * The echoed requestId is written straight from {@code requestIdView} into every response message -
-     * the direct client reply, the subscriber broadcast and any patch-subscriber notification - so no
-     * requestId String is materialized. The result's own String requestId is not read on this path.
-     *
-     * @param requestIdView Buffer wrapped onto the original request's requestId bytes.
-     */
-    protected <VT extends Reusable> void handlePostAddCacheEntry(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchResult, DirectBuffer requestIdView) {
-        var addCacheEntryResultLength = encoder.encodeAddCacheEntryResult(cacheId, key, addCacheEntryResult, requestIdView, egressBuffer);
-        sendMessage(session, egressBuffer, addCacheEntryResultLength);
-
-        var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, addCacheEntryResult, requestIdView, egressBuffer);
-        subscriptionService.handleEntryAdded(addCacheEntryResult, egressBuffer, key, value, entryUpdatedLength);
-
-        // See the String-based overload for the SUCCESS / UNKNOWN_KEY / ERROR / NONE merge-patch rationale.
-        if (patchSubscriptionService != null && mergePatchResult != null) {
-            var patchStatus = mergePatchResult.getStatus();
-            if (patchStatus == CacheOperationStatus.SUCCESS) {
-                VT patchValue = mergePatchResult.getEntryValue();
-                patchEntryUpdateResult.clear();
                 // requestId is echoed from requestIdView by the encode, not stamped onto the result.
                 patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
                 patchEntryUpdateResult.getEntryKey().copyFrom(key);
@@ -1685,7 +1560,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 var entryPatchedLength = encoder.encodeEntryPatched(key, patchValue, patchEntryUpdateResult, requestIdView, egressBuffer);
                 patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, patchValue, entryPatchedLength);
             } else if (patchStatus == CacheOperationStatus.UNKNOWN_KEY || patchStatus == CacheOperationStatus.ERROR) {
-                notifyPatchSubscriberWithFullValue(cacheId, key, value, addCacheEntryResult, encoder, patchSubscriptionService, requestIdView);
+                notifyPatchSubscriberWithFullValue(cacheId, key, value, encoder, patchSubscriptionService, requestIdView);
             }
         }
     }
@@ -1695,30 +1570,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * baseline of a first insert (no prior value to diff against) and as the fallback when a valid merge
      * patch could not be computed. In either case sending the whole value - rather than nothing - keeps the
      * patch subscriber from silently holding a stale view.
-     *
-     * @param cacheId               The cache the entry was added to.
-     * @param key                   The key of the added entry.
-     * @param value                 The whole new value to send.
-     * @param addCacheEntryResult   The add result, used for the request id.
-     * @param encoder               The response encoder to use.
-     * @param patchSubscriptionService The patch subscription service to notify.
      */
-    private <VT extends Reusable> void notifyPatchSubscriberWithFullValue(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> patchSubscriptionService) {
-        patchEntryUpdateResult.clear();
-        patchEntryUpdateResult.setRequestId(addCacheEntryResult.getRequestId());
-        patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
-        patchEntryUpdateResult.getEntryKey().copyFrom(key);
-        patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
-
-        var fullValueLength = encoder.encodeEntryUpdated(key, value, patchEntryUpdateResult, egressBuffer);
-        patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, fullValueLength);
-    }
-
-    /**
-     * Allocation-free variant of {@link #notifyPatchSubscriberWithFullValue} that echoes the requestId
-     * straight from {@code requestIdView} rather than off the result's String.
-     */
-    private <VT extends Reusable> void notifyPatchSubscriberWithFullValue(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> patchSubscriptionService, DirectBuffer requestIdView) {
+    private <VT extends Reusable> void notifyPatchSubscriberWithFullValue(I cacheId, K key, VT value, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> patchSubscriptionService, DirectBuffer requestIdView) {
         patchEntryUpdateResult.clear();
         // requestId is echoed from requestIdView by the encode, not stamped onto the result.
         patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
@@ -1755,44 +1608,10 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
-     * After an entry is patched, send out a CacheEntryPatched message reporting the outcome.
+     * After a value is patched, send the result to the requester and the update to any subscribers.
      *
-     * @param cacheId          The ID of the cache in which the entry was patched.
-     * @param key              The key of the entry that was patched.
-     * @param patchValueResult The result from the request to patch the entry.
-     * @param session          The client session.
-     * @param encoder          The response encoder to use.
-     * @param subscriptionService The subscription service used to notify subscribers of the new value.
-     */
-    protected <VT extends Reusable> void handlePostPatchValue(I cacheId, K key, VT patch, PatchValueResult<I, K, VT> patchValueResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService) {
-        var length = encoder.encodePatchValueResult(cacheId, patchValueResult, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-
-        if (patchValueResult.getStatus() == CacheOperationStatus.SUCCESS) {
-            VT value = patchValueResult.getEntryValue();
-            patchEntryUpdateResult.clear();
-            patchEntryUpdateResult.setRequestId(patchValueResult.getRequestId());
-            patchEntryUpdateResult.getCacheId().copyFrom(cacheId);
-            patchEntryUpdateResult.getEntryKey().copyFrom(key);
-            patchEntryUpdateResult.setStatus(CacheOperationStatus.SUCCESS);
-
-            var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, patchEntryUpdateResult, egressBuffer);
-            subscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, entryUpdatedLength);
-
-            if (patchSubscriptionService != null) {
-                var entryPatchedLength = encoder.encodeEntryPatched(key, patch, patchEntryUpdateResult, egressBuffer);
-                patchSubscriptionService.handleEntryAdded(patchEntryUpdateResult, egressBuffer, key, value, entryPatchedLength);
-            }
-        }
-    }
-
-    /**
-     * Allocation-free variant of {@link #handlePostPatchValue} used by the direct (non-bulk) patch path.
-     * The echoed requestId is written straight from {@code requestIdView} into every response message -
-     * the patch result and any subscriber notifications - so no requestId String is materialized. The
-     * result's own String requestId is not read on this path.
-     *
-     * @param requestIdView Buffer wrapped onto the original request's requestId bytes.
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected <VT extends Reusable> void handlePostPatchValue(I cacheId, K key, VT patch, PatchValueResult<I, K, VT> patchValueResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodePatchValueResult(cacheId, patchValueResult, requestIdView, egressBuffer);
@@ -1830,26 +1649,10 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
-     * After an entry is removed from the cache, send out a EntryRemoved message.
+     * After an entry is removed, send the result to the requester and any subscribers.
      *
-     * @param cacheId                The ID of the cache in which the entry was removed.
-     * @param removeCacheEntryResult The result from the request to remove an entry.
-     * @param session                The client session.
-     * @param encoder
-     */
-    protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (removeCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
-    /**
-     * Allocation-free variant of {@link #handlePostRemoveCacheEntry} used by the direct (non-bulk) remove
-     * path. The echoed requestId is written straight from {@code requestIdView} into the response; the
-     * subscriber notification reuses that same encoded message. The result's own String requestId is not
-     * read on this path.
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, requestIdView, egressBuffer);
@@ -1867,31 +1670,16 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
      * @param removeCacheEntryResult The result from the request to remove an entry.
      * @param encoder
      */
-    protected <VT extends Reusable> void handlePostRemoveTimerCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, egressBuffer);
+    protected <VT extends Reusable> void handlePostRemoveTimerCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
+        var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, requestIdView, egressBuffer);
         subscriptionService.handleTimerEntryRemoved(removeCacheEntryResult, egressBuffer, length);
     }
 
     /**
-     * After a cache is cleared, send out a CacheCleared message.
+     * After a cache is cleared, send the result to the requester and any subscribers.
      *
-     * @param cacheId          The ID of the cache in which the entry was removed.
-     * @param clearCacheResult The result from the request to clear a cache.
-     * @param session          The client session.
-     * @param encoder
-     */
-    protected <VT extends Reusable> void handlePostClearCache(I cacheId, ClearCacheResult<I> clearCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        var length = encoder.encodeCacheCleared(cacheId, clearCacheResult, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (clearCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleClearCache(clearCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
-    /**
-     * Allocation-free variant of {@link #handlePostClearCache} used by the direct (non-bulk) clear path.
-     * The echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
-     * notification reuses that same encoded message. The result's own String requestId is not read here.
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected <VT extends Reusable> void handlePostClearCache(I cacheId, ClearCacheResult<I> clearCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeCacheCleared(cacheId, clearCacheResult, requestIdView, egressBuffer);
@@ -1902,25 +1690,10 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
-     * After a cache is deleted, send out a CacheDeleted message.
+     * After a cache is deleted, send the result to the requester and any subscribers.
      *
-     * @param cacheId           The ID of the cache which was deleted.
-     * @param deleteCacheResult The result of deleting the cache.
-     * @param session           The client session.
-     * @param encoder
-     */
-    protected <VT extends Reusable> void handlePostDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        var length = encoder.encodeDeleteCache(cacheId, deleteCacheResult, egressBuffer);
-        sendMessage(session, egressBuffer, length);
-        if (deleteCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
-            subscriptionService.handleDeleteCache(deleteCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
-        }
-    }
-
-    /**
-     * Allocation-free variant of {@link #handlePostDeleteCache} used by the direct (non-bulk) delete path.
-     * The echoed requestId is written straight from {@code requestIdView} into the response; the subscriber
-     * notification reuses that same encoded message. The result's own String requestId is not read here.
+     * @param session       The requester, or null for an operation in a bulk request.
+     * @param requestIdView The request id's bytes, written straight into each message.
      */
     protected <VT extends Reusable> void handlePostDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeDeleteCache(cacheId, deleteCacheResult, requestIdView, egressBuffer);

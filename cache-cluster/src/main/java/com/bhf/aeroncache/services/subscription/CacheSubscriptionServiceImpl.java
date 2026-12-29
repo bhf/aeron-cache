@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.subscription;
 
 import com.bhf.aeroncache.models.CompoundCacheKey;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.requests.CacheUnsubscribeRequestDetails;
 import com.bhf.aeroncache.models.results.*;
@@ -8,6 +9,7 @@ import com.bhf.aeroncache.services.subscription.metrics.SubscriptionServiceMetri
 import io.aeron.cluster.service.ClientSession;
 import lombok.extern.log4j.Log4j2;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.collections.ObjectHashSet;
 import org.agrona.concurrent.IdleStrategy;
 
 import java.util.*;
@@ -22,10 +24,12 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     private final Supplier<I> indexSupplier;
     private final Supplier<K> keySupplier;
     private final SubscriptionServiceMetrics metrics;
-    private final Map<I, Set<ClientSession>> wholeCacheSubscriptions = new HashMap<>();
-    private final Map<CompoundCacheKey<I, K>, Set<ClientSession>> keySubscriptions = new HashMap<>();
+    // These sets reuse their iterator, so sending an update to subscribers does not allocate one.
+    private final Map<I, ObjectHashSet<ClientSession>> wholeCacheSubscriptions = new HashMap<>();
+    private final Map<CompoundCacheKey<I, K>, ObjectHashSet<ClientSession>> keySubscriptions = new HashMap<>();
     private final CompoundCacheKey<I, K> keyLookupKey;
-    private final Set<ClientSession> sessionUnionScratch = new HashSet<>();
+    private final ObjectHashSet<ClientSession> sessionUnionScratch = new ObjectHashSet<>();
+    private final ObjectHashSet<ClientSession> noSessions = new ObjectHashSet<>();
 
     /**
      * Current number of active subscriptions, where one subscription is one session registered against
@@ -50,10 +54,10 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     }
 
     @Override
-    public CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, String requestId) {
-        Set<ClientSession> existingSubscribers = wholeCacheSubscriptions.get(cacheId);
+    public CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, RequestId requestId) {
+        ObjectHashSet<ClientSession> existingSubscribers = wholeCacheSubscriptions.get(cacheId);
         if (existingSubscribers == null) {
-            existingSubscribers = new HashSet<>();
+            existingSubscribers = new ObjectHashSet<>();
             var storedId = indexSupplier.get();
             storedId.copyFrom(cacheId);
             wholeCacheSubscriptions.put(storedId, existingSubscribers);
@@ -62,14 +66,14 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     }
 
     @Override
-    public CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, K key, String requestId) {
+    public CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, K key, RequestId requestId) {
         keyLookupKey.clear();
         keyLookupKey.getCacheId().copyFrom(cacheId);
         keyLookupKey.getKey().copyFrom(key);
 
-        Set<ClientSession> existingSubscribers = keySubscriptions.get(keyLookupKey);
+        ObjectHashSet<ClientSession> existingSubscribers = keySubscriptions.get(keyLookupKey);
         if (existingSubscribers == null) {
-            existingSubscribers = new HashSet<>();
+            existingSubscribers = new ObjectHashSet<>();
             var storedKey = new CompoundCacheKey<>(indexSupplier.get(), keySupplier.get());
             storedKey.getCacheId().copyFrom(cacheId);
             storedKey.getKey().copyFrom(key);
@@ -79,10 +83,10 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     }
 
     private CacheSubscriptionResult<I,K,V> recordSubscription(ClientSession session, I cacheId,
-                                                              Set<ClientSession> subscribers, String requestId,
+                                                              Set<ClientSession> subscribers, RequestId requestId,
                                                               boolean wholeCacheSubscription) {
         subscriptionResult.clear();
-        subscriptionResult.setRequestId(requestId);
+        subscriptionResult.requestId().copyFrom(requestId);
         subscriptionResult.getCacheId().copyFrom(cacheId);
         if (subscribers.add(session)) {
             subscriptionResult.setStatus(CacheOperationStatus.SUCCESS);
@@ -174,12 +178,12 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
      * @return
      */
     private Set<ClientSession> getSessionsForKey(I cacheId, K key) {
-        var wholeCacheSessions = wholeCacheSubscriptions.getOrDefault(cacheId, Collections.emptySet());
+        var wholeCacheSessions = wholeCacheSubscriptions.getOrDefault(cacheId, noSessions);
 
         keyLookupKey.clear();
         keyLookupKey.getCacheId().copyFrom(cacheId);
         keyLookupKey.getKey().copyFrom(key);
-        var keySessions = keySubscriptions.getOrDefault(keyLookupKey, Collections.emptySet());
+        var keySessions = keySubscriptions.getOrDefault(keyLookupKey, noSessions);
 
         if (keySessions.isEmpty()) {
             return wholeCacheSessions;
@@ -199,7 +203,7 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
      * @return
      */
     private Set<ClientSession> getAllSessionsForCache(I cacheId) {
-        var wholeCacheSessions = wholeCacheSubscriptions.getOrDefault(cacheId, Collections.emptySet());
+        var wholeCacheSessions = wholeCacheSubscriptions.getOrDefault(cacheId, noSessions);
 
         boolean keyMatched = false;
         for (var entry : keySubscriptions.entrySet()) {

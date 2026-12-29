@@ -6,10 +6,15 @@ import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.CacheOperationRequest;
 import com.bhf.aeroncache.models.requests.AddCacheEntryRequestDetails;
 import com.bhf.aeroncache.models.requests.BulkCacheOpsRequestDetails;
+import com.bhf.aeroncache.models.requests.CacheSubscriptionRequestDetails;
+import com.bhf.aeroncache.models.requests.CancelItemRemovalRequestDetails;
 import com.bhf.aeroncache.models.requests.CreateCacheRequestDetails;
+import com.bhf.aeroncache.models.requests.GetAllCacheEntriesRequestDetails;
+import com.bhf.aeroncache.models.requests.GetAllTimersRequestDetails;
 import com.bhf.aeroncache.models.requests.GetCacheEntryRequestDetails;
 import com.bhf.aeroncache.models.requests.PatchValueRequestDetails;
 import com.bhf.aeroncache.models.requests.RemoveCacheEntryRequestDetails;
+import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.types.ReusableString;
 import com.bhf.aeroncache.utils.SupplierUtils;
@@ -21,10 +26,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Proves the backend buffer-backed decoder reads the unchanged SBE wire format. Requests are encoded
@@ -298,5 +306,60 @@ class ReusableBytesCacheRequestDecoderTest {
         assertEquals("cache-2", operations.get(1).getCacheId().asString());
         assertEquals("key-2", operations.get(1).getKey().asString());
         assertEquals("value-2", operations.get(1).getValue().asString());
+    }
+
+    @Test
+    @DisplayName("cancel wraps the request id onto the view and keeps cache id and key")
+    void cancelWrapsRequestIdViewAndPreservesFieldOrder() {
+        encoder.encodeCancelItemRemoval(REQUEST_ID, rs(CACHE_ID), rs(KEY), buffer);
+        var details = new CancelItemRemovalRequestDetails<>(new ReusableBytes(), new ReusableBytes());
+        var requestIdView = new UnsafeBuffer(new byte[0]);
+
+        decoder.decodeCancelItemRemovalRequest(buffer, 0, details, requestIdView);
+
+        assertEquals(REQUEST_ID, requestIdView.getStringWithoutLengthUtf8(0, requestIdView.capacity()));
+        assertEquals(CACHE_ID, details.getCacheId().asString());
+        assertEquals(KEY, details.getKey().asString());
+    }
+
+    @Test
+    @DisplayName("subscribe round-trips each cache id, key and mode, with no key for a whole-cache subscription")
+    void subscribeRoundTrips() {
+        encoder.encodeCacheSubscribe(REQUEST_ID, List.of(rs("cache-a"), rs("cache-b"), rs("c")),
+                Arrays.asList(rs("key-a"), null, rs("k")),
+                List.of(SubscriptionMode.FULL, SubscriptionMode.PATCH, SubscriptionMode.FULL), true, buffer);
+        var details = new CacheSubscriptionRequestDetails<>(SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier);
+
+        decoder.decodeCacheSubscriptionRequest(buffer, 0, details);
+        // The details must hold copies: the message buffer is reused once the request has been decoded.
+        buffer.setMemory(0, buffer.capacity(), (byte) 0);
+
+        assertEquals(REQUEST_ID, details.getRequestId());
+        assertTrue(details.isSendSnapshot());
+        assertEquals(List.of("cache-a", "cache-b", "c"), details.getCacheId().stream().map(ReusableBytes::asString).toList());
+        assertEquals("key-a", details.getSubscriptionKey().get(0).asString());
+        assertNull(details.getSubscriptionKey().get(1));
+        assertEquals("k", details.getSubscriptionKey().get(2).asString());
+        assertEquals(List.of(SubscriptionMode.FULL, SubscriptionMode.PATCH, SubscriptionMode.FULL), details.getSubscriptionMode());
+    }
+
+    @Test
+    @DisplayName("get entries, get timers and bulk keep the request id as bytes")
+    void batchedRequestsKeepRequestIdAsBytes() {
+        var entries = new GetAllCacheEntriesRequestDetails<>(new ReusableBytes());
+        encoder.encodeGetCacheEntries(REQUEST_ID, rs(CACHE_ID), buffer);
+        decoder.decodeGetAllCacheEntriesRequest(buffer, 0, entries);
+        var timers = new GetAllTimersRequestDetails();
+        encoder.encodeGetAllTimers(REQUEST_ID, buffer);
+        decoder.decodeGetAllTimersRequest(buffer, 0, timers);
+        var bulk = new BulkCacheOpsRequestDetails<>(SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier, SupplierUtils.bytesSupplier);
+        encoder.encodeBulkOperations(REQUEST_ID, new BulkCacheOpsRequest(REQUEST_ID, List.of()), buffer);
+        decoder.decodeBulkCacheOperationsRequest(buffer, 0, bulk);
+
+        assertEquals(CACHE_ID, entries.getCacheId().asString());
+        for (var requestId : List.of(entries.requestId(), timers.requestId(), bulk.requestId())) {
+            assertTrue(requestId.isByteBacked());
+            assertEquals(REQUEST_ID, requestId.getRequestId());
+        }
     }
 }

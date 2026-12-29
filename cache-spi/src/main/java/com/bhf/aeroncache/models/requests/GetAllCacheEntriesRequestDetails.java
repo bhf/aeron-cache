@@ -17,6 +17,10 @@ public class GetAllCacheEntriesRequestDetails<I extends Reusable> implements Reu
 
     final RequestId requestId = new RequestId();
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

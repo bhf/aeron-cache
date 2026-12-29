@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.services.subscription;
 
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.requests.CacheUnsubscribeRequestDetails;
 import com.bhf.aeroncache.models.results.*;
@@ -11,9 +12,9 @@ import org.agrona.MutableDirectBuffer;
  */
 public interface CacheSubscriptionService<I extends Reusable, K extends Reusable, V extends Reusable> {
 
-    CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, String requestId);
+    CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, RequestId requestId);
 
-    CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, K key, String requestId);
+    CacheSubscriptionResult<I,K,V> subscribe(ClientSession session, I cacheId, K key, RequestId requestId);
 
     /**
      * Remove all of a session's subscriptions to a cache: its whole-cache subscription and any key subscriptions.

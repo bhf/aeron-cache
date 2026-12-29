@@ -232,7 +232,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         // counter cache's content hash and a near cache holding the same entries.
         var keys = sortedKeys(values, ReusableBytes.TEXT_ORDER);
         var status = getOperationStatus(getAllCacheEntriesResult.getStatus());
-        var requestId = getAllCacheEntriesResult.getRequestId();
+        var requestId = getAllCacheEntriesResult.requestId().asBytes();
         boolean isResultEob = getAllCacheEntriesResult.isEndOfBatch();
         long finalHash = getAllCacheEntriesResult.getHash();
         int totalSize = keys.size();
@@ -269,7 +269,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     private <VT extends Reusable> void encodeEntriesBatch(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status,
-                                                          boolean endOfBatch, long hash, String requestId, ReusableBytes cacheId,
+                                                          boolean endOfBatch, long hash, DirectBuffer requestId, ReusableBytes cacheId,
                                                           List<ReusableBytes> keys, Map<ReusableBytes, VT> values, int fromIndex, int count) {
         allCacheEntriesResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         allCacheEntriesResultEncoder.status(status);
@@ -284,7 +284,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             entriesEncoder.putKey(key.buffer(), key.byteOffset(), key.length());
         }
 
-        allCacheEntriesResultEncoder.requestId(requestId);
+        allCacheEntriesResultEncoder.putRequestId(requestId, 0, requestId.capacity());
         allCacheEntriesResultEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
 
         int length = allCacheEntriesResultEncoder.encodedLength() + headerEncoder.encodedLength();
@@ -429,7 +429,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     public <VT extends Reusable> void encodeCacheSubscriptionResult(CacheSubscriptionResult<ReusableBytes, ReusableBytes, VT> subscriptionRequestResult, MutableDirectBuffer egressBuffer, Comparator<ReusableBytes> keyComparator, HydratingPublicationConsumer consumer) {
         var entries = subscriptionRequestResult.entries;
         var cacheId = subscriptionRequestResult.getCacheId();
-        var requestId = subscriptionRequestResult.getRequestId();
+        var requestId = subscriptionRequestResult.requestId().asBytes();
         var status = getOperationStatus(subscriptionRequestResult.getStatus());
         boolean isResultEob = subscriptionRequestResult.isEob();
 
@@ -465,7 +465,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             }
 
             cacheSubscriptionResponseEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
-                    .requestId(requestId);
+                    .putRequestId(requestId, 0, requestId.capacity());
 
             lastEncodedLength = cacheSubscriptionResponseEncoder.encodedLength() + headerEncoder.encodedLength();
 
@@ -475,14 +475,14 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         }
     }
 
-    private void encodeNonHydratingCacheSubscriptionResult(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status, boolean isResultEob, ReusableBytes cacheId, String requestId) {
+    private void encodeNonHydratingCacheSubscriptionResult(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status, boolean isResultEob, ReusableBytes cacheId, DirectBuffer requestId) {
         cacheSubscriptionResponseEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
 
         cacheSubscriptionResponseEncoder.status(status)
                 .isEob(isResultEob ? BooleanType.T : BooleanType.F)
                 .itemsCount(0);
 
-        cacheSubscriptionResponseEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length()).requestId(requestId);
+        cacheSubscriptionResponseEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length()).putRequestId(requestId, 0, requestId.capacity());
 
         int length = cacheSubscriptionResponseEncoder.encodedLength() + headerEncoder.encodedLength();
 
@@ -565,7 +565,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     public void encodeAllTimersResult(AllTimersResult<ReusableBytes, ReusableBytes> allTimersResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
         var timers = allTimersResult.getTimers();
         var status = getOperationStatus(allTimersResult.getOperationStatus());
-        var requestId = allTimersResult.getRequestId();
+        var requestId = allTimersResult.requestId().asBytes();
         boolean isResultEob = allTimersResult.isEndOfBatch();
         int totalSize = timers.size();
         int batchSize = 100;
@@ -583,7 +583,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     }
 
     private void encodeTimersBatch(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status,
-                                   boolean endOfBatch, String requestId, java.util.List<com.bhf.aeroncache.models.results.TimerDetails<ReusableBytes, ReusableBytes>> timers,
+                                   boolean endOfBatch, DirectBuffer requestId, java.util.List<com.bhf.aeroncache.models.results.TimerDetails<ReusableBytes, ReusableBytes>> timers,
                                    int fromIndex, int count) {
         allTimersResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         allTimersResultEncoder.status(status);
@@ -599,7 +599,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             itemsEncoder.putKey(t.getKey().buffer(), t.getKey().byteOffset(), t.getKey().length());
         }
 
-        allTimersResultEncoder.requestId(requestId);
+        allTimersResultEncoder.putRequestId(requestId, 0, requestId.capacity());
 
         int length = allTimersResultEncoder.encodedLength() + headerEncoder.encodedLength();
         consumer.setBuffer(egressBuffer);

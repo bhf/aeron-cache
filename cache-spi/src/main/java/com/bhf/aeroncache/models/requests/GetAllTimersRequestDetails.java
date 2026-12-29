@@ -19,6 +19,10 @@ public class GetAllTimersRequestDetails implements Reusable<GetAllTimersRequestD
 
     final RequestId requestId = new RequestId();
 
+    public RequestId requestId() {
+        return requestId;
+    }
+
     public String getRequestId(){
         return requestId.getRequestId();
     }

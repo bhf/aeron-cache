@@ -79,12 +79,17 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
             var mode = op.mode() == com.bhf.aeroncache.messages.SubscriptionMode.PATCH
                     ? com.bhf.aeroncache.models.requests.SubscriptionMode.PATCH
                     : com.bhf.aeroncache.models.requests.SubscriptionMode.FULL;
-            cacheSubscribeRequestDetails.addSubscription(op.cacheId(), op.key(), mode);
+            // Views over the message, copied by addSubscription. Wrapped in the order the fields are encoded.
+            op.wrapCacheId(cacheIdView);
+            op.wrapKey(keyView);
+            reusableCacheId.wrap(cacheIdView);
+            reusableKey.wrap(keyView);
+            cacheSubscribeRequestDetails.addSubscription(reusableCacheId, reusableKey.isEmpty() ? null : reusableKey, mode);
         }
 
-        var requestId = cacheSubscriptionRequestDecoder.requestId();
+        cacheSubscriptionRequestDecoder.wrapRequestId(requestIdView);
         cacheSubscribeRequestDetails.setSendSnapshot(shouldSendInitialState);
-        cacheSubscribeRequestDetails.setRequestId(requestId);
+        cacheSubscribeRequestDetails.requestId().wrapRequestId(requestIdView);
     }
 
     @Override
@@ -126,10 +131,10 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         // Wrap cacheId and requestId onto views (zero-copy); each wrap/read advances the decoder limit
         // identically to its accessor, preserving read order (cacheId, key, requestId).
         removeCacheEntryDecoder.wrapCacheId(cacheIdView);
-        var key = removeCacheEntryDecoder.key();
+        removeCacheEntryDecoder.wrapKey(keyView);
         removeCacheEntryDecoder.wrapRequestId(requestIdView);
         removeCacheEntryRequestDetails.getCacheId().copyFrom(cacheIdView);
-        removeCacheEntryRequestDetails.getKey().copyFrom(key);
+        removeCacheEntryRequestDetails.getKey().copyFrom(keyView);
     }
 
     @Override
@@ -152,10 +157,10 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         // Wrap cacheId and requestId onto views (zero-copy); each wrap/read advances the decoder limit
         // identically to its accessor, preserving read order (cacheId, key, requestId).
         cancelItemRemovalDecoder.wrapCacheId(cacheIdView);
-        var key = cancelItemRemovalDecoder.key();
+        cancelItemRemovalDecoder.wrapKey(keyView);
         cancelItemRemovalDecoder.wrapRequestId(requestIdView);
         cancelItemRemovalRequestDetails.getCacheId().copyFrom(cacheIdView);
-        cancelItemRemovalRequestDetails.getKey().copyFrom(key);
+        cancelItemRemovalRequestDetails.getKey().copyFrom(keyView);
     }
 
     @Override
@@ -256,9 +261,9 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         getAllCacheEntriesRequestDetails.clear();
         getAllCacheEntriesDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         getAllCacheEntriesDecoder.wrapCacheId(cacheIdView);
-        var requestId = getAllCacheEntriesDecoder.requestId();
+        getAllCacheEntriesDecoder.wrapRequestId(requestIdView);
         getAllCacheEntriesRequestDetails.getCacheId().copyFrom(cacheIdView);
-        getAllCacheEntriesRequestDetails.setRequestId(requestId);
+        getAllCacheEntriesRequestDetails.requestId().wrapRequestId(requestIdView);
     }
 
     @Override
@@ -318,8 +323,8 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
     public void decodeGetAllTimersRequest(DirectBuffer buffer, int offset, GetAllTimersRequestDetails getAllTimersRequestDetails) {
         getAllTimersRequestDetails.clear();
         getAllTimersDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        var requestId = getAllTimersDecoder.requestId();
-        getAllTimersRequestDetails.setRequestId(requestId);
+        getAllTimersDecoder.wrapRequestId(requestIdView);
+        getAllTimersRequestDetails.requestId().wrapRequestId(requestIdView);
     }
 
     @Override
@@ -351,8 +356,8 @@ public class ReusableBytesCacheRequestDecoder implements CacheRequestDecoder<Reu
         var itemsDecoder = bulkOperationRequestDecoder.items();
         decodeCacheOperations(bulkCacheOpsRequestDetails, itemsDecoder);
 
-        var requestId = bulkOperationRequestDecoder.requestId();
-        bulkCacheOpsRequestDetails.setRequestId(requestId);
+        bulkOperationRequestDecoder.wrapRequestId(requestIdView);
+        bulkCacheOpsRequestDetails.requestId().wrapRequestId(requestIdView);
     }
 
     private void decodeCacheOperations(BulkCacheOpsRequestDetails<ReusableBytes, ReusableBytes, ReusableBytes> bulkCacheOpsRequestDetails, BulkOperationRequestDecoder.ItemsDecoder itemsDecoder) {

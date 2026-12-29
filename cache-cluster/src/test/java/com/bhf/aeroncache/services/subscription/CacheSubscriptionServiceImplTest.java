@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.services.subscription;
 
 import com.bhf.aeroncache.annotations.HappyPath;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.requests.CacheUnsubscribeRequestDetails;
 import com.bhf.aeroncache.models.results.AddCacheEntryResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
@@ -72,7 +73,7 @@ class CacheSubscriptionServiceImplTest {
 
         // Act
         CacheSubscriptionResult<ReusableString, ReusableString, ReusableString> result =
-                sut.subscribe(sessionA, cacheId, "req-1");
+                sut.subscribe(sessionA, cacheId, requestId("req-1"));
 
         // Assert
         assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
@@ -87,11 +88,11 @@ class CacheSubscriptionServiceImplTest {
     void shouldReportDuplicateWholeCacheSubscription() {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
 
         // Act
         CacheSubscriptionResult<ReusableString, ReusableString, ReusableString> result =
-                sut.subscribe(sessionA, cacheId, "req-2");
+                sut.subscribe(sessionA, cacheId, requestId("req-2"));
 
         // Assert
         assertEquals(CacheOperationStatus.DUPLICATE_SUBSCRIPTION, result.getStatus());
@@ -110,7 +111,7 @@ class CacheSubscriptionServiceImplTest {
 
         // Act
         CacheSubscriptionResult<ReusableString, ReusableString, ReusableString> result =
-                sut.subscribe(sessionA, cacheId, key, "req-1");
+                sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
 
         // Assert
         assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
@@ -125,11 +126,11 @@ class CacheSubscriptionServiceImplTest {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString key = ReusableString.build("key-1");
-        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
 
         // Act
         CacheSubscriptionResult<ReusableString, ReusableString, ReusableString> result =
-                sut.subscribe(sessionA, cacheId, key, "req-2");
+                sut.subscribe(sessionA, cacheId, key, requestId("req-2"));
 
         // Assert
         assertEquals(CacheOperationStatus.DUPLICATE_SUBSCRIPTION, result.getStatus());
@@ -144,7 +145,7 @@ class CacheSubscriptionServiceImplTest {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
         when(sessionA.id()).thenReturn(1L);
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
 
         // Act
         CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
@@ -164,8 +165,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString keyOne = ReusableString.build("key-1");
         ReusableString keyTwo = ReusableString.build("key-2");
-        sut.subscribe(sessionA, cacheId, keyOne, "req-1");
-        sut.subscribe(sessionA, cacheId, keyTwo, "req-2");
+        sut.subscribe(sessionA, cacheId, keyOne, requestId("req-1"));
+        sut.subscribe(sessionA, cacheId, keyTwo, requestId("req-2"));
 
         // Act
         CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
@@ -184,8 +185,8 @@ class CacheSubscriptionServiceImplTest {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString key = ReusableString.build("key-1");
-        sut.subscribe(sessionA, cacheId, "req-1");
-        sut.subscribe(sessionA, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
+        sut.subscribe(sessionA, cacheId, key, requestId("req-2"));
 
         // Act
         CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
@@ -204,10 +205,10 @@ class CacheSubscriptionServiceImplTest {
         ReusableString cacheTwo = ReusableString.build("cache-2");
         ReusableString sharedKey = ReusableString.build("shared");
         ReusableString ownKey = ReusableString.build("own");
-        sut.subscribe(sessionA, cacheOne, sharedKey, "req-1");
-        sut.subscribe(sessionB, cacheOne, sharedKey, "req-2");
-        sut.subscribe(sessionA, cacheOne, ownKey, "req-3");
-        sut.subscribe(sessionA, cacheTwo, ownKey, "req-4");
+        sut.subscribe(sessionA, cacheOne, sharedKey, requestId("req-1"));
+        sut.subscribe(sessionB, cacheOne, sharedKey, requestId("req-2"));
+        sut.subscribe(sessionA, cacheOne, ownKey, requestId("req-3"));
+        sut.subscribe(sessionA, cacheTwo, ownKey, requestId("req-4"));
 
         // Act
         sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
@@ -224,11 +225,11 @@ class CacheSubscriptionServiceImplTest {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString key = ReusableString.build("key-1");
-        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
         sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionA);
 
         // Act
-        var result = sut.subscribe(sessionA, cacheId, key, "req-2");
+        var result = sut.subscribe(sessionA, cacheId, key, requestId("req-2"));
 
         // Assert
         assertEquals(CacheOperationStatus.SUCCESS, result.getStatus());
@@ -240,7 +241,7 @@ class CacheSubscriptionServiceImplTest {
     void shouldReportUnknownSubscriptionOnUnsubscribe() {
         // Arrange - cache is known (sessionA subscribed) but sessionB never did.
         ReusableString cacheId = ReusableString.build("cache-1");
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
 
         // Act
         CacheUnsubscribeResult<ReusableString> result = sut.unsubscribe(unsubscribeRequest("u-1", "cache-1"), sessionB);
@@ -272,7 +273,7 @@ class CacheSubscriptionServiceImplTest {
         assertFalse(sut.hasSubscriber(cacheId, key));
 
         // Act / Assert - a key subscription makes exactly that key observed, but not others.
-        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
         assertTrue(sut.hasSubscriber(cacheId, key));
         assertFalse(sut.hasSubscriber(cacheId, ReusableString.build("other-key")));
     }
@@ -282,7 +283,7 @@ class CacheSubscriptionServiceImplTest {
     void shouldReportHasSubscriberForWholeCacheSubscription() {
         // Arrange
         ReusableString cacheId = ReusableString.build("cache-1");
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
 
         // Act / Assert
         assertTrue(sut.hasSubscriber(cacheId, ReusableString.build("any-key")));
@@ -296,8 +297,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionB.id()).thenReturn(2L);
-        sut.subscribe(sessionA, cacheId, key, "req-1");
-        sut.subscribe(sessionB, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
+        sut.subscribe(sessionB, cacheId, key, requestId("req-2"));
         AddCacheEntryResult<ReusableString, ReusableString> addResult = new AddCacheEntryResult<>(cacheId, key);
 
         // Act
@@ -316,7 +317,7 @@ class CacheSubscriptionServiceImplTest {
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
         AddCacheEntryResult<ReusableString, ReusableString> addResult = new AddCacheEntryResult<>(cacheId, key);
 
         // Act
@@ -336,8 +337,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionB.id()).thenReturn(2L);
-        sut.subscribe(sessionA, cacheId, "req-1");
-        sut.subscribe(sessionB, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
+        sut.subscribe(sessionB, cacheId, key, requestId("req-2"));
         RemoveCacheEntryResult<ReusableString, ReusableString> removeResult =
                 new RemoveCacheEntryResult<>(cacheId, key);
 
@@ -358,8 +359,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionB.id()).thenReturn(2L);
-        sut.subscribe(sessionA, cacheId, "req-1");
-        sut.subscribe(sessionB, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
+        sut.subscribe(sessionB, cacheId, key, requestId("req-2"));
         RemoveCacheEntryResult<ReusableString, ReusableString> removeResult =
                 new RemoveCacheEntryResult<>(cacheId, key);
 
@@ -379,7 +380,7 @@ class CacheSubscriptionServiceImplTest {
         ReusableString cacheId = ReusableString.build("cache-1");
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
-        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
 
         // Act
         sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 99L);
@@ -397,8 +398,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionB.id()).thenReturn(2L);
-        sut.subscribe(sessionA, cacheId, "req-1");
-        sut.subscribe(sessionB, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
+        sut.subscribe(sessionB, cacheId, key, requestId("req-2"));
 
         // Act
         sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 1L);
@@ -417,8 +418,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionB.id()).thenReturn(2L);
-        sut.subscribe(sessionA, cacheId, "req-1");
-        sut.subscribe(sessionB, cacheId, key, "req-2");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
+        sut.subscribe(sessionB, cacheId, key, requestId("req-2"));
         DeleteCacheResult<ReusableString> deleteResult = new DeleteCacheResult<>(cacheId);
 
         // Act
@@ -436,7 +437,7 @@ class CacheSubscriptionServiceImplTest {
         // Arrange - only a whole-cache subscription exists, exercising the no-key-match fan-out path.
         ReusableString cacheId = ReusableString.build("cache-1");
         when(sessionA.id()).thenReturn(1L);
-        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionA, cacheId, requestId("req-1"));
         ClearCacheResult<ReusableString> clearResult = new ClearCacheResult<>(cacheId);
 
         // Act
@@ -455,7 +456,7 @@ class CacheSubscriptionServiceImplTest {
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
         when(sessionA.offer(eq(egressBuffer), anyInt(), anyInt())).thenReturn(-1L, 0L);
-        sut.subscribe(sessionA, cacheId, key, "req-1");
+        sut.subscribe(sessionA, cacheId, key, requestId("req-1"));
 
         // Act
         sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 99L);
@@ -474,8 +475,8 @@ class CacheSubscriptionServiceImplTest {
         ReusableString cacheTwo = ReusableString.build("cache-2");
         ReusableString key = ReusableString.build("key-1");
         when(sessionA.id()).thenReturn(1L);
-        sut.subscribe(sessionA, cacheOne, "req-1");
-        sut.subscribe(sessionA, cacheTwo, key, "req-2");
+        sut.subscribe(sessionA, cacheOne, requestId("req-1"));
+        sut.subscribe(sessionA, cacheTwo, key, requestId("req-2"));
 
         // Act
         sut.onSessionClose(sessionA);
@@ -499,6 +500,12 @@ class CacheSubscriptionServiceImplTest {
         // Assert
         verify(metrics).onSessionClosed();
         verify(metrics, never()).setActiveSubscriptions(anyLong());
+    }
+
+    private static RequestId requestId(String text) {
+        RequestId requestId = new RequestId();
+        requestId.setRequestId(text);
+        return requestId;
     }
 
     private CacheUnsubscribeRequestDetails<ReusableString> unsubscribeRequest(String requestId, String cacheId) {
