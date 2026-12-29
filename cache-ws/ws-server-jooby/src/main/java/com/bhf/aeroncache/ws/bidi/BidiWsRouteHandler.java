@@ -157,8 +157,8 @@ public class BidiWsRouteHandler {
 
         // Marshal command dispatch onto the single agent thread (when the queued agent is active) so the
         // subscription services and near cache stay single-threaded. Per-session frame order is preserved: the
-        // executor is FIFO and Netty delivers a session's frames in order. Responses are sent back to the
-        // session asynchronously from the agent thread, so the request worker does not block here.
+        // executor is FIFO and the route runs on the socket's event loop, which handles its frames in order.
+        // Responses are sent back to the session asynchronously from the agent thread, so nothing waits here.
         final BidiClientMessage dispatchMessage = message;
         WebsocketApplication.onAgentThread(() -> {
             try {
