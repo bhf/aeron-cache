@@ -1,5 +1,10 @@
 package com.bhf.aeroncache.codecs.response;
 
+import com.bhf.aeroncache.messages.AllCacheEntriesResultDecoder;
+import com.bhf.aeroncache.messages.AllCounterCacheEntriesResultDecoder;
+import com.bhf.aeroncache.messages.MessageHeaderDecoder;
+import com.bhf.aeroncache.models.ReusableLong;
+import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
 import com.bhf.aeroncache.models.results.AddCacheEntryResult;
 import com.bhf.aeroncache.models.results.CacheEntryUpdateResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
@@ -7,6 +12,7 @@ import com.bhf.aeroncache.models.results.CacheUnsubscribeResult;
 import com.bhf.aeroncache.models.results.ClearCacheResult;
 import com.bhf.aeroncache.models.results.CreateCacheResult;
 import com.bhf.aeroncache.models.results.DeleteCacheResult;
+import com.bhf.aeroncache.models.results.GetAllCacheEntriesResult;
 import com.bhf.aeroncache.models.results.GetCacheEntryResult;
 import com.bhf.aeroncache.models.results.PatchValueResult;
 import com.bhf.aeroncache.models.results.RemoveCacheEntryResult;
@@ -17,6 +23,9 @@ import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -232,5 +241,60 @@ class ReusableBytesCacheResponseEncoderTest {
         assertEquals(KEY, decoded.getKey().value());
         assertEquals(VALUE, decoded.getValue().value());
         assertEquals(REQUEST_ID, decoded.getRequestId());
+    }
+
+    @Test
+    @DisplayName("all entries are sent in key order across frames, for key-values and counters")
+    void allEntriesAreSentInKeyOrder() {
+        // Arrange: more than one frame, with keys whose byte lengths differ
+        var values = new HashMap<ReusableBytes, ReusableBytes>();
+        var counters = new HashMap<ReusableBytes, ReusableLong>();
+        var expected = new ArrayList<String>();
+        for (int i = 0; i < 250; i++) {
+            var key = (i % 2 == 0 ? "k" : "cl\u00e9") + i;
+            expected.add(key);
+            values.put(ReusableBytes.build(key), ReusableBytes.build("v" + i));
+            var counter = new ReusableLong();
+            counter.set(-i);
+            counters.put(ReusableBytes.build(key), counter);
+        }
+        Collections.sort(expected);
+        var result = new GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, ReusableBytes>(new ReusableBytes());
+        result.setValues(values);
+        result.setStatus(CacheOperationStatus.SUCCESS);
+        result.setRequestId(REQUEST_ID);
+        var counterResult = new GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, ReusableLong>(new ReusableBytes());
+        counterResult.setValues(counters);
+        counterResult.setStatus(CacheOperationStatus.SUCCESS);
+        counterResult.setRequestId(REQUEST_ID);
+        var sent = new ArrayList<String>();
+        var sentCounters = new ArrayList<String>();
+
+        // Act
+        encoder.encodeAllCacheEntriesResult(ReusableBytes.build(CACHE_ID), result, buffer, new HydratingPublicationConsumer() {
+            @Override
+            public void accept(MutableDirectBuffer frame) {
+                var frameDecoder = new AllCacheEntriesResultDecoder();
+                frameDecoder.wrapAndApplyHeader(frame, 0, new MessageHeaderDecoder());
+                for (var item : frameDecoder.items()) {
+                    sent.add(item.key() + "=" + item.value());
+                }
+            }
+        });
+        new ReusableBytesCountersCacheResponseEncoder().encodeAllCacheEntriesResult(ReusableBytes.build(CACHE_ID), counterResult, buffer, new HydratingPublicationConsumer() {
+            @Override
+            public void accept(MutableDirectBuffer frame) {
+                var frameDecoder = new AllCounterCacheEntriesResultDecoder();
+                frameDecoder.wrapAndApplyHeader(frame, 0, new MessageHeaderDecoder());
+                for (var item : frameDecoder.items()) {
+                    long number = item.counterValue();
+                    sentCounters.add(item.key() + "=" + number);
+                }
+            }
+        });
+
+        // Assert
+        assertEquals(expected.stream().map(k -> k + "=v" + k.replaceAll("\\D", "")).toList(), sent);
+        assertEquals(expected.stream().map(k -> k + "=" + -Long.parseLong(k.replaceAll("\\D", ""))).toList(), sentCounters);
     }
 }

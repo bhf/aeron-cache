@@ -48,6 +48,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
 import io.jooby.Body;
+import io.jooby.Server;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
 import io.jooby.WebSocketConfigurer;
@@ -203,7 +204,12 @@ public class BidiWsRouteHandler {
 
     private void onError(WebSocket ws, Throwable cause) {
         var sessionId = sessionId(ws);
-        log.warn("BIDI websocket error on sessionId: {}", sessionId, cause);
+        if (Server.connectionLost(cause)) {
+            // An ordinary disconnect, so not worth a stack trace.
+            log.info("BIDI websocket connection lost on sessionId: {}: {}", sessionId, cause.toString());
+        } else {
+            log.warn("BIDI websocket error on sessionId: {}", sessionId, cause);
+        }
         sessions.remove(sessionId);
         WebsocketApplication.deregisterSession(sessionId);
         var requestId = UUID.randomUUID().toString();
@@ -460,8 +466,8 @@ public class BidiWsRouteHandler {
                                 CacheSubscriptionRequestPublisher publisher, String cacheId) {
         if (near.contains(cacheId)) {
             NearCache<String, Object> local = near.get(cacheId);
-            final Map<String, String> items = new HashMap<>();
-            local.snapshot().forEach((k, v) -> items.put(k, v == null ? null : String.valueOf(v)));
+            final Map<String, String> items = HashMap.newHashMap(local.size());
+            local.forEachHeld((k, v) -> items.put(String.valueOf(k), v == null ? null : String.valueOf(v)));
             // Hash the local copy the same way the cluster hashes its cache, so the two are comparable.
             final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
             session.send(BidiEntries.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, items, true, hash));
@@ -480,9 +486,7 @@ public class BidiWsRouteHandler {
                              CacheSubscriptionRequestPublisher publisher, String cacheId) {
         if (near.contains(cacheId)) {
             NearCache<String, Object> local = near.get(cacheId);
-            final Map<String, String> items = new HashMap<>();
-            local.snapshot().forEach((k, v) -> items.put(k, v == null ? null : String.valueOf(v)));
-            final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
+            final long hash = local.contentHash(new NoOpStreamingHasher<>());
             session.send(BidiHash.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, hash));
             return;
         }
@@ -506,10 +510,7 @@ public class BidiWsRouteHandler {
      */
     private void streamEntries(BidiSession session, String correlationId, GetAllCacheEntriesResult result) {
         final String cacheId = String.valueOf(result.getCacheId().value());
-        final Map<String, String> items = new HashMap<>();
-        result.getValues().forEach((k, v) -> items.put(
-                String.valueOf(((Reusable) k).value()),
-                v == null ? null : String.valueOf(((Reusable) v).value())));
+        final Map<String, String> items = new DecodedEntriesView(result.getValues());
         session.send(BidiEntries.of(correlationId, result.getStatus(), cacheId, items, result.isEndOfBatch(), result.getHash()));
     }
 
@@ -518,7 +519,7 @@ public class BidiWsRouteHandler {
      * {@code AllCacheStatsResult} frame, so this is streamed as one end-of-batch stats frame.
      */
     private void streamStats(BidiSession session, String correlationId, CacheStatsResult result) {
-        final List<BidiStats.StatEntry> stats = new ArrayList<>();
+        final List<BidiStats.StatEntry> stats = new ArrayList<>(result.getStats().size());
         for (Object o : result.getStats()) {
             final CacheStats stat = (CacheStats) o;
             stats.add(new BidiStats.StatEntry(
@@ -529,7 +530,7 @@ public class BidiWsRouteHandler {
     }
 
     private void streamTimers(BidiSession session, String correlationId, AllTimersResult result) {
-        final List<BidiTimers.TimerEntry> timers = new ArrayList<>();
+        final List<BidiTimers.TimerEntry> timers = new ArrayList<>(result.getTimers().size());
         for (Object o : result.getTimers()) {
             final TimerDetails timer = (TimerDetails) o;
             timers.add(new BidiTimers.TimerEntry(

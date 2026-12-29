@@ -58,7 +58,7 @@ public class CompoundCacheKey<I extends Reusable, K extends Reusable> implements
 
     @Override
     public int hashCode() {
-        return Objects.hash(cacheId, key);
+        return 31 * (31 + Objects.hashCode(cacheId)) + Objects.hashCode(key);
     }
 
     @Override

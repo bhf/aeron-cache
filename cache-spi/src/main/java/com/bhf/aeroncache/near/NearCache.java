@@ -1,6 +1,10 @@
 package com.bhf.aeroncache.near;
 
+import com.bhf.aeroncache.services.integrity.ContentHashes;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
+
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
 /**
@@ -40,6 +44,24 @@ public interface NearCache<K, V> {
      * @return a copy of the local contents.
      */
     Map<K, V> snapshot();
+
+    /**
+     * Visit every entry in the form it is held, which for text may be a {@code TextValue} instead of a String. Entries
+     * must not be modified, or kept beyond the visit if this cache is confined to one thread.
+     */
+    default void forEachHeld(BiConsumer<Object, Object> visitor) {
+        snapshot().forEach(visitor);
+    }
+
+    /**
+     * Hash the local contents as the cluster hashes its own cache, so that the two are comparable.
+     *
+     * @param hasher the hasher to use, which is reset first.
+     */
+    @SuppressWarnings("unchecked")
+    default long contentHash(StreamingHasher<String> hasher) {
+        return ContentHashes.hashOf((Map<String, ?>) snapshot(), hasher);
+    }
 
     /**
      * The number of items held locally.

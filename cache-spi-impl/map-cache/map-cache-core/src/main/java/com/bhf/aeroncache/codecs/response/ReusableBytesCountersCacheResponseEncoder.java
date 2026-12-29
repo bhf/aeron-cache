@@ -5,9 +5,10 @@ import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
 import com.bhf.aeroncache.messages.*;
 import com.bhf.aeroncache.models.results.*;
+import com.bhf.aeroncache.services.integrity.EntryHasher;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
-import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.types.ReusableBytes;
+import com.bhf.aeroncache.utils.InPlaceSort;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.apache.logging.log4j.util.Strings;
@@ -25,7 +26,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
      * Streams the content hash across a get-all response, fed every entry in canonical (sorted-key)
      * order. NoOp for now; swap for a real streaming hasher matching the one wired into the caches.
      */
-    private final StreamingHasher<String> batchHasher = new NoOpStreamingHasher<>();
+    private final EntryHasher batchHasher = new EntryHasher(new NoOpStreamingHasher<>());
+    // Reused by every result, so holds references to the last one's keys until the next.
+    private final ArrayList<ReusableBytes> sortedKeys = new ArrayList<>();
 
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final CreateCounterCacheResponseEncoder cacheCreatedEncoder = new CreateCounterCacheResponseEncoder();
@@ -57,9 +60,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         incrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        incrementEncoder.cacheId(cacheId.asString());
+        incrementEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         incrementEncoder.requestId(result.getRequestId());
-        incrementEncoder.counterId(result.getKey().asString());
+        incrementEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return incrementEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -68,9 +71,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         incrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        incrementEncoder.cacheId(cacheId.asString());
+        incrementEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         incrementEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
-        incrementEncoder.counterId(result.getKey().asString());
+        incrementEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return incrementEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -79,9 +82,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         decrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        decrementEncoder.cacheId(cacheId.asString());
+        decrementEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         decrementEncoder.requestId(result.getRequestId());
-        decrementEncoder.counterId(result.getKey().asString());
+        decrementEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return decrementEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -90,9 +93,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         decrementEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        decrementEncoder.cacheId(cacheId.asString());
+        decrementEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         decrementEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
-        decrementEncoder.counterId(result.getKey().asString());
+        decrementEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return decrementEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -101,9 +104,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         setEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        setEncoder.cacheId(cacheId.asString());
+        setEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         setEncoder.requestId(result.getRequestId());
-        setEncoder.counterId(result.getKey().asString());
+        setEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return setEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -112,9 +115,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         setEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder)
                 .counterValue(result.getCounterValue())
                 .status(getOperationStatus(result.getStatus()));
-        setEncoder.cacheId(cacheId.asString());
+        setEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         setEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
-        setEncoder.counterId(result.getKey().asString());
+        setEncoder.putCounterId(result.getKey().buffer(), result.getKey().byteOffset(), result.getKey().length());
         return setEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -123,7 +126,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheCreatedEncoder
                 .status(getOperationStatus(cacheCreationResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(cacheCreationResult.getRequestId());
         return cacheCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -133,7 +136,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheCreatedEncoder
                 .status(getOperationStatus(cacheCreationResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -143,9 +146,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryCreatedEncoder
                 .status(getOperationStatus(addCacheEntryResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(addCacheEntryResult.getRequestId())
-                .counterId(key.asString());
+                .putCounterId(key.buffer(), key.byteOffset(), key.length());
 
         return entryCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -155,9 +158,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryCreatedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryCreatedEncoder
                 .status(getOperationStatus(addCacheEntryResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity())
-                .counterId(key.asString());
+                .putCounterId(key.buffer(), key.byteOffset(), key.length());
 
         return entryCreatedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -167,8 +170,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryUpdateEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryUpdateEncoder.value((Long) value.value());
         entryUpdateEncoder.eventType(UpdateEventType.ADD_ITEM);
-        entryUpdateEncoder.cacheId(addCacheEntryResult.getCacheId().asString())
-                .key(key.asString())
+        entryUpdateEncoder.putCacheId(addCacheEntryResult.getCacheId().buffer(), addCacheEntryResult.getCacheId().byteOffset(), addCacheEntryResult.getCacheId().length())
+                .putKey(key.buffer(), key.byteOffset(), key.length())
                 .requestId(addCacheEntryResult.getRequestId());
 
         return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
@@ -179,8 +182,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryUpdateEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         entryUpdateEncoder.value((Long) value.value());
         entryUpdateEncoder.eventType(UpdateEventType.ADD_ITEM);
-        entryUpdateEncoder.cacheId(addCacheEntryResult.getCacheId().asString())
-                .key(key.asString())
+        entryUpdateEncoder.putCacheId(addCacheEntryResult.getCacheId().buffer(), addCacheEntryResult.getCacheId().byteOffset(), addCacheEntryResult.getCacheId().length())
+                .putKey(key.buffer(), key.byteOffset(), key.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return entryUpdateEncoder.encodedLength()+headerEncoder.encodedLength();
@@ -198,8 +201,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             cacheEntryResultEncoder.counterValue(0L);
         }
 
-        cacheEntryResultEncoder.cacheId(cacheId.asString());
-        cacheEntryResultEncoder.key(getCacheEntryResult.getEntryKey().asString());
+        cacheEntryResultEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
+        cacheEntryResultEncoder.putKey(getCacheEntryResult.getEntryKey().buffer(), getCacheEntryResult.getEntryKey().byteOffset(), getCacheEntryResult.getEntryKey().length());
         cacheEntryResultEncoder.requestId(getCacheEntryResult.getRequestId());
         return cacheEntryResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -216,31 +219,29 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             cacheEntryResultEncoder.counterValue(0L);
         }
 
-        cacheEntryResultEncoder.cacheId(cacheId.asString());
-        cacheEntryResultEncoder.key(getCacheEntryResult.getEntryKey().asString());
+        cacheEntryResultEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
+        cacheEntryResultEncoder.putKey(getCacheEntryResult.getEntryKey().buffer(), getCacheEntryResult.getEntryKey().byteOffset(), getCacheEntryResult.getEntryKey().length());
         cacheEntryResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheEntryResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
     @Override
     public <VT extends Reusable> void encodeAllCacheEntriesResult(ReusableBytes cacheId, GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, VT> getAllCacheEntriesResult, MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer) {
-        var values = getAllCacheEntriesResult.getValues();
-        var entries = values == null ? new ArrayList<Map.Entry<ReusableBytes, VT>>() : new ArrayList<>(values.entrySet());
+        Map<ReusableBytes, VT> values = getAllCacheEntriesResult.getValues() == null ? Map.of() : getAllCacheEntriesResult.getValues();
         // Canonical (sorted-key) order so the streamed running hash is deterministic and matches the
         // counter cache's content hash and a near cache holding the same entries.
-        entries.sort(Comparator.comparing(e -> e.getKey().toString()));
+        var keys = sortedKeys(values, ReusableBytes.TEXT_ORDER);
         var status = getOperationStatus(getAllCacheEntriesResult.getStatus());
         var requestId = getAllCacheEntriesResult.getRequestId();
-        var cacheIdValue = cacheId.asString();
         boolean isResultEob = getAllCacheEntriesResult.isEndOfBatch();
         long finalHash = getAllCacheEntriesResult.getHash();
-        int totalSize = entries.size();
+        int totalSize = keys.size();
 
         batchHasher.reset();
 
         if (totalSize == 0) {
             encodeEntriesBatch(egressBuffer, consumer, status, isResultEob, isResultEob ? finalHash : batchHasher.getHash(),
-                    requestId, cacheIdValue, entries, 0, 0);
+                    requestId, cacheId, keys, values, 0, 0);
             return;
         }
 
@@ -248,19 +249,28 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             int currentBatchSize = Math.min(RESPONSE_BATCH_SIZE, totalSize - i);
             boolean isLastBatch = (i + currentBatchSize) == totalSize;
             for (int j = 0; j < currentBatchSize; j++) {
-                var entry = entries.get(i + j);
-                batchHasher.addToHash(entry.getKey().toString())
-                        .addToHash(String.valueOf(((ReusableLong) entry.getValue()).value()));
+                var key = keys.get(i + j);
+                batchHasher.addEntry(key, values.get(key));
             }
             boolean frameEob = isLastBatch && isResultEob;
             long frameHash = frameEob ? finalHash : batchHasher.getHash();
-            encodeEntriesBatch(egressBuffer, consumer, status, frameEob, frameHash, requestId, cacheIdValue, entries, i, currentBatchSize);
+            encodeEntriesBatch(egressBuffer, consumer, status, frameEob, frameHash, requestId, cacheId, keys, values, i, currentBatchSize);
         }
     }
 
+    /** A result's keys in canonical (sorted) order. Valid until the next call. */
+    private List<ReusableBytes> sortedKeys(Map<ReusableBytes, ?> entries, Comparator<ReusableBytes> order) {
+        sortedKeys.clear();
+        for (var key : entries.keySet()) {
+            sortedKeys.add(key);
+        }
+        InPlaceSort.heapSort(sortedKeys, order);
+        return sortedKeys;
+    }
+
     private <VT extends Reusable> void encodeEntriesBatch(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status,
-                                                          boolean endOfBatch, long hash, String requestId, String cacheId,
-                                                          List<Map.Entry<ReusableBytes, VT>> entries, int fromIndex, int count) {
+                                                          boolean endOfBatch, long hash, String requestId, ReusableBytes cacheId,
+                                                          List<ReusableBytes> keys, Map<ReusableBytes, VT> values, int fromIndex, int count) {
         allCacheEntriesResultEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         allCacheEntriesResultEncoder.status(status);
         allCacheEntriesResultEncoder.endOfBatch(endOfBatch ? BooleanType.T : BooleanType.F);
@@ -268,14 +278,14 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
 
         AllCounterCacheEntriesResultEncoder.ItemsEncoder entriesEncoder = allCacheEntriesResultEncoder.itemsCount(count);
         for (int j = 0; j < count; j++) {
-            var entry = entries.get(fromIndex + j);
+            var key = keys.get(fromIndex + j);
             entriesEncoder.next();
-            entriesEncoder.counterValue(((ReusableLong) entry.getValue()).value());
-            entriesEncoder.key(entry.getKey().asString());
+            entriesEncoder.counterValue(((ReusableLong) values.get(key)).longValue());
+            entriesEncoder.putKey(key.buffer(), key.byteOffset(), key.length());
         }
 
         allCacheEntriesResultEncoder.requestId(requestId);
-        allCacheEntriesResultEncoder.cacheId(cacheId);
+        allCacheEntriesResultEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
 
         int length = allCacheEntriesResultEncoder.encodedLength() + headerEncoder.encodedLength();
         consumer.setBuffer(egressBuffer);
@@ -289,9 +299,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryRemovedEncoder
                 .counterValue(0)
                 .status(getOperationStatus(removeCacheEntryResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(removeCacheEntryResult.getRequestId())
-                .counterId(key.asString());
+                .putCounterId(key.buffer(), key.byteOffset(), key.length());
         return entryRemovedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -301,9 +311,9 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         entryRemovedEncoder
                 .counterValue(0)
                 .status(getOperationStatus(removeCacheEntryResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity())
-                .counterId(key.asString());
+                .putCounterId(key.buffer(), key.byteOffset(), key.length());
         return entryRemovedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
 
@@ -312,8 +322,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         itemRemovalCancelledEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         itemRemovalCancelledEncoder
                 .status(getOperationStatus(cancelItemRemovalResult.getStatus()))
-                .cacheId(cacheId.asString())
-                .key(key.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                .putKey(key.buffer(), key.byteOffset(), key.length())
                 .requestId(cancelItemRemovalResult.getRequestId());
 
         return itemRemovalCancelledEncoder.encodedLength() + headerEncoder.encodedLength();
@@ -324,8 +334,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         itemRemovalCancelledEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         itemRemovalCancelledEncoder
                 .status(getOperationStatus(cancelItemRemovalResult.getStatus()))
-                .cacheId(cacheId.asString())
-                .key(key.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                .putKey(key.buffer(), key.byteOffset(), key.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
 
         return itemRemovalCancelledEncoder.encodedLength() + headerEncoder.encodedLength();
@@ -336,7 +346,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheClearedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheClearedEncoder
                 .status(getOperationStatus(clearCacheResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(clearCacheResult.getRequestId());
         return cacheClearedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -346,7 +356,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheClearedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheClearedEncoder
                 .status(getOperationStatus(clearCacheResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheClearedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -356,7 +366,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheDeletedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheDeletedEncoder
                 .status(getOperationStatus(deleteCacheResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(deleteCacheResult.getRequestId());
         return cacheDeletedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -366,7 +376,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheDeletedEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheDeletedEncoder
                 .status(getOperationStatus(deleteCacheResult.getStatus()))
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheDeletedEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -385,7 +395,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             itemsEncoder.removed(v.removedCount);
             itemsEncoder.cleared(v.clearedCount);
             itemsEncoder.size(v.size);
-            itemsEncoder.cacheId(v.getCacheId().asString());
+            itemsEncoder.putCacheId(v.getCacheId().buffer(), v.getCacheId().byteOffset(), v.getCacheId().length());
         });
 
         cacheStatsResultEncoder.requestId(cacheStatsResult.getRequestId());
@@ -407,7 +417,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             itemsEncoder.removed(v.removedCount);
             itemsEncoder.cleared(v.clearedCount);
             itemsEncoder.size(v.size);
-            itemsEncoder.cacheId(v.getCacheId().asString());
+            itemsEncoder.putCacheId(v.getCacheId().buffer(), v.getCacheId().byteOffset(), v.getCacheId().length());
         });
 
         cacheStatsResultEncoder.putRequestId(requestIdView, 0, requestIdView.capacity());
@@ -418,7 +428,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
     @Override
     public <VT extends Reusable> void encodeCacheSubscriptionResult(CacheSubscriptionResult<ReusableBytes, ReusableBytes, VT> subscriptionRequestResult, MutableDirectBuffer egressBuffer, Comparator<ReusableBytes> keyComparator, HydratingPublicationConsumer consumer) {
         var entries = subscriptionRequestResult.entries;
-        var cacheId = subscriptionRequestResult.getCacheId().asString();
+        var cacheId = subscriptionRequestResult.getCacheId();
         var requestId = subscriptionRequestResult.getRequestId();
         var status = getOperationStatus(subscriptionRequestResult.getStatus());
         boolean isResultEob = subscriptionRequestResult.isEob();
@@ -428,7 +438,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             return;
         }
 
-        var sortedKeys = entries.keySet().stream().sorted(keyComparator).toList();
+        var sortedKeys = sortedKeys(entries, keyComparator);
         int totalSize = sortedKeys.size();
         int batchSize = 100;
         int lastEncodedLength = 0;
@@ -446,16 +456,15 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
 
             for (int j = 0; j < currentBatchSize; j++) {
                 var rsKey = sortedKeys.get(i + j);
-                var itemKey = rsKey.asString();
                 var itemValue = entries.get(rsKey);
                 ReusableLong v = (ReusableLong) itemValue;
                 itemsEncoder.next();
-                itemsEncoder.counterValue(v.value())
-                        .counterId(itemKey)
-                        .cacheId(cacheId);
+                itemsEncoder.counterValue(v.longValue())
+                        .putCounterId(rsKey.buffer(), rsKey.byteOffset(), rsKey.length())
+                        .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
             }
 
-            cacheSubscriptionResponseEncoder.cacheId(cacheId)
+            cacheSubscriptionResponseEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                     .requestId(requestId);
 
             lastEncodedLength = cacheSubscriptionResponseEncoder.encodedLength() + headerEncoder.encodedLength();
@@ -466,14 +475,14 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         }
     }
 
-    private void encodeNonHydratingCacheSubscriptionResult(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status, boolean isResultEob, String cacheId, String requestId) {
+    private void encodeNonHydratingCacheSubscriptionResult(MutableDirectBuffer egressBuffer, HydratingPublicationConsumer consumer, OperationStatus status, boolean isResultEob, ReusableBytes cacheId, String requestId) {
         cacheSubscriptionResponseEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
 
         cacheSubscriptionResponseEncoder.status(status)
                 .isEob(isResultEob ? BooleanType.T : BooleanType.F)
                 .itemsCount(0);
 
-        cacheSubscriptionResponseEncoder.cacheId(cacheId).requestId(requestId);
+        cacheSubscriptionResponseEncoder.putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length()).requestId(requestId);
 
         int length = cacheSubscriptionResponseEncoder.encodedLength() + headerEncoder.encodedLength();
 
@@ -487,7 +496,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheUnsubscribeResponseEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheUnsubscribeResponseEncoder
                 .status(getOperationStatus(unsubscribeResponse.getStatus()))
-                .cacheId(unsubscribeResponse.getCacheId().asString())
+                .putCacheId(unsubscribeResponse.getCacheId().buffer(), unsubscribeResponse.getCacheId().byteOffset(), unsubscribeResponse.getCacheId().length())
                 .requestId(unsubscribeResponse.getRequestId());
         return cacheUnsubscribeResponseEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -497,7 +506,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheUnsubscribeResponseEncoder.wrapAndApplyHeader(egressBuffer, 0, headerEncoder);
         cacheUnsubscribeResponseEncoder
                 .status(getOperationStatus(unsubscribeResponse.getStatus()))
-                .cacheId(unsubscribeResponse.getCacheId().asString())
+                .putCacheId(unsubscribeResponse.getCacheId().buffer(), unsubscribeResponse.getCacheId().byteOffset(), unsubscribeResponse.getCacheId().length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheUnsubscribeResponseEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -534,7 +543,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheHashResultEncoder
                 .status(getOperationStatus(getCacheHashResult.getStatus()))
                 .hash(getCacheHashResult.getHash())
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .requestId(getCacheHashResult.getRequestId());
         return cacheHashResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -545,7 +554,7 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
         cacheHashResultEncoder
                 .status(getOperationStatus(getCacheHashResult.getStatus()))
                 .hash(getCacheHashResult.getHash())
-                .cacheId(cacheId.asString())
+                .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                 .putRequestId(requestIdView, 0, requestIdView.capacity());
         return cacheHashResultEncoder.encodedLength() + headerEncoder.encodedLength();
     }
@@ -586,8 +595,8 @@ public class ReusableBytesCountersCacheResponseEncoder implements CountersCacheR
             itemsEncoder.next();
             itemsEncoder.timerType(getTimerType(t.timerType));
             itemsEncoder.deadline(t.deadline);
-            itemsEncoder.cacheId(t.getCacheId().asString());
-            itemsEncoder.key(t.getKey().asString());
+            itemsEncoder.putCacheId(t.getCacheId().buffer(), t.getCacheId().byteOffset(), t.getCacheId().length());
+            itemsEncoder.putKey(t.getKey().buffer(), t.getKey().byteOffset(), t.getKey().length());
         }
 
         allTimersResultEncoder.requestId(requestId);

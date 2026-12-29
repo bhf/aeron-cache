@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -362,5 +363,47 @@ class ReusableBytesTest {
         var actual = new byte[bytes.length()];
         bytes.value().getBytes(0, actual);
         assertArrayEquals(expected, actual);
+    }
+
+    @Test
+    void textOrderIsStringOrder() {
+        // One of each UTF-8 length, either side of the surrogates, where byte order and String order part
+        var characters = new String[]{"", "a", "z", "\u00e9", "\u07ff", "\u0800", "\ud7ff", "\ue000", "\uffff",
+                "\ud800\udc00", "\ud83d\ude00", "\udbff\udfff"};
+        var texts = new ArrayList<String>();
+        for (var first : characters) {
+            for (var second : characters) {
+                texts.add(first + second);
+            }
+        }
+
+        for (var left : texts) {
+            for (var right : texts) {
+                assertEquals(Integer.signum(left.compareTo(right)),
+                        Integer.signum(ReusableBytes.TEXT_ORDER.compare(ReusableBytes.build(left), ReusableBytes.build(right))),
+                        () -> left + " and " + right);
+            }
+        }
+    }
+
+    @Test
+    void growsToFitAndShrinksItsLengthWhenReused() {
+        var sut = new ReusableBytes();
+        assertEquals("", sut.asString());
+        assertEquals(0, sut.value().capacity());
+
+        for (var text : new String[]{"a", "clé-\ud83d\ude00".repeat(60), "", "key", "x".repeat(5_000)}) {
+            sut.copyFromUtf8(text);
+            assertEquals(text, sut.asString());
+            sut.copyFrom(ReusableBytes.build(text));
+            assertEquals(text, sut.asString());
+            sut.copyFrom(text);
+            assertEquals(ReusableBytes.build(text), sut);
+        }
+        sut.fromLong(Long.MIN_VALUE);
+        assertEquals(Long.toString(Long.MIN_VALUE), sut.asString());
+        var fresh = new ReusableBytes();
+        fresh.fromLong(-7);
+        assertEquals("-7", fresh.asString());
     }
 }

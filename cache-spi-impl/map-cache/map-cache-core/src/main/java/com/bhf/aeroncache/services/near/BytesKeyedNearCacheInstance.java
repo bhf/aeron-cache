@@ -9,6 +9,7 @@ import org.agrona.collections.Object2ObjectHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
 /**
@@ -108,6 +109,11 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
     }
 
     @Override
+    public void forEachHeld(BiConsumer<Object, Object> visitor) {
+        localCache.forEach(visitor);
+    }
+
+    @Override
     public int size() {
         return localCache.size();
     }
@@ -124,17 +130,22 @@ public class BytesKeyedNearCacheInstance<V> implements NearCache<String, V> {
             }
             final ReusableBytes stored = new ReusableBytes();
             stored.copyFromUtf8(text);
-            insert(key, stored);
+            insert(probe, existing != null, stored);
             return stored;
         }
 
-        insert(key, value);
+        insert(probe, existing != null, value);
         return value;
     }
 
-    private void insert(String key, Object value) {
+    /** Store under the probe itself where it can't end up as a shared key: it is this call's own, or an equal key is held. */
+    private void insert(ReusableBytes probe, boolean held, Object value) {
+        if (concurrent || held) {
+            localCache.put(probe, value);
+            return;
+        }
         final ReusableBytes owningKey = new ReusableBytes();
-        owningKey.copyFromUtf8(key);
+        owningKey.copyFrom(probe);
         localCache.put(owningKey, value);
     }
 

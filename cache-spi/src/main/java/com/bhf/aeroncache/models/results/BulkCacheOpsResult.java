@@ -2,6 +2,7 @@ package com.bhf.aeroncache.models.results;
 
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.pool.DequeReusableObjectPool;
 import com.bhf.aeroncache.pool.ReusableObjectPool;
@@ -19,6 +20,7 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
     @Getter
     final List<CacheOperationResultDetails<I,K,V>> operations = new ArrayList<>();
     final RequestId requestId = new RequestId();
+    private final RequestId operationRequestId = new RequestId();
     @Getter
     @Setter
     boolean endOfBatch = true;
@@ -102,9 +104,9 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
      * Acquire a cleared operation result from the pool and populate the fields common to every bulk
      * operation: the operation status, request id and cache id.
      */
-    private CacheOperationResultDetails<I, K, V> acquireResult(CacheOperationStatus operationStatus, String requestId, I cacheId) {
+    private CacheOperationResultDetails<I, K, V> acquireResult(CacheOperationStatus operationStatus, RequestId requestId, I cacheId) {
         var cacheOpResult = operationPool.acquire();
-        cacheOpResult.setRequestId(requestId);
+        cacheOpResult.requestId().copyFrom(requestId);
         cacheOpResult.getCacheId().copyFrom(cacheId);
         cacheOpResult.operationStatus = operationStatus;
         return cacheOpResult;
@@ -113,34 +115,42 @@ public class BulkCacheOpsResult <I extends Reusable, K extends Reusable, V exten
     /**
      * Add the result of a cache-level operation (create, clear, delete) that carries no key or value.
      */
-    public void addResult(CacheOperationStatus operationStatus, String requestId, I cacheId) {
+    public void addResult(CacheOperationStatus operationStatus, RequestId requestId, I cacheId) {
         operations.add(acquireResult(operationStatus, requestId, cacheId));
     }
 
     /**
      * Add the result of a keyed operation (add, remove, patch, cancel, counter ops) that carries no value.
      */
-    public void addResult(CacheOperationStatus operationStatus, String requestId, I cacheId, K key) {
+    public void addResult(CacheOperationStatus operationStatus, RequestId requestId, I cacheId, K key) {
         var cacheOpResult = acquireResult(operationStatus, requestId, cacheId);
         cacheOpResult.getKey().copyFrom(key);
         operations.add(cacheOpResult);
     }
 
     /**
-     * Add the result of a keyed read operation whose value is carried as its string form. The bulk
-     * result carries a single (string) value type, so a read value of a different type (e.g. a numeric
-     * counter) is marshalled as its string form, exactly as the non-bulk GET path returns it.
+     * Add the result of a keyed read operation, whose value may be null. The bulk result has a single (text) value
+     * type, so a counter's value is carried as its decimal text.
      */
-    public void addResult(CacheOperationStatus operationStatus, String requestId, I cacheId, K key, String value) {
+    public void addResult(CacheOperationStatus operationStatus, RequestId requestId, I cacheId, K key, Reusable value) {
         var cacheOpResult = acquireResult(operationStatus, requestId, cacheId);
         cacheOpResult.getKey().copyFrom(key);
-        if (value != null) {
-            ((TextValue) cacheOpResult.getValue()).fromText(value);
+        if (value instanceof ReusableLong counter) {
+            if (counter.value() != null) {
+                ((TextValue) cacheOpResult.getValue()).fromLong(counter.longValue());
+            }
+        } else if (value != null && value.value() != null) {
+            cacheOpResult.getValue().copyFrom(value);
         }
         operations.add(cacheOpResult);
     }
 
     public void addOperationResult(CacheOperationStatus cacheOperationStatus, String requestId, I cacheId, K key, V value) {
+        operationRequestId.setRequestId(requestId);
+        addOperationResult(cacheOperationStatus, operationRequestId, cacheId, key, value);
+    }
+
+    public void addOperationResult(CacheOperationStatus cacheOperationStatus, RequestId requestId, I cacheId, K key, V value) {
         var cacheOpResult = acquireResult(cacheOperationStatus, requestId, cacheId);
         cacheOpResult.getKey().copyFrom(key);
         cacheOpResult.getValue().copyFrom(value);

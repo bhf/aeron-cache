@@ -8,6 +8,7 @@ import io.jooby.output.BufferedOutput;
 import io.jooby.output.Output;
 import io.jooby.output.OutputFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 /**
@@ -30,6 +31,10 @@ import java.io.IOException;
  */
 public final class JsonResponseEncoder implements MessageEncoder {
 
+    // A larger response drops its thread's buffer, so that one doesn't hold on to the memory for good
+    private static final int MAX_REUSED_BUFFER_BYTES = 256 * 1024;
+    private static final ThreadLocal<ByteArrayOutputStream> BUFFERS = ThreadLocal.withInitial(ByteArrayOutputStream::new);
+
     private final HttpResponseWriter writer;
     private final ObjectMapper fallback;
 
@@ -44,6 +49,19 @@ public final class JsonResponseEncoder implements MessageEncoder {
         return encode(ctx.getOutputFactory(), value, writer, fallback);
     }
 
+    /** Encoded in full before an output is taken, because nothing would release the output if the encoding failed. */
+    private static Output databind(OutputFactory outputs, Object value, ObjectMapper mapper) throws IOException {
+        ByteArrayOutputStream json = BUFFERS.get();
+        json.reset();
+        mapper.writeValue(json, value);
+        BufferedOutput out = outputs.allocate();
+        json.writeTo(out.asOutputStream());
+        if (json.size() > MAX_REUSED_BUFFER_BYTES) {
+            BUFFERS.remove();
+        }
+        return out;
+    }
+
     /**
      * Encode a response to JSON. A hot, fixed-schema record is written straight into a buffer from the output
      * factory by the {@code writer} - no databinding; the buffer is returned for the send pipeline to flush and
@@ -55,7 +73,7 @@ public final class JsonResponseEncoder implements MessageEncoder {
     static Output encode(OutputFactory outputs, Object value, HttpResponseWriter writer, ObjectMapper fallback)
             throws IOException {
         if (!writer.handles(value)) {
-            return outputs.wrap(fallback.writeValueAsBytes(value));
+            return databind(outputs, value, fallback);
         }
         BufferedOutput out = outputs.allocate();
         writer.write(out, value);

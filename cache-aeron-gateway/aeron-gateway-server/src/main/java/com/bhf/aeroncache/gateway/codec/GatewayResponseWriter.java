@@ -17,7 +17,9 @@ import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
 import com.bhf.aeroncache.gateway.model.StatEntry;
 import com.bhf.aeroncache.gateway.model.TimerEntry;
+import com.bhf.aeroncache.gateway.services.near.NearEntries;
 import com.bhf.aeroncache.models.Reusable;
+import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
@@ -28,7 +30,6 @@ import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Encodes gateway response/update/error frames (SBE) and publishes them onto a
@@ -43,6 +44,10 @@ public class GatewayResponseWriter {
     private static final int MAX_OFFER_ATTEMPTS = 1000;
 
     private final MutableDirectBuffer buffer = new ExpandableArrayBuffer(4096);
+    // Hold the text of fields that aren't already bytes, while a frame is written
+    private final ReusableBytes cacheIdText = new ReusableBytes();
+    private final ReusableBytes keyText = new ReusableBytes();
+    private final ReusableBytes valueText = new ReusableBytes();
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final GatewayCommandResponseEncoder commandResponseEncoder = new GatewayCommandResponseEncoder();
     private final GatewayStreamUpdateEncoder streamUpdateEncoder = new GatewayStreamUpdateEncoder();
@@ -88,17 +93,14 @@ public class GatewayResponseWriter {
         } else {
             enc.key(textOf(key));
         }
-        if (value instanceof ReusableBytes b) {
-            enc.putValue(b.buffer(), b.byteOffset(), b.length());
-        } else {
-            enc.value(textOf(value));
-        }
+        var valueBytes = text(value, valueText);
+        enc.putValue(valueBytes.buffer(), valueBytes.byteOffset(), valueBytes.length());
         offer(publication, commandResponseEncoder.limit());
     }
 
     /** Counter-op command response: cacheId/key/correlationId zero-copy, only the numeric value as text. */
     public void writeCommandResponse(Publication publication, RequestId correlationId, CacheOperationStatus status,
-                                     Reusable cacheId, Reusable key, String value) {
+                                     Reusable cacheId, Reusable key, long value) {
         var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status));
         if (correlationId != null && correlationId.isByteBacked()) {
@@ -116,7 +118,8 @@ public class GatewayResponseWriter {
         } else {
             enc.key(textOf(key));
         }
-        enc.value(nullSafe(value));
+        valueText.fromLong(value);
+        enc.putValue(valueText.buffer(), valueText.byteOffset(), valueText.length());
         offer(publication, commandResponseEncoder.limit());
     }
 
@@ -131,12 +134,24 @@ public class GatewayResponseWriter {
         enc.putCorrelationId(correlationIdView, 0, correlationIdView.capacity());
         enc.putCacheId(cacheIdView, 0, cacheIdView.capacity());
         enc.putKey(keyView, 0, keyView.capacity());
-        if (value instanceof ReusableBytes b) {
-            enc.putValue(b.buffer(), b.byteOffset(), b.length());
-        } else {
-            enc.value(value == null ? "" : String.valueOf(value));
-        }
+        var valueBytes = text(value, valueText);
+        enc.putValue(valueBytes.buffer(), valueBytes.byteOffset(), valueBytes.length());
         offer(publication, commandResponseEncoder.limit());
+    }
+
+    /** A field's text as bytes: the field itself if that is how it is held, otherwise written to {@code scratch}. */
+    private static ReusableBytes text(Object field, ReusableBytes scratch) {
+        switch (field) {
+            case null -> scratch.clear();
+            case ReusableBytes bytes -> {
+                return bytes;
+            }
+            case Long number -> scratch.fromLong(number);
+            case ReusableLong number when number.value() != null -> scratch.fromLong(number.longValue());
+            case Reusable<?> reusable -> scratch.copyFromUtf8(String.valueOf(reusable.value()));
+            default -> scratch.copyFromUtf8(field.toString());
+        }
+        return scratch;
     }
 
     private static String textOf(Reusable field) {
@@ -154,16 +169,17 @@ public class GatewayResponseWriter {
      * @param hash       the content hash: the running hash on earlier batches, the full hash on the final batch.
      */
     public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
-                             String cacheId, Map<String, String> items, boolean endOfBatch, long hash) {
+                             String cacheId, NearEntries items, boolean endOfBatch, long hash) {
         var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .endOfBatch(mapBoolean(endOfBatch))
                 .hash(hash);
         var itemsEnc = entriesEnc.itemsCount(items.size());
-        for (Map.Entry<String, String> entry : items.entrySet()) {
-            itemsEnc.next()
-                    .key(nullSafe(entry.getKey()))
-                    .value(nullSafe(entry.getValue()));
+        for (int i = 0; i < items.size(); i++) {
+            var key = items.key(i);
+            itemsEnc.next().putKey(key.buffer(), key.byteOffset(), key.length());
+            var value = text(items.value(i), valueText);
+            itemsEnc.putValue(value.buffer(), value.byteOffset(), value.length());
         }
         entriesEnc.correlationId(nullSafe(correlationId))
                 .cacheId(nullSafe(cacheId));
@@ -188,11 +204,8 @@ public class GatewayResponseWriter {
             } else {
                 itemsEnc.key(textOf(itemKey));
             }
-            if (itemValue instanceof ReusableBytes b) {
-                itemsEnc.putValue(b.buffer(), b.byteOffset(), b.length());
-            } else {
-                itemsEnc.value(textOf(itemValue));
-            }
+            var value = text(itemValue, valueText);
+            itemsEnc.putValue(value.buffer(), value.byteOffset(), value.length());
         }
         if (correlationId != null && correlationId.isByteBacked()) {
             entriesEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
@@ -259,12 +272,13 @@ public class GatewayResponseWriter {
                 .endOfBatch(mapBoolean(endOfBatch));
         var groupEnc = statsEnc.statsCount(stats.size());
         for (StatEntry stat : stats) {
+            var cacheId = text(stat.cacheId(), cacheIdText);
             groupEnc.next()
                     .addedCount(stat.addedCount())
                     .removedCount(stat.removedCount())
                     .clearedCount(stat.clearedCount())
                     .size(stat.size())
-                    .cacheId(nullSafe(stat.cacheId()));
+                    .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         }
         statsEnc.correlationId(nullSafe(correlationId));
         offer(publication, statsEncoder.limit());
@@ -286,11 +300,13 @@ public class GatewayResponseWriter {
                 .endOfBatch(mapBoolean(endOfBatch));
         var groupEnc = timersEnc.timersCount(timers.size());
         for (TimerEntry timer : timers) {
+            var cacheId = text(timer.cacheId(), cacheIdText);
+            var key = text(timer.key(), keyText);
             groupEnc.next()
                     .timerType(mapTimerType(timer.timerType()))
                     .deadline(timer.deadline())
-                    .cacheId(nullSafe(timer.cacheId()))
-                    .key(nullSafe(timer.key()));
+                    .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                    .putKey(key.buffer(), key.byteOffset(), key.length());
         }
         timersEnc.correlationId(nullSafe(correlationId));
         offer(publication, timersEncoder.limit());
@@ -319,11 +335,8 @@ public class GatewayResponseWriter {
         } else {
             streamUpdateEncoder.key(textOf(key));
         }
-        if (itemValue instanceof ReusableBytes bytes) {
-            streamUpdateEncoder.putValue(bytes.buffer(), bytes.byteOffset(), bytes.length());
-        } else {
-            streamUpdateEncoder.value(nullSafe(itemValue == null ? null : String.valueOf(itemValue)));
-        }
+        var value = text(itemValue, valueText);
+        streamUpdateEncoder.putValue(value.buffer(), value.byteOffset(), value.length());
         if (requestId != null && requestId.isByteBacked()) {
             streamUpdateEncoder.putCorrelationId(requestId.buffer(), requestId.byteOffset(), requestId.length());
         } else {
@@ -370,12 +383,15 @@ public class GatewayResponseWriter {
                 .endOfBatch(mapBoolean(endOfBatch));
         var groupEnc = bulkEnc.operationsCount(operations.size());
         for (BulkOpResultEntry op : operations) {
+            var cacheId = text(op.cacheId(), cacheIdText);
+            var key = text(op.key(), keyText);
+            var value = text(op.value(), valueText);
             groupEnc.next()
                     .status(mapStatus(op.status()))
                     .requestId(nullSafe(op.requestId()))
-                    .cacheId(nullSafe(op.cacheId()))
-                    .key(nullSafe(op.key()))
-                    .value(nullSafe(op.value()));
+                    .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
+                    .putKey(key.buffer(), key.byteOffset(), key.length())
+                    .putValue(value.buffer(), value.byteOffset(), value.length());
         }
         bulkEnc.correlationId(nullSafe(correlationId));
         offer(publication, bulkResponseEncoder.limit());

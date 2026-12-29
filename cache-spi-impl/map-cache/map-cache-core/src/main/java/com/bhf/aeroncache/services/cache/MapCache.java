@@ -5,6 +5,7 @@ import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.services.cache.snapshot.CacheEntrySnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.CacheIdSnapshotCodec;
 import com.bhf.aeroncache.services.cache.snapshot.SnapshotRecords;
+import com.bhf.aeroncache.services.integrity.EntryHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.patch.ValuePatchProvider;
 import com.bhf.aeroncache.utils.InPlaceSort;
@@ -37,7 +38,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
     private final MutableDirectBuffer buffer = new ExpandableArrayBuffer();
     private final CacheEntrySnapshotCodec<K, V> cacheEntrySnapshotCodec;
     private final ValuePatchProvider<I,K,V> patchProvider;
-    private final StreamingHasher<String> contentHasher;
+    private final EntryHasher contentHasher;
 
     /**
      * Reused across snapshots so taking a snapshot does not allocate a fresh backing array for the key
@@ -60,7 +61,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         this.cacheEntrySnapshotCodec = cacheEntrySnapshotCodec;
         this.keyComparator = cacheEntrySnapshotCodec.getKeyComparator();
         this.patchProvider = patchProvider;
-        this.contentHasher = contentHasher;
+        this.contentHasher = new EntryHasher(contentHasher);
     }
 
     @Override
@@ -177,9 +178,7 @@ public class MapCache<I extends Reusable, K extends Reusable, V extends Reusable
         contentHasher.reset();
         for (var key : getSortedKeys()) {
             V value = cache.get(key);
-            // Hash the textual form so this is correct whether keys/values are backed by a String or a
-            // byte buffer; both (and ReusableLong) render their content via toString().
-            contentHasher.addToHash(key.toString()).addToHash(value.toString());
+            contentHasher.addEntry(key, value);
         }
         return contentHasher.getHash();
     }

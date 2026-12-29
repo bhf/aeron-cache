@@ -10,10 +10,12 @@ import com.bhf.aeroncache.gateway.codec.GatewayResponseWriter;
  * instances across batches via a {@link FlyweightList} instead of allocating one per stat. The all-args
  * constructor is retained for one-off construction and tests. Encoded onto the wire by
  * {@link GatewayResponseWriter#writeStats}.
+ * <p>
+ * Its ids, keys and values are Strings or reusables, held by reference until the frame is written.
  */
 @Flyweight
 public final class StatEntry {
-    private String cacheId;
+    private Object cacheId;
     private long addedCount;
     private long removedCount;
     private long clearedCount;
@@ -22,11 +24,11 @@ public final class StatEntry {
     public StatEntry() {
     }
 
-    public StatEntry(String cacheId, long addedCount, long removedCount, long clearedCount, long size) {
+    public StatEntry(Object cacheId, long addedCount, long removedCount, long clearedCount, long size) {
         set(cacheId, addedCount, removedCount, clearedCount, size);
     }
 
-    public void set(String cacheId, long addedCount, long removedCount, long clearedCount, long size) {
+    public void set(Object cacheId, long addedCount, long removedCount, long clearedCount, long size) {
         this.cacheId = cacheId;
         this.addedCount = addedCount;
         this.removedCount = removedCount;
@@ -34,7 +36,7 @@ public final class StatEntry {
         this.size = size;
     }
 
-    public String cacheId() {
+    public Object cacheId() {
         return cacheId;
     }
 

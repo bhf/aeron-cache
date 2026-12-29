@@ -1,6 +1,7 @@
 package com.bhf.aeroncache.codecs.response;
 
 import com.bhf.aeroncache.messages.*;
+import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.*;
 import com.bhf.aeroncache.types.ReusableBytes;
 import org.agrona.DirectBuffer;
@@ -32,9 +33,18 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
     private final BulkOperationResponseDecoder bulkOperationResponseDecoder = new BulkOperationResponseDecoder();
 
     private final UnsafeBuffer cacheIdView = new UnsafeBuffer();
+
+    // One each, as a result of either kind may still be in use when the other is decoded.
+    private final DecodedEntries<ReusableBytes> allEntries = new DecodedEntries<>(ReusableBytes::new);
+    private final DecodedEntries<ReusableBytes> subscriptionEntries = new DecodedEntries<>(ReusableBytes::new);
+    private final DecodedTimers decodedTimers = new DecodedTimers();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
     private final UnsafeBuffer requestIdView = new UnsafeBuffer();
+    private final RequestId bulkRequestId = new RequestId();
+    private final ReusableBytes bulkCacheId = new ReusableBytes();
+    private final ReusableBytes bulkKey = new ReusableBytes();
+    private final ReusableBytes bulkValue = new ReusableBytes();
 
     @Override
     public void decodeCacheCreated(DirectBuffer buffer, int offset, CreateCacheResult<ReusableBytes> createCacheResult) {
@@ -96,14 +106,14 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         getCacheEntriesResult.setEndOfBatch(eob == BooleanType.T);
         getCacheEntriesResult.setHash(hash);
 
+        allEntries.reset();
         for (AllCacheEntriesResultDecoder.ItemsDecoder item : allCacheEntriesResultDecoder.items()) {
-            var key = new ReusableBytes();
-            var value = new ReusableBytes();
             item.wrapKey(keyView);
             item.wrapValue(valueView);
-            key.copyFrom(keyView);
-            value.copyFrom(valueView);
-            getCacheEntriesResult.getValues().put(key, value);
+            allEntries.next();
+            allEntries.key().copyFrom(keyView);
+            allEntries.value().copyFrom(valueView);
+            getCacheEntriesResult.getValues().put(allEntries.key(), allEntries.value());
         }
 
         allCacheEntriesResultDecoder.wrapRequestId(requestIdView);
@@ -271,6 +281,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         allTimersResultDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var status = getOperationStatus(allTimersResultDecoder.status());
         allTimersResult.clear();
+        decodedTimers.reset();
         allTimersResult.setOperationStatus(status);
         allTimersResult.setEndOfBatch(allTimersResultDecoder.endOfBatch() == BooleanType.T);
 
@@ -280,12 +291,9 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             item.wrapCacheId(cacheIdView);
             item.wrapKey(keyView);
 
-            var cacheId = new ReusableBytes();
-            cacheId.copyFrom(cacheIdView);
-            var key = new ReusableBytes();
-            key.copyFrom(keyView);
-
-            var timerDetails = new TimerDetails<>(cacheId, key);
+            var timerDetails = decodedTimers.next();
+            timerDetails.getCacheId().copyFrom(cacheIdView);
+            timerDetails.getKey().copyFrom(keyView);
             timerDetails.timerType = timerType;
             timerDetails.deadline = deadline;
             allTimersResult.getTimers().add(timerDetails);
@@ -316,15 +324,15 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var isEob = cacheSubscriptionResponseDecoder.isEob() == BooleanType.T;
         cacheSubscriptionResult.setEob(isEob);
 
+        subscriptionEntries.reset();
         for (var item : cacheSubscriptionResponseDecoder.items()) {
-            var key = new ReusableBytes();
-            var value = new ReusableBytes();
             item.wrapKey(keyView);
             item.wrapValue(valueView);
-            key.copyFrom(keyView);
-            value.copyFrom(valueView);
             item.wrapCacheId(cacheIdView);
-            cacheSubscriptionResult.getEntries().put(key, value);
+            subscriptionEntries.next();
+            subscriptionEntries.key().copyFrom(keyView);
+            subscriptionEntries.value().copyFrom(valueView);
+            cacheSubscriptionResult.getEntries().put(subscriptionEntries.key(), subscriptionEntries.value());
         }
 
         cacheSubscriptionResponseDecoder.wrapCacheId(cacheIdView);
@@ -376,24 +384,18 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         var itemsDecoder = bulkOperationResponseDecoder.items();
 
         for(var op: itemsDecoder) {
-            var opType = op.operationStatus();
-            var requestId = op.requestId();
-
-            var cacheId = new ReusableBytes();
+            // Views over the frame, copied by addOperationResult. Wrapped in the order the fields are encoded.
+            op.wrapRequestId(requestIdView);
             op.wrapCacheId(cacheIdView);
-            cacheId.copyFrom(cacheIdView);
-
-            var key = new ReusableBytes();
             op.wrapKey(keyView);
-            key.copyFrom(keyView);
-
-            var value = new ReusableBytes();
             op.wrapValue(valueView);
-            value.copyFrom(valueView);
+            bulkRequestId.wrapRequestId(requestIdView);
+            bulkCacheId.wrap(cacheIdView);
+            bulkKey.wrap(keyView);
+            bulkValue.wrap(valueView);
 
-            bulkCacheOpsResult.addOperationResult(
-                    CacheOperationStatus.valueOf(opType.toString()),
-                    requestId, cacheId, key, value);
+            bulkCacheOpsResult.addOperationResult(getOperationStatus(op.operationStatus()),
+                    bulkRequestId, bulkCacheId, bulkKey, bulkValue);
         }
 
         bulkOperationResponseDecoder.wrapRequestId(requestIdView);

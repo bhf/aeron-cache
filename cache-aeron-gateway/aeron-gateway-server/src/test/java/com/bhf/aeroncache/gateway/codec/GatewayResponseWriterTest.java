@@ -1,5 +1,12 @@
 package com.bhf.aeroncache.gateway.codec;
 
+import java.util.ArrayList;
+import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.models.ReusableLong;
+import com.bhf.aeroncache.gateway.model.TimerEntry;
+import com.bhf.aeroncache.gateway.model.BulkOpResultEntry;
+import com.bhf.aeroncache.gateway.messages.GatewayTimersDecoder;
+import com.bhf.aeroncache.gateway.messages.GatewayBulkResponseDecoder;
 import com.bhf.aeroncache.gateway.messages.BooleanType;
 import com.bhf.aeroncache.gateway.messages.GatewayCommandResponseDecoder;
 import com.bhf.aeroncache.gateway.messages.GatewayEntriesDecoder;
@@ -10,6 +17,8 @@ import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.model.StatEntry;
+import com.bhf.aeroncache.gateway.services.near.NearEntries;
+import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;
 import io.aeron.Publication;
@@ -26,6 +35,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,7 +93,7 @@ class GatewayResponseWriterTest {
         items.put("k2", "v2");
 
         // Act
-        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", items, true, 0xABCDL);
+        writer.writeEntries(publication, "corr-1", CacheOperationStatus.SUCCESS, "cacheA", nearEntries(items), true, 0xABCDL);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -117,7 +128,7 @@ class GatewayResponseWriterTest {
         // (no items in the terminal batch)
 
         // Act
-        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", Map.of(), true, 0L);
+        writer.writeEntries(publication, "corr-2", CacheOperationStatus.SUCCESS, "cacheB", nearEntries(Map.of()), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -138,7 +149,7 @@ class GatewayResponseWriterTest {
         Map<String, String> items = Map.of("only", "one");
 
         // Act
-        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", items, false, 0L);
+        writer.writeEntries(publication, "corr-3", CacheOperationStatus.SUCCESS, "cacheC", nearEntries(items), false, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -157,7 +168,7 @@ class GatewayResponseWriterTest {
         items.put("nullVal", null);
 
         // Act
-        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", items, true, 0L);
+        writer.writeEntries(publication, "corr-4", CacheOperationStatus.SUCCESS, "cacheD", nearEntries(items), true, 0L);
 
         // Assert
         UnsafeBuffer buf = lastFrame();
@@ -180,9 +191,9 @@ class GatewayResponseWriterTest {
         Map<String, String> finalBatch = Map.of("b", "2");
 
         // Act
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", firstBatch, false, 0L);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(firstBatch), false, 0L);
         BooleanType firstEndOfBatch = decodeEndOfBatch(lastFrame());
-        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", finalBatch, true, 0L);
+        writer.writeEntries(publication, "corr-5", CacheOperationStatus.SUCCESS, "cacheE", nearEntries(finalBatch), true, 0L);
         BooleanType finalEndOfBatch = decodeEndOfBatch(lastFrame());
 
         // Assert
@@ -414,5 +425,58 @@ class GatewayResponseWriterTest {
 
         // Assert
         assertFalse(captured != null && captured.length > 0, "frame should not have been offered");
+    }
+
+    @Test
+    @DisplayName("Should encode bulk results and timers alike whether fields are bytes, Strings, counters or absent")
+    void shouldEncodeFieldsHoweverHeld() {
+        // Arrange
+        var counter = new ReusableLong();
+        counter.set(-12L);
+        var operations = List.of(
+                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, "op-1", ReusableBytes.build("cl\u00e9"), ReusableBytes.build("k1"), counter),
+                new BulkOpResultEntry(CacheOperationStatus.UNKNOWN_KEY, "op-2", "cacheB", "k2", null),
+                new BulkOpResultEntry(CacheOperationStatus.SUCCESS, "op-3", ReusableString.build("cacheC"), ReusableBytes.build(""), 7L));
+
+        // Act
+        writer.writeBulkResponse(publication, "corr-bulk", operations, true);
+
+        // Assert
+        UnsafeBuffer buf = lastFrame();
+        int offset = wrapHeader(buf);
+        var bulk = new GatewayBulkResponseDecoder();
+        bulk.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+        var actual = new ArrayList<String>();
+        for (var op : bulk.operations()) {
+            actual.add(op.requestId() + "/" + op.cacheId() + "/" + op.key() + "/" + op.value());
+        }
+        assertEquals(List.of("op-1/cl\u00e9/k1/-12", "op-2/cacheB/k2/", "op-3/cacheC//7"), actual);
+        assertEquals("corr-bulk", bulk.correlationId());
+
+        // Act
+        writer.writeTimers(publication, "corr-timers", CacheOperationStatus.SUCCESS, List.of(
+                new TimerEntry("COUNTER", ReusableBytes.build("cacheA"), ReusableBytes.build("k1"), 5L),
+                new TimerEntry("CACHE", "cacheB", "k2", 6L)), true);
+
+        // Assert
+        buf = lastFrame();
+        offset = wrapHeader(buf);
+        var timers = new GatewayTimersDecoder();
+        timers.wrap(buf, offset, headerDecoder.blockLength(), headerDecoder.version());
+        actual.clear();
+        for (var timer : timers.timers()) {
+            actual.add(timer.timerType() + "/" + timer.deadline() + "/" + timer.cacheId() + "/" + timer.key());
+        }
+        assertEquals(List.of("COUNTER/5/cacheA/k1", "CACHE/6/cacheB/k2"), actual);
+        assertEquals("corr-timers", timers.correlationId());
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static NearEntries nearEntries(Map<String, ?> held) {
+        NearCache<String, Object> cache = mock(NearCache.class, CALLS_REAL_METHODS);
+        doReturn((Map) held).when(cache).snapshot();
+        var entries = new NearEntries();
+        entries.copyFrom(cache);
+        return entries;
     }
 }

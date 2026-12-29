@@ -8,22 +8,24 @@ import com.bhf.aeroncache.gateway.codec.GatewayResponseWriter;
  * <p>
  * Mutable so response-side callers can reuse instances across batches via a {@link FlyweightList}; see
  * {@link StatEntry}. Encoded onto the wire by {@link GatewayResponseWriter#writeTimers}.
+ * <p>
+ * Its ids, keys and values are Strings or reusables, held by reference until the frame is written.
  */
 @Flyweight
 public final class TimerEntry {
     private String timerType;
-    private String cacheId;
-    private String key;
+    private Object cacheId;
+    private Object key;
     private long deadline;
 
     public TimerEntry() {
     }
 
-    public TimerEntry(String timerType, String cacheId, String key, long deadline) {
+    public TimerEntry(String timerType, Object cacheId, Object key, long deadline) {
         set(timerType, cacheId, key, deadline);
     }
 
-    public void set(String timerType, String cacheId, String key, long deadline) {
+    public void set(String timerType, Object cacheId, Object key, long deadline) {
         this.timerType = timerType;
         this.cacheId = cacheId;
         this.key = key;
@@ -34,11 +36,11 @@ public final class TimerEntry {
         return timerType;
     }
 
-    public String cacheId() {
+    public Object cacheId() {
         return cacheId;
     }
 
-    public String key() {
+    public Object key() {
         return key;
     }
 

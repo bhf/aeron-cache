@@ -9,6 +9,7 @@ import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.ws.application.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.ws.application.WebsocketApplication;
 import io.jooby.Context;
+import io.jooby.Server;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
 import io.jooby.WebSocketConfigurer;
@@ -145,15 +146,25 @@ public abstract class AbstractWsRouteHandlers {
         var requestId = getRequestId(ws.getContext());
         final Consumer<Void> subscriptionFailureHandler = _ ->
                 ws.close(WebSocketCloseStatus.SERVER_ERROR);
-        final Runnable subscriptionAckHandler = () -> sendAck(ws, SubscriptionAck.of(caches, requestId));
+        final var cluster = WebsocketApplication.getCache();
+        final var socket = new SubscriberSocket(ws, () -> WebsocketApplication.onAgentThread(
+                () -> subscriptionService.handleWsClosed(cluster, requestId, sessionId(ws))));
+        final Runnable subscriptionAckHandler = () -> {
+            if (socket.isOpen()) {
+                sendAck(ws, SubscriptionAck.of(caches, requestId));
+            }
+        };
         var params = expandSubscription(ws.getContext(), caches, allowPatch);
 
-        Consumer<StreamingUpdate> asyncSend = update -> sendUpdate(ws, update);
+        Consumer<StreamingUpdate> asyncSend = update -> {
+            if (socket.isOpen()) {
+                sendUpdate(ws, update);
+            }
+        };
 
         // Marshal the subscription registration and its hydration replay onto the single agent thread (when the
         // queued agent is active) so the subscription services and near cache stay single-threaded. The
         // requestId is computed above, on this request thread, so the tracing span is still in context.
-        final var cluster = WebsocketApplication.getCache();
         WebsocketApplication.onAgentThread(() -> subscriptionService.subscribeToCache(cluster, subscriptionFailureHandler,
                 subscriptionAckHandler, params.cacheIds(), params.keys(), params.mode(),
                 sessionId(ws), requestId, hydrate, asyncSend));
@@ -187,7 +198,12 @@ public abstract class AbstractWsRouteHandlers {
 
     private static void send(WebSocket ws, byte[] bytes) {
         ws.send(bytes, (socket, cause) -> {
-            if (cause != null) {
+            if (cause == null) {
+                return;
+            }
+            if (Server.connectionLost(cause)) {
+                log.debug("Connection lost with a frame unsent on ws sessionId {}", socket.<String>attribute(SESSION_ID));
+            } else {
                 log.warn("Async send failed for ws sessionId {}", socket.attribute(SESSION_ID), cause);
             }
         });
@@ -204,7 +220,12 @@ public abstract class AbstractWsRouteHandlers {
     }
 
     private void onWsError(WebSocket ws, Throwable cause) {
-        log.warn("Got websocket error on sessionId {}", sessionId(ws), cause);
+        if (Server.connectionLost(cause)) {
+            // An ordinary disconnect, so not worth a stack trace.
+            log.info("Websocket connection lost on sessionId: {}: {}", sessionId(ws), cause.toString());
+        } else {
+            log.warn("Got websocket error on sessionId {}", sessionId(ws), cause);
+        }
         final var cluster = WebsocketApplication.getCache();
         final var requestId = getRequestId(ws.getContext());
         final var sessionId = sessionId(ws);

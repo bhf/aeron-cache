@@ -24,6 +24,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -74,8 +76,9 @@ class GatewaySubscriptionPublisherThreadBindingTest {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void givenLocalCopy(Map<String, Object> entries) {
-        NearCache nearCache = mock(NearCache.class);
-        lenient().when(nearCache.snapshot()).thenReturn((Map) entries);
+        NearCache nearCache = mock(NearCache.class, CALLS_REAL_METHODS);
+        lenient().doReturn(entries).when(nearCache).snapshot();
+        lenient().doAnswer(call -> entries.get(call.getArgument(0))).when(nearCache).get(any());
         lenient().when(nearCacheManager.get(CACHE)).thenReturn(nearCache);
     }
 

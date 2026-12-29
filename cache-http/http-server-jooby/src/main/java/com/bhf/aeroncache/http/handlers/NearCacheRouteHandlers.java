@@ -21,6 +21,7 @@ import io.jooby.Context;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.ArrayList;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -175,9 +176,8 @@ public class NearCacheRouteHandlers {
             if (nearCacheManager.contains(cacheId)) {
                 var localCache = nearCacheManager.get(cacheId);
                 var snapshot = localCache.snapshot();
-                var items = snapshot.entrySet().stream()
-                        .map(e -> new CacheItem(e.getKey(), (String) e.getValue()))
-                        .toList();
+                var items = new ArrayList<CacheItem>(snapshot.size());
+                snapshot.forEach((key, value) -> items.add(new CacheItem(key, (String) value)));
                 // Hash the local copy the same way the cluster hashes its cache, so the two are comparable.
                 var hash = ContentHashes.hashOf(snapshot, new NoOpStreamingHasher<>());
                 var response = new GetCacheResponse(cacheId, CacheOperationStatus.SUCCESS, items, hash);
@@ -214,8 +214,7 @@ public class NearCacheRouteHandlers {
 
             if (nearCacheManager.contains(cacheId)) {
                 var localCache = nearCacheManager.get(cacheId);
-                var snapshot = localCache.snapshot();
-                var hash = ContentHashes.hashOf(snapshot, new NoOpStreamingHasher<>());
+                var hash = localCache.contentHash(new NoOpStreamingHasher<>());
                 ctx.setResponseCode(HTTPStatusUtils.getHTTPCode(CacheOperationStatus.SUCCESS));
                 return new GetCacheHashResponse(cacheId, CacheOperationStatus.SUCCESS, hash);
             } else {
