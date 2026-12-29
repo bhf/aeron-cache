@@ -6,6 +6,7 @@ import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.*;
+import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.CacheRequestPublisher;
 import com.bhf.aeroncache.types.ReusableString;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +22,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -112,6 +114,7 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         subscribeWholeCache(SESSION);
         var result = new ClearCacheResult<>(ReusableString.build(CACHE));
         result.setRequestId("req-clear");
+        result.setStatus(CacheOperationStatus.SUCCESS);
 
         // Act
         sut.handleCacheCleared(result);
@@ -127,6 +130,7 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         subscribeWholeCache(SESSION);
         var result = new DeleteCacheResult<>(ReusableString.build(CACHE));
         result.setRequestId("req-del");
+        result.setStatus(CacheOperationStatus.SUCCESS);
 
         // Act
         sut.handleCacheDeleted(result);
@@ -142,6 +146,7 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         subscribeWholeCache(SESSION);
         var result = new RemoveCacheEntryResult<>(ReusableString.build(CACHE), ReusableString.build("key-1"));
         result.setRequestId("req-rm");
+        result.setStatus(CacheOperationStatus.SUCCESS);
 
         // Act
         sut.handleCacheEntryRemoved(result);
@@ -150,6 +155,36 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         var event = events.get(0);
         assertEquals(CacheUpdateEvent.EventType.REMOVE_ITEM, event.eventType());
         assertEquals("key-1", event.itemKey());
+    }
+
+    @Test
+    @DisplayName("Failed remove, clear and delete results reach the near cache but not client subscribers")
+    void shouldDispatchFailedResultsToNearCacheOnly() {
+        // Arrange - a hydrating subscriber warms the cache, which registers the near cache's own session.
+        NearCacheManager<Object> nearCacheManager = mock(NearCacheManager.class);
+        sut = new CacheSubscriptionRequestPublisher(rbPublisher, nearCacheManager, "near-session");
+        sut.subscribeToCache(cluster, failureHandler, () -> { }, List.of(CACHE), null, SubscriptionMode.FULL,
+                SESSION, "req-sub", true, consumer);
+        var remove = new RemoveCacheEntryResult<>(ReusableString.build(CACHE), ReusableString.build("key-1"));
+        remove.setRequestId("r1");
+        remove.setStatus(CacheOperationStatus.UNKNOWN_KEY);
+        var clear = new ClearCacheResult<>(ReusableString.build(CACHE));
+        clear.setRequestId("r2");
+        clear.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
+        var delete = new DeleteCacheResult<>(ReusableString.build(CACHE));
+        delete.setRequestId("r3");
+        delete.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
+
+        // Act
+        sut.handleCacheEntryRemoved(remove);
+        sut.handleCacheCleared(clear);
+        sut.handleCacheDeleted(delete);
+
+        // Assert
+        assertTrue(events.isEmpty());
+        verify(nearCacheManager).handleCacheUpdate(CACHE, CacheUpdateEvent.EventType.REMOVE_ITEM, "key-1", null);
+        verify(nearCacheManager).handleCacheUpdate(CACHE, CacheUpdateEvent.EventType.CLEAR_CACHE, null, null);
+        verify(nearCacheManager).handleCacheUpdate(CACHE, CacheUpdateEvent.EventType.DELETE_CACHE, null, null);
     }
 
     @Test

@@ -1844,7 +1844,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
         var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (removeCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -1856,7 +1858,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostRemoveCacheEntry(I cacheId, K key, RemoveCacheEntryResult<I, K> removeCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeRemoveCacheEntryResult(cacheId, key, removeCacheEntryResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (removeCacheEntryResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleEntryRemoved(removeCacheEntryResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -1883,7 +1887,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostClearCache(I cacheId, ClearCacheResult<I> clearCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
         var length = encoder.encodeCacheCleared(cacheId, clearCacheResult, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleClearCache(clearCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (clearCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleClearCache(clearCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -1894,7 +1900,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostClearCache(I cacheId, ClearCacheResult<I> clearCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeCacheCleared(cacheId, clearCacheResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleClearCache(clearCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (clearCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleClearCache(clearCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -1908,7 +1916,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
         var length = encoder.encodeDeleteCache(cacheId, deleteCacheResult, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleDeleteCache(deleteCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (deleteCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleDeleteCache(deleteCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
@@ -1919,7 +1929,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostDeleteCache(I cacheId, DeleteCacheResult<I> deleteCacheResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, DirectBuffer requestIdView) {
         var length = encoder.encodeDeleteCache(cacheId, deleteCacheResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleDeleteCache(deleteCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        if (deleteCacheResult.getStatus() == CacheOperationStatus.SUCCESS) {
+            subscriptionService.handleDeleteCache(deleteCacheResult, egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
+        }
     }
 
     /**
