@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Shared SSE subscription wiring for a single cache flavour (regular caches or counters).
@@ -38,6 +39,8 @@ public abstract class AbstractSSERouteHandlers {
     // the implementation (dsl-json by default, or jackson) is chosen once from STREAM_JSON_IMPL for the allocation
     // A/B. Both arms are byte-for-byte what Jackson produced.
     private static final StreamCodec CODEC = StreamCodecs.fromEnv();
+    // One instance, as an update only reuses its encoding for the same encoder
+    private static final Function<StreamingUpdate, byte[]> UPDATE_ENCODER = CODEC::encode;
 
     protected final CacheSubscriptionRequestPublisher subscriptionService;
     protected final boolean allowPatch;
@@ -141,7 +144,7 @@ public abstract class AbstractSSERouteHandlers {
         // serialized once; the encoded byte[] is owned by the emitted message, so reusing the flyweight is safe.
         final Consumer<StreamingUpdate> consumer = update -> {
             try {
-                emitter.send(new ServerSentMessage(update.encoded(CODEC::encode)).setEvent("message"));
+                emitter.send(new ServerSentMessage(update.encoded(UPDATE_ENCODER)).setEvent("message"));
             } catch (Exception e) {
                 log.error("Error trying to convert {} update event to JSON", entityLabel, e);
             }

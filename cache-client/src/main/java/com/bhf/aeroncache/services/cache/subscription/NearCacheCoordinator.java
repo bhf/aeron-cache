@@ -6,14 +6,14 @@ import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.cache.AgentTaskRunner;
 import com.bhf.aeroncache.services.near.NearCacheReprimer;
+import com.bhf.aeroncache.types.ReusableBytes;
 import lombok.Setter;
 import lombok.extern.log4j.Log4j2;
 
+import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -225,7 +225,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     /** A consumer that writes each update into the near cache before passing it on, to warm it from a client's snapshot. */
     Consumer<StreamingUpdate> tee(Consumer<StreamingUpdate> consumer) {
         return update -> {
-            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.itemKey(), update.itemValue());
+            writeToNearCache(update);
             consumer.accept(update);
         };
     }
@@ -288,31 +288,39 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         if (nearCache == null) {
             return;
         }
-        var allKeys = (keys == null || keys.isEmpty());
-        // Iterate a point-in-time snapshot, so the iteration is stable across chunks even as live updates mutate
-        // the near cache.
-        var iterator = nearCache.snapshot().entrySet().iterator();
-        replayChunk(cacheId, allKeys, keys, requestId, consumer, iterator);
+        // Chunks may run after live updates have changed the near cache, so list what it holds now. Alternates each
+        // entry's key and value.
+        var held = new ArrayList<>(2 * nearCache.size());
+        if (keys == null || keys.isEmpty()) {
+            nearCache.forEachHeld((key, value) -> {
+                held.add(key);
+                held.add(value);
+            });
+        } else {
+            for (var key : keys) {
+                if (nearCache.containsKey(key)) {
+                    held.add(key);
+                    held.add(nearCache.get(key));
+                }
+            }
+        }
+        replayChunk(cacheId, held, 0, requestId, consumer);
     }
 
     /**
      * Emit a bounded number of replay entries. When a {@link #taskRunner} is set and entries remain, the rest are
      * re-submitted to the agent thread rather than drained in one go, so one large hydration cannot monopolise the
-     * thread; with no runner the whole snapshot is emitted inline.
+     * thread; with no runner everything is emitted inline.
      */
-    private void replayChunk(String cacheId, boolean allKeys, Set<String> keys, String requestId,
-                             Consumer<StreamingUpdate> consumer, Iterator<Map.Entry<String, Object>> iterator) {
-        int processed = 0;
-        while (iterator.hasNext()) {
-            var entry = iterator.next();
-            if (allKeys || keys.contains(entry.getKey())) {
-                consumer.accept(StreamingUpdate.of(cacheId, CacheUpdateEvent.EventType.ADD_ITEM,
-                        entry.getKey(), entry.getValue(), requestId));
-            }
-            if (taskRunner != null && ++processed >= REPLAY_CHUNK && iterator.hasNext()) {
-                taskRunner.submit(() -> replayChunk(cacheId, allKeys, keys, requestId, consumer, iterator));
-                return;
-            }
+    private void replayChunk(String cacheId, List<Object> held, int start, String requestId,
+                             Consumer<StreamingUpdate> consumer) {
+        int end = (taskRunner == null) ? held.size() : Math.min(held.size(), start + 2 * REPLAY_CHUNK);
+        var update = new StreamingUpdate();
+        for (int i = start; i < end; i += 2) {
+            consumer.accept(update.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, held.get(i), held.get(i + 1), requestId));
+        }
+        if (end < held.size()) {
+            taskRunner.submit(() -> replayChunk(cacheId, held, end, requestId, consumer));
         }
     }
 
@@ -327,7 +335,15 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     }
 
     private Consumer<StreamingUpdate> nearCacheConsumer() {
-        return update -> nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(),
-                update.itemKey(), update.itemValue());
+        return this::writeToNearCache;
+    }
+
+    private void writeToNearCache(StreamingUpdate update) {
+        if (update.eventType() == CacheUpdateEvent.EventType.ADD_ITEM
+                && update.rawItemKey() instanceof ReusableBytes key && update.rawItemValue() instanceof ReusableBytes value) {
+            nearCacheManager.putValueView(update.cacheId(), key.value(), value.value());
+        } else {
+            nearCacheManager.handleCacheUpdate(update.cacheId(), update.eventType(), update.itemKey(), update.itemValue());
+        }
     }
 }

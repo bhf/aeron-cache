@@ -18,7 +18,7 @@ import com.bhf.aeroncache.gateway.messages.GatewaySubscribeAckDecoder;
 import com.bhf.aeroncache.gateway.messages.MessageHeaderDecoder;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
 import com.bhf.aeroncache.gateway.model.StatEntry;
-import com.bhf.aeroncache.gateway.services.near.NearEntries;
+import com.bhf.aeroncache.services.near.NearEntries;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.types.ReusableBytes;

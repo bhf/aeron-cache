@@ -1,4 +1,4 @@
-package com.bhf.aeroncache.gateway.services.near;
+package com.bhf.aeroncache.services.near;
 
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.services.integrity.ContentHashes;

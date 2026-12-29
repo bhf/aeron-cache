@@ -68,6 +68,7 @@ class CacheSubscriptionRequestPublisherConcurrentColdHydrationTest {
     private void givenLocalCopy(Map<String, Object> entries) {
         NearCache nearCache = org.mockito.Mockito.mock(NearCache.class);
         lenient().when(nearCache.snapshot()).thenReturn((Map) entries);
+        lenient().doCallRealMethod().when(nearCache).forEachHeld(org.mockito.ArgumentMatchers.any());
         lenient().when(nearCacheManager.get(CACHE)).thenReturn(nearCache);
     }
 

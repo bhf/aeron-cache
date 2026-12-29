@@ -2,22 +2,18 @@ package com.bhf.aeroncache.ws.bidi;
 
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
-import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.near.NearCache;
 import com.bhf.aeroncache.near.NearCacheManager;
-import com.bhf.aeroncache.services.integrity.ContentHashes;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
+import com.bhf.aeroncache.services.integrity.StreamingHasher;
+import com.bhf.aeroncache.services.near.NearEntries;
 import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
-import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.AddCacheEntryResult;
 import com.bhf.aeroncache.models.results.AllTimersResult;
 import com.bhf.aeroncache.models.results.BulkCacheOpsResult;
-import com.bhf.aeroncache.models.results.CacheOperationResultDetails;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
-import com.bhf.aeroncache.models.results.CacheStats;
 import com.bhf.aeroncache.models.results.CacheStatsResult;
-import com.bhf.aeroncache.models.results.TimerDetails;
 import com.bhf.aeroncache.models.results.CancelItemRemovalResult;
 import com.bhf.aeroncache.models.results.ClearCacheResult;
 import com.bhf.aeroncache.models.results.CreateCacheResult;
@@ -33,17 +29,12 @@ import com.bhf.aeroncache.models.results.SetCounterResult;
 import com.bhf.aeroncache.ws.application.CacheSubscriptionRequestPublisher;
 import com.bhf.aeroncache.ws.application.WebsocketApplication;
 import com.bhf.aeroncache.ws.bidi.messages.BidiBulk;
-import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiClientMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommand;
-import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
 import com.bhf.aeroncache.ws.bidi.messages.BidiError;
 import com.bhf.aeroncache.ws.bidi.messages.BidiHash;
 import com.bhf.aeroncache.ws.bidi.messages.BidiServerMessage;
-import com.bhf.aeroncache.ws.bidi.messages.BidiStats;
-import com.bhf.aeroncache.ws.bidi.messages.BidiTimers;
-import com.bhf.aeroncache.ws.bidi.messages.BidiStreamUpdate;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
@@ -56,13 +47,13 @@ import io.jooby.WebSocketMessage;
 import lombok.extern.log4j.Log4j2;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Route handler for the bidirectional websocket endpoint.
@@ -93,6 +84,12 @@ public class BidiWsRouteHandler {
     // The codec implementation is selected by BIDI_JSON_IMPL (default jackson) so an allocation A/B can run both
     // the hand-rolled streaming-Jackson path and the dsl-json path from one build; both are byte-identical.
     private final BidiCodec codec = BidiCodecs.fromEnv();
+    // One instance, as an update only reuses its encoding for the same encoder
+    private final Function<StreamingUpdate, byte[]> updateEncoder = codec::encodeStreamUpdate;
+    // Reused by each whole-cache near read, which all run on the agent thread
+    private final NearEntries nearEntries = new NearEntries();
+    /** NoOp for now; swap for a real streaming hasher matching the cluster's to hash near-cache reads. */
+    private final StreamingHasher<String> nearContentHasher = new NoOpStreamingHasher<>();
     private final Map<String, BidiSession> sessions = new ConcurrentHashMap<>();
 
     public BidiWsRouteHandler(CacheSubscriptionRequestPublisher cacheSubs,
@@ -358,7 +355,7 @@ public class BidiWsRouteHandler {
         final Runnable ackHandler = () ->
                 session.send(BidiSubscribeAck.of(correlationId, cacheIds));
         final Consumer<StreamingUpdate> updateConsumer = update ->
-                session.send(BidiStreamUpdate.from(update));
+                session.send(update.encoded(updateEncoder));
 
         // A subscription where no selector named a key is a whole-cache subscription. Pass a null key list
         // (rather than a list of nulls) so the shared publisher recognises it as whole-cache and can serve it
@@ -403,15 +400,7 @@ public class BidiWsRouteHandler {
      * batch's results together with the {@code endOfBatch} flag so the client can detect completion.
      */
     private void respondBulk(BidiSession session, String correlationId, BulkCacheOpsResult result) {
-        final List<CacheOperationResponse> operationResponses = new ArrayList<>();
-        for (Object o : result.getOperations()) {
-            final CacheOperationResultDetails details = (CacheOperationResultDetails) o;
-            final String cacheId = details.getCacheId() == null ? null : String.valueOf(details.getCacheId().value());
-            final String key = details.getKey() == null ? null : String.valueOf(details.getKey().value());
-            final String value = details.getValue() == null ? null : String.valueOf(details.getValue().value());
-            operationResponses.add(new CacheOperationResponse(details.getRequestId(), details.getOperationStatus(), cacheId, key, value));
-        }
-        session.send(BidiBulkResponse.of(correlationId, operationResponses, result.isEndOfBatch()));
+        session.send(codec.encodeBulkResponse(correlationId, result));
     }
 
     private void respondStatus(BidiSession session, String correlationId, CacheOperationStatus status, String cacheId) {
@@ -420,19 +409,17 @@ public class BidiWsRouteHandler {
 
     private void respondStatus(BidiSession session, String correlationId, CacheOperationStatus status,
                                String cacheId, String key, String value) {
-        session.send(BidiCommandResponse.of(correlationId, status, cacheId, key, value));
+        session.send(codec.encodeCommandResponse(correlationId, status, cacheId, key, value));
     }
 
     private void respondEntry(BidiSession session, String correlationId, GetCacheEntryResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
-        final String key = result.getEntryKey() == null ? null : String.valueOf(result.getEntryKey().value());
-        final String value = result.getEntryValue() == null ? null : String.valueOf(result.getEntryValue().value());
-        session.send(BidiCommandResponse.of(correlationId, result.getStatus(), cacheId, key, value));
+        session.send(codec.encodeCommandResponse(correlationId, result.getStatus(), result.getCacheId(),
+                result.getEntryKey(), result.getEntryValue()));
     }
 
     private void respondCounter(BidiSession session, String correlationId, CacheOperationStatus status,
                                 String cacheId, String key, long counterValue) {
-        session.send(BidiCommandResponse.of(correlationId, status, cacheId, key, Long.toString(counterValue)));
+        session.send(codec.encodeCommandResponse(correlationId, status, cacheId, key, counterValue));
     }
 
     /**
@@ -443,17 +430,13 @@ public class BidiWsRouteHandler {
      */
     private void nearGetEntry(BidiSession session, String correlationId, NearCacheManager<Object> near,
                               CacheSubscriptionRequestPublisher publisher, String cacheId, String key) {
-        if (near.contains(cacheId)) {
-            NearCache<String, Object> local = near.get(cacheId);
-            if (local.containsKey(key)) {
-                var value = local.get(key);
-                session.send(BidiCommandResponse.of(correlationId, CacheOperationStatus.SUCCESS,
-                        cacheId, key, value == null ? null : String.valueOf(value)));
-                return;
-            }
+        final NearCache<String, Object> local = near.get(cacheId);
+        if (local != null && local.containsKey(key)) {
+            session.send(codec.encodeCommandResponse(correlationId, CacheOperationStatus.SUCCESS, cacheId, key, local.get(key)));
+            return;
         }
         publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
-        session.send(BidiCommandResponse.of(correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, ""));
+        session.send(codec.encodeCommandResponse(correlationId, CacheOperationStatus.UNKNOWN_KEY, cacheId, key, ""));
     }
 
     /**
@@ -466,11 +449,11 @@ public class BidiWsRouteHandler {
                                 CacheSubscriptionRequestPublisher publisher, String cacheId) {
         if (near.contains(cacheId)) {
             NearCache<String, Object> local = near.get(cacheId);
-            final Map<String, String> items = HashMap.newHashMap(local.size());
-            local.forEachHeld((k, v) -> items.put(String.valueOf(k), v == null ? null : String.valueOf(v)));
+            nearEntries.copyFrom(local);
             // Hash the local copy the same way the cluster hashes its cache, so the two are comparable.
-            final long hash = ContentHashes.hashOf(items, new NoOpStreamingHasher<>());
-            session.send(BidiEntries.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, items, true, hash));
+            final long hash = nearEntries.hash(nearContentHasher);
+            session.send(codec.encodeEntries(correlationId, CacheOperationStatus.SUCCESS, cacheId, nearEntries::forEach, true, hash));
+            nearEntries.clear();
             return;
         }
         publisher.nearCache().primeNearCache(WebsocketApplication.getCache(), cacheId);
@@ -486,7 +469,9 @@ public class BidiWsRouteHandler {
                              CacheSubscriptionRequestPublisher publisher, String cacheId) {
         if (near.contains(cacheId)) {
             NearCache<String, Object> local = near.get(cacheId);
-            final long hash = local.contentHash(new NoOpStreamingHasher<>());
+            nearEntries.copyFrom(local);
+            final long hash = nearEntries.hash(nearContentHasher);
+            nearEntries.clear();
             session.send(BidiHash.of(correlationId, CacheOperationStatus.SUCCESS, cacheId, hash));
             return;
         }
@@ -509,9 +494,9 @@ public class BidiWsRouteHandler {
      * items together with the {@code endOfBatch} flag so the client can detect completion.
      */
     private void streamEntries(BidiSession session, String correlationId, GetAllCacheEntriesResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
-        final Map<String, String> items = new DecodedEntriesView(result.getValues());
-        session.send(BidiEntries.of(correlationId, result.getStatus(), cacheId, items, result.isEndOfBatch(), result.getHash()));
+        final Map<?, ?> values = result.getValues();
+        session.send(codec.encodeEntries(correlationId, result.getStatus(), result.getCacheId(), values::forEach,
+                result.isEndOfBatch(), result.getHash()));
     }
 
     /**
@@ -519,27 +504,11 @@ public class BidiWsRouteHandler {
      * {@code AllCacheStatsResult} frame, so this is streamed as one end-of-batch stats frame.
      */
     private void streamStats(BidiSession session, String correlationId, CacheStatsResult result) {
-        final List<BidiStats.StatEntry> stats = new ArrayList<>(result.getStats().size());
-        for (Object o : result.getStats()) {
-            final CacheStats stat = (CacheStats) o;
-            stats.add(new BidiStats.StatEntry(
-                    String.valueOf(stat.getCacheId().value()),
-                    stat.addedCount, stat.removedCount, stat.clearedCount, stat.size));
-        }
-        session.send(BidiStats.of(correlationId, result.getOperationStatus(), stats, true));
+        session.send(codec.encodeStats(correlationId, result));
     }
 
     private void streamTimers(BidiSession session, String correlationId, AllTimersResult result) {
-        final List<BidiTimers.TimerEntry> timers = new ArrayList<>(result.getTimers().size());
-        for (Object o : result.getTimers()) {
-            final TimerDetails timer = (TimerDetails) o;
-            timers.add(new BidiTimers.TimerEntry(
-                    timer.timerType.name(),
-                    String.valueOf(timer.getCacheId().value()),
-                    String.valueOf(timer.getKey().value()),
-                    timer.deadline));
-        }
-        session.send(BidiTimers.of(correlationId, result.getOperationStatus(), timers, result.isEndOfBatch()));
+        session.send(codec.encodeTimers(correlationId, result));
     }
 
     private static String requestId(String correlationId) {
@@ -577,9 +546,17 @@ public class BidiWsRouteHandler {
         }
 
         void send(BidiServerMessage message) {
+            try {
+                send(codec.encode(message));
+            } catch (Exception e) {
+                log.warn("Failed to encode BIDI frame on sessionId {}: {}", sessionId, e.getMessage());
+            }
+        }
+
+        void send(byte[] frame) {
             synchronized (sendLock) {
                 try {
-                    ws.send(codec.encode(message), writeCallback);
+                    ws.send(frame, writeCallback);
                 } catch (Exception e) {
                     log.warn("Failed to send BIDI frame on sessionId {}: {}", sessionId, e.getMessage());
                 }

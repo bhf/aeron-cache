@@ -2,6 +2,7 @@ package com.bhf.aeroncache.services.cache.subscription;
 
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
+import com.bhf.aeroncache.models.TextValue;
 import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.patch.MergePatchComputer;
 
@@ -27,16 +28,23 @@ final class NearCachePatchEmitter {
 
     /**
      * The warm copy's current value for a key, read before the update is applied, as the baseline to diff a full
-     * update against. {@code null} when there is nothing to diff: a cluster patch, no near cache, a non-string
-     * value, or a key the warm copy does not hold.
+     * update against. {@code null} when there is nothing to diff: no near cache, or no text held for the key.
      */
-    String baseline(boolean fromClusterPatch, String cacheId, String key, Object value) {
-        if (fromClusterPatch || nearCacheManager == null || !(value instanceof String)) {
+    String baseline(String cacheId, String key) {
+        if (nearCacheManager == null) {
             return null;
         }
         var nearCache = nearCacheManager.get(cacheId);
-        var previous = (nearCache != null) ? nearCache.get(key) : null;
-        return (previous instanceof String s) ? s : null;
+        return nearCache == null ? null : json(nearCache.get(key));
+    }
+
+    /** The JSON text of a value, or {@code null} if it doesn't hold text. */
+    static String json(Object value) {
+        return switch (value) {
+            case String text -> text;
+            case TextValue text -> text.asText();
+            case null, default -> null;
+        };
     }
 
     /**
@@ -45,8 +53,8 @@ final class NearCachePatchEmitter {
      * patch could be built). Only an empty (no-change) delta is dropped, so a no-op write does not wake the
      * subscriber while a patch failure still delivers the whole value rather than leaving it stale.
      */
-    void emit(KeyFilteredConsumer subscriber, StreamingUpdate out, String cacheId, String key, String prevJson,
-              String newJson, String requestId) {
+    void emit(KeyFilteredConsumer subscriber, StreamingUpdate out, String cacheId, Object key, String prevJson,
+              String newJson, Object requestId) {
         if (prevJson == null) {
             subscriber.accept(out.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, newJson, requestId));
             metrics.recordNearPatch("baseline");
