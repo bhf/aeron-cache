@@ -192,16 +192,13 @@ public class BidiWsRouteHandler {
         log.info("BIDI websocket closed for sessionId: {}", sessionId);
         sessions.remove(sessionId);
         WebsocketApplication.deregisterSession(sessionId);
-        // Mirror AbstractWsRouteHandlers: subscription teardown to the cluster only applies in clustered mode.
-        // Marshal it onto the agent thread so the subscription services stay single-threaded.
-        if (WebsocketApplication.isClusteredMode()) {
-            var requestId = UUID.randomUUID().toString();
-            var cluster = WebsocketApplication.getCache();
-            WebsocketApplication.onAgentThread(() -> {
-                cacheSubs.handleWsClosed(cluster, requestId, sessionId);
-                countersSubs.handleWsClosed(cluster, requestId, sessionId);
-            });
-        }
+        // Marshal the teardown onto the agent thread so the subscription services stay single-threaded.
+        var requestId = UUID.randomUUID().toString();
+        var cluster = WebsocketApplication.getCache();
+        WebsocketApplication.onAgentThread(() -> {
+            cacheSubs.handleWsClosed(cluster, requestId, sessionId);
+            countersSubs.handleWsClosed(cluster, requestId, sessionId);
+        });
     }
 
     private void onError(WebSocket ws, Throwable cause) {

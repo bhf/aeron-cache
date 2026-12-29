@@ -214,12 +214,10 @@ public abstract class AbstractWsRouteHandlers {
     private void onWsClose(WebSocket ws) {
         log.info("Websocket closed for sessionId: {}", sessionId(ws));
 
-        if (WebsocketApplication.isClusteredMode()) {
-            final var cluster = WebsocketApplication.getCache();
-            final var requestId = getRequestId(ws.getContext());
-            final var sessionId = sessionId(ws);
-            WebsocketApplication.onAgentThread(() -> subscriptionService.handleWsClosed(cluster, requestId, sessionId));
-        }
+        final var cluster = WebsocketApplication.getCache();
+        final var requestId = getRequestId(ws.getContext());
+        final var sessionId = sessionId(ws);
+        WebsocketApplication.onAgentThread(() -> subscriptionService.handleWsClosed(cluster, requestId, sessionId));
     }
 
     /**

@@ -22,7 +22,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -105,17 +104,6 @@ public abstract class AbstractSSERouteHandlers {
             log.info("Subscription request{} for {} cacheId: {} on SSE sessionId: {}",
                     hydrate ? " with hydration" : "", entityLabel, cacheId, emitter.getId());
 
-            emitter.onClose(() -> {
-                log.warn("Closed on " + emitter.getId());
-                if (SSEApplication.isClusteredMode()) {
-                    SSEApplication.onAgentThread(() ->
-                            subscriptionService.handleSSEClosed(SSEApplication.getCache(), requestId, emitter.getId()));
-                }
-                SSEApplication.deregisterEmitter(emitter);
-            });
-
-            emitter.keepAlive(60, TimeUnit.DAYS);
-
             subscribe(emitter, List.of(cacheId), requestId, hydrate);
         } catch (TypeMismatchException e) {
             log.warn("Couldn't parse cacheId correctly, path params: {}", emitter.getContext().pathMap());
@@ -139,6 +127,14 @@ public abstract class AbstractSSERouteHandlers {
     }
 
     private void subscribe(ServerSentEmitter emitter, List<String> caches, String requestId, boolean hydrate) {
+        // An emitter holds a single close task, so this replaces the default one and must also deregister.
+        emitter.onClose(() -> {
+            log.info("SSE emitter closed for sessionId: {}", emitter.getId());
+            SSEApplication.deregisterEmitter(emitter);
+            SSEApplication.onAgentThread(() ->
+                    subscriptionService.handleSSEClosed(SSEApplication.getCache(), requestId, emitter.getId()));
+        });
+
         final Consumer<Void> subscriptionFailureHandler = _ -> emitter.close();
 
         // The StreamingUpdate flyweight memoizes its encoding, so a mutation fanned out to many SSE subscribers is
@@ -156,9 +152,15 @@ public abstract class AbstractSSERouteHandlers {
         // thread, so the tracing span is still in context.
         final var cluster = SSEApplication.getCache();
         var params = expandSubscription(emitter.getContext(), caches, allowPatch);
-        SSEApplication.onAgentThread(() -> subscriptionService.subscribeToCache(cluster, subscriptionFailureHandler,
-                subscriptionAck(emitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(),
-                params.mode(), emitter.getId(), requestId, hydrate, consumer));
+        SSEApplication.onAgentThread(() -> {
+            // If the emitter already closed, its teardown may have run before this task: subscribing now would leak.
+            if (!emitter.isOpen()) {
+                return;
+            }
+            subscriptionService.subscribeToCache(cluster, subscriptionFailureHandler,
+                    subscriptionAck(emitter, params.cacheIds(), requestId), params.cacheIds(), params.keys(),
+                    params.mode(), emitter.getId(), requestId, hydrate, consumer);
+        });
     }
 
     /**
