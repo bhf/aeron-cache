@@ -79,6 +79,40 @@ interface GatewayCounterTests extends GatewayEndToEndTestSupport {
     }
 
     @Test
+    @DisplayName("Should stream each counter change exactly once to a subscriber on the requesting gateway")
+    default void shouldStreamEachCounterChangeOnce() {
+        // Arrange
+        var cacheId = uniqueCache("counter-once");
+        var createCorr = correlationId();
+        var addCorr = correlationId();
+        var subCorr = correlationId();
+        var incCorr = correlationId();
+        var decCorr = correlationId();
+        var setCorr = correlationId();
+        var markerCorr = correlationId();
+
+        client().createCounterCache(createCorr, cacheId);
+        awaitCommandSuccess(createCorr);
+        client().addCounterEntry(addCorr, cacheId, "hits", 0L, TTL_NONE);
+        awaitCommandSuccess(addCorr);
+        client().subscribe(subCorr, List.of(cacheId), false, true);
+        awaitSubscribeAck(subCorr);
+
+        // Act: the marker is streamed last, so once it arrives any duplicate has arrived too.
+        client().incrementCounter(incCorr, cacheId, "hits", 5L, TTL_NONE);
+        awaitCommandSuccess(incCorr);
+        client().decrementCounter(decCorr, cacheId, "hits", 2L, TTL_NONE);
+        awaitCommandSuccess(decCorr);
+        client().setCounter(setCorr, cacheId, "hits", 42L, TTL_NONE);
+        awaitCommandSuccess(setCorr);
+        client().addCounterEntry(markerCorr, cacheId, "marker", 1L, TTL_NONE);
+        await().atMost(30, SECONDS).until(() -> streamed(UpdateEventType.ADD_ITEM, cacheId, "marker"));
+
+        // Assert
+        assertEquals(List.of("5", "3", "42"), streamedValues(cacheId, "hits"));
+    }
+
+    @Test
     @DisplayName("Should decrement a counter and return the new value")
     default void shouldDecrementCounter() {
         // Arrange

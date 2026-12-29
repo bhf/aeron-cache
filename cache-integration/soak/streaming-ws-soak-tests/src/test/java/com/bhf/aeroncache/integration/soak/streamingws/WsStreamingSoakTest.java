@@ -30,9 +30,6 @@ class WsStreamingSoakTest extends AbstractGatewaySoakTest {
     private static final Logger log = LogManager.getLogger(WsStreamingSoakTest.class);
 
     private static final int CLUSTER_NODES = 3;
-    // A one-directional WS subscriber receives each counter update exactly once (observed): the double-delivery
-    // the bidi soak models is specific to the bidi handler reusing the counter result as its own broadcast.
-    private static final boolean COUNTER_STREAMS_TWICE = false;
 
     private int wsPort;
     private WsSoakStreamSubscriberFactory factory;
@@ -52,7 +49,7 @@ class WsStreamingSoakTest extends AbstractGatewaySoakTest {
         // and holds the warm copy); mutations still flow over the SBE GatewayClient through the cluster.
         var nearAdmin = new HttpNearCacheAdmin("http://localhost:" + wsPort, "aeroncache_near_patches_total", true);
         return new StreamingSoakWorkload(client, listener, factory, nearAdmin,
-                StreamingSoakConfig.fromSystemProperties(), COUNTER_STREAMS_TWICE, "soak-ws-strm-");
+                StreamingSoakConfig.fromSystemProperties(), "soak-ws-strm-");
     }
 
     @Override

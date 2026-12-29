@@ -279,11 +279,14 @@ public class CacheSubscriptionServiceImpl<I extends Reusable, K extends Reusable
     }
 
     @Override
-    public void handleCounterUpdated(I cacheId, K key, MutableDirectBuffer egressBuffer, int length) {
+    public void handleCounterUpdated(I cacheId, K key, MutableDirectBuffer egressBuffer, int length,
+                                     long excludeSessionId) {
         log.info("Sending counter updated to subscribers on cacheId {}", cacheId);
         for (var session : getSessionsForKey(cacheId, key)) {
-            log.debug("Sending counter updated to session: {}", session.id());
-            sendMessage(session, egressBuffer, length);
+            if (session.id() != excludeSessionId) {
+                log.debug("Sending counter updated to session: {}", session.id());
+                sendMessage(session, egressBuffer, length);
+            }
         }
     }
 

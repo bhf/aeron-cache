@@ -401,7 +401,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                         CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -414,7 +414,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                         CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeSetCounterResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -468,7 +468,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -481,7 +481,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeDecrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -535,7 +535,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService) {
         var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -548,7 +548,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                                               CacheSubscriptionService<I, K, ReusableLong> subscriptionService, DirectBuffer requestIdView) {
         var length = countersResponseEncoder.encodeIncrementResult(cacheId, result, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, length);
-        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length);
+        subscriptionService.handleCounterUpdated(cacheId, result.getKey(), egressBuffer, length, session!=null ? session.id() : Long.MAX_VALUE);
     }
 
     /**
@@ -1092,7 +1092,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     void handleBulkOpsRequest(ClientSession session, DirectBuffer buffer, int offset,
                               CacheManager<I, K, V> cacheManager, CountersCacheManager<I, K, ReusableLong> countersCacheManager_,
                               CacheResponseEncoder<I, K, V> encoder,
-                              CacheResponseEncoder<I, K, ReusableLong> countersEncoder,
+                              CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder,
                               CacheSubscriptionService<I, K, V> subscriptionService,
                               CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService_,
                               Supplier<ReusableLong> counterCacheValueSupplier,
@@ -1114,7 +1114,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     private void processBulkOperations(ClientSession session, String requestId, BulkCacheOpsRequestDetails<I,K,V> requestDetails,
                                        CacheManager<I, K, V> cacheManager, CountersCacheManager<I, K, ReusableLong> countersCacheManager,
                                        CacheResponseEncoder<I, K, V> encoder_,
-                                       CacheResponseEncoder<I, K, ReusableLong> countersEncoder,
+                                       CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder,
                                        CacheSubscriptionService<I, K, V> subscriptionService,
                                        CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService,
                                        Supplier<ReusableLong> counterCacheValueSupplier,
@@ -1147,9 +1147,9 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 case REMOVE_COUNTER -> handleBulkOpRemoveItem(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
                 case CANCEL_COUNTER -> handleBulkOpCancelItem(op, bulkOpsResult, cacheCountersTimerService_);
 
-                case INCREMENT_COUNTER -> handleBulkOpIncrementCounter(op, bulkOpsResult, countersCacheManager);
-                case DECREMENT_COUNTER -> handleBulkOpDecrementCounter(op, bulkOpsResult, countersCacheManager);
-                case SET_COUNTER -> handleBulkOpSetCounter(op, bulkOpsResult, countersCacheManager);
+                case INCREMENT_COUNTER -> handleBulkOpIncrementCounter(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
+                case DECREMENT_COUNTER -> handleBulkOpDecrementCounter(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
+                case SET_COUNTER -> handleBulkOpSetCounter(op, bulkOpsResult, countersCacheManager, countersEncoder, countersSubscriptionService);
 
                 case NONE -> log.warn("Ignoring bulk operation with type NONE for request {}", op.getRequestId());
             }
@@ -1175,7 +1175,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         bulkOpsResult.clearOperations();
     }
 
-    private void handleBulkOpDecrementCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
+    private void handleBulkOpDecrementCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager, CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder, CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService) {
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long amount = op.getCounterValue();
@@ -1183,9 +1183,14 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var result = processDecrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
         log.debug("Bulk request, decrement counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+
+        // update the subscription service
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            handlePostDecrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+        }
     }
 
-    private void handleBulkOpIncrementCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
+    private void handleBulkOpIncrementCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager, CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder, CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService) {
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long amount = op.getCounterValue();
@@ -1193,6 +1198,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var result = processIncrementCounter(cacheId, counterId, amount, requestId, countersCacheManager);
         log.debug("Bulk request, increment counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+
+        // update the subscription service
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            handlePostIncrementCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+        }
     }
 
     private <VT extends Reusable> void handleBulkOpRemoveItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService) {
@@ -1219,7 +1229,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
     }
 
-    private void handleBulkOpSetCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager) {
+    private void handleBulkOpSetCounter(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, CountersCacheManager<I, K, ReusableLong> countersCacheManager, CountersCacheResponseEncoder<I, K, ReusableLong> countersEncoder, CacheSubscriptionService<I, K, ReusableLong> countersSubscriptionService) {
         I cacheId = op.getCacheId();
         K counterId = op.getKey();
         long counterValue = op.getCounterValue();
@@ -1227,6 +1237,11 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         var result = processSetCounter(cacheId, counterId, counterValue, requestId, countersCacheManager);
         log.debug("Bulk request, set counter result: {}", result);
         bulkOpsResult.addResult(result.getStatus(), result.getRequestId(), result.getCacheId(), result.getKey());
+
+        // update the subscription service
+        if (result.getStatus() == CacheOperationStatus.SUCCESS) {
+            handlePostSetCounter(cacheId, result, null, countersEncoder, countersSubscriptionService);
+        }
     }
 
     private <VT extends Reusable> void handleBulkOpPatchItem(CacheOperationRequestDetails<I, K, V> op, BulkCacheOpsResult<I, K, V> bulkOpsResult, VT patch, CacheManager<I, K, VT> cacheManager, CacheResponseEncoder<I, K, VT> encoder_, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService) {

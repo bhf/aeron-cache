@@ -27,6 +27,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -80,7 +81,7 @@ public class SetCounterTest {
         assertEquals(newValue, result.getCounterValue());
 
         verify(sut.countersSubscriptionService, times(1)).handleCounterUpdated(
-                any(), any(), any(MutableDirectBuffer.class), anyInt());
+                any(), any(), any(MutableDirectBuffer.class), anyInt(), anyLong());
     }
 
     @Test

@@ -34,7 +34,13 @@ public interface CacheSubscriptionService<I extends Reusable, K extends Reusable
 
     <CT extends Reusable> void handleEntryAdded(AddCacheEntryResult<I, K> addCacheEntryResult, MutableDirectBuffer egressBuffer, K key, CT value, int length);
 
-    void handleCounterUpdated(I cacheId, K key, MutableDirectBuffer egressBuffer, int length);
+    /**
+     * Send a counter's new value to its subscribers.
+     *
+     * @param excludeSessionId The session to skip: the one that requested the change, which already gets this same
+     *                         message as its response.
+     */
+    void handleCounterUpdated(I cacheId, K key, MutableDirectBuffer egressBuffer, int length, long excludeSessionId);
 
     /**
      * Determine whether any session is subscribed to updates for the given cache/key,
