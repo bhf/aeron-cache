@@ -454,6 +454,32 @@ class GatewayNearCacheEndToEndTest {
     }
 
     @Test
+    @DisplayName("Should not store a counter in the near cache when changing it fails")
+    void shouldNotStoreFailedCounterChangeInNearCache() {
+        // Arrange: a hydrating subscription warms the counter near cache.
+        var cacheId = uniqueCache("gateway-near-counter-failed");
+        createCounterCache(cacheId);
+        addCounterEntry(cacheId, "hits", 5L);
+        var subCorr = correlationId();
+        client.subscribe(subCorr, List.of(cacheId), true, true);
+        awaitSubscribeAck(subCorr);
+        await().atMost(60, SECONDS).until(() -> streamed(UpdateEventType.ADD_ITEM, cacheId, "hits", "5"));
+
+        // Act: the marker is streamed last, so once it arrives the failed increment has been handled.
+        var incCorr = correlationId();
+        client.incrementCounter(incCorr, cacheId, "missing", 5L, TTL_NONE);
+        addCounterEntry(cacheId, "marker", 1L);
+        await().atMost(60, SECONDS).until(() -> streamed(UpdateEventType.ADD_ITEM, cacheId, "marker", "1"));
+
+        // Assert: the increment failed, and a near read still reports the counter as unknown.
+        assertEquals(OperationStatus.UNKNOWN_KEY, listener.commandResponses.get(incCorr).status());
+        var getCorr = correlationId();
+        client.getCounterEntry(getCorr, cacheId, "missing");
+        await().atMost(30, SECONDS).until(() -> listener.commandResponses.containsKey(getCorr));
+        assertEquals(OperationStatus.UNKNOWN_KEY, listener.commandResponses.get(getCorr).status());
+    }
+
+    @Test
     @DisplayName("Should serve a point GET from the near cache once a miss has primed it, and UNKNOWN_KEY on an unknown cache")
     void shouldServePointGetFromNearCache() {
         var cacheId = uniqueCache("gateway-near-get-item");

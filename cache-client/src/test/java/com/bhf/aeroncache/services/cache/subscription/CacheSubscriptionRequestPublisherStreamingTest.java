@@ -176,12 +176,15 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         var inc = new IncrementCounterResult<>(ReusableString.build(CACHE), ReusableString.build("c"));
         inc.setRequestId("r1");
         inc.setCounterValue(5L);
+        inc.setStatus(CacheOperationStatus.SUCCESS);
         var dec = new DecrementCounterResult<>(ReusableString.build(CACHE), ReusableString.build("c"));
         dec.setRequestId("r2");
         dec.setCounterValue(3L);
+        dec.setStatus(CacheOperationStatus.SUCCESS);
         var set = new SetCounterResult<>(ReusableString.build(CACHE), ReusableString.build("c"));
         set.setRequestId("r3");
         set.setCounterValue(9L);
+        set.setStatus(CacheOperationStatus.SUCCESS);
 
         // Act
         sut.handleCounterIncremented(inc);
@@ -192,6 +195,30 @@ class CacheSubscriptionRequestPublisherStreamingTest {
         assertEquals(3, events.size());
         assertTrue(events.stream().allMatch(e -> e.eventType() == CacheUpdateEvent.EventType.ADD_ITEM));
         assertEquals(List.of(5L, 3L, 9L), events.stream().map(CacheUpdateEvent::itemValue).toList());
+    }
+
+    @Test
+    @DisplayName("Failed counter increment, decrement and set results are not dispatched to subscribers")
+    void shouldNotDispatchFailedCounterResults() {
+        // Arrange
+        subscribeWholeCache(SESSION);
+        var inc = new IncrementCounterResult<>(ReusableString.build(CACHE), ReusableString.build("unknown"));
+        inc.setRequestId("r1");
+        inc.setStatus(CacheOperationStatus.UNKNOWN_KEY);
+        var dec = new DecrementCounterResult<>(ReusableString.build(CACHE), ReusableString.build("unknown"));
+        dec.setRequestId("r2");
+        dec.setStatus(CacheOperationStatus.UNKNOWN_KEY);
+        var set = new SetCounterResult<>(ReusableString.build(CACHE), ReusableString.build("unknown"));
+        set.setRequestId("r3");
+        set.setStatus(CacheOperationStatus.UNKNOWN_KEY);
+
+        // Act
+        sut.handleCounterIncremented(inc);
+        sut.handleCounterDecremented(dec);
+        sut.handleCounterSet(set);
+
+        // Assert
+        assertTrue(events.isEmpty());
     }
 
     @Test

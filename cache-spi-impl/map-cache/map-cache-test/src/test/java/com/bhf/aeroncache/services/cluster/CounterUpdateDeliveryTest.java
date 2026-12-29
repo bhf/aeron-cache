@@ -88,11 +88,26 @@ class CounterUpdateDeliveryTest {
         subscribe(otherSubscriber);
 
         // Act
-        send(requester, encodeCounterRequest(operation));
+        send(requester, encodeCounterRequest(operation, COUNTER_ID));
 
         // Assert
         verifyMessages(requester, 1);
         verifyMessages(otherSubscriber, 1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BulkOperationType.class, names = {"INCREMENT_COUNTER", "DECREMENT_COUNTER", "SET_COUNTER"})
+    @DisplayName("Should send a failed counter change to the requesting session only")
+    void shouldNotSendFailedCounterChangeToSubscribers(BulkOperationType operation) {
+        // Arrange
+        subscribe(otherSubscriber);
+
+        // Act - change a counter that doesn't exist, in the subscribed cache.
+        send(requester, encodeCounterRequest(operation, ReusableString.build("unknown-counter")));
+
+        // Assert
+        verifyMessages(requester, 1);
+        verifyMessages(otherSubscriber, 0);
     }
 
     @ParameterizedTest
@@ -126,11 +141,11 @@ class CounterUpdateDeliveryTest {
         verify(otherSubscriber, never()).offer(any(DirectBuffer.class), anyInt(), anyInt());
     }
 
-    private int encodeCounterRequest(BulkOperationType operation) {
+    private int encodeCounterRequest(BulkOperationType operation, ReusableString counterId) {
         return switch (operation) {
-            case INCREMENT_COUNTER -> countersEncoder.encodeIncrementCounterRequest("req", CACHE_ID, COUNTER_ID, 5L, 0, requestBuffer);
-            case DECREMENT_COUNTER -> countersEncoder.encodeDecrementCounterRequest("req", CACHE_ID, COUNTER_ID, 5L, 0, requestBuffer);
-            case SET_COUNTER -> countersEncoder.encodeSetCounterRequest("req", CACHE_ID, COUNTER_ID, 5L, 0, requestBuffer);
+            case INCREMENT_COUNTER -> countersEncoder.encodeIncrementCounterRequest("req", CACHE_ID, counterId, 5L, 0, requestBuffer);
+            case DECREMENT_COUNTER -> countersEncoder.encodeDecrementCounterRequest("req", CACHE_ID, counterId, 5L, 0, requestBuffer);
+            case SET_COUNTER -> countersEncoder.encodeSetCounterRequest("req", CACHE_ID, counterId, 5L, 0, requestBuffer);
             default -> throw new IllegalArgumentException("Not a counter change: " + operation);
         };
     }

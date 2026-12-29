@@ -590,22 +590,30 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     @Override
     public void handleCounterIncremented(IncrementCounterResult<I, K> result) {
         super.handleCounterIncremented(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
     @Override
     public void handleCounterDecremented(DecrementCounterResult<I, K> result) {
         super.handleCounterDecremented(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
     @Override
     public void handleCounterSet(SetCounterResult<I, K> result) {
         super.handleCounterSet(result);
-        dispatchCounterValue(result.getCacheId(), result.getKey(), result.getCounterValue(), result.requestId());
+        dispatchCounterValue(result.getStatus(), result.getCacheId(), result.getKey(), result.getCounterValue(),
+                result.requestId());
     }
 
-    private void dispatchCounterValue(I cacheId, K key, Object counterValue, RequestId requestId) {
+    /** Deliver a counter value to the cache's subscribers as an {@code ADD_ITEM}, unless the change failed. */
+    private void dispatchCounterValue(CacheOperationStatus status, I cacheId, K key, Object counterValue,
+                                      RequestId requestId) {
+        if (status != CacheOperationStatus.SUCCESS) {
+            return;
+        }
         streamUpdate.set(cacheId, CacheUpdateEvent.EventType.ADD_ITEM, key, counterValue, requestId);
         dispatchStreamUpdate(cacheId, key);
     }

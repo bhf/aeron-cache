@@ -581,6 +581,30 @@ public abstract class AbstractBidiCommandTests {
     }
 
     @Test
+    @DisplayName("Should report a failed counter change to the requester without streaming it to subscribers")
+    protected void shouldNotStreamFailedCounterChangesOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-counter-failed";
+        subscribeToNewCounterCache(cacheId);
+        var incId = helper.newCorrelationId();
+        var decId = helper.newCorrelationId();
+        var setId = helper.newCorrelationId();
+
+        // Act: the marker is streamed last, so once it arrives any failed change has arrived too.
+        helper.command(WsOp.INCREMENT_COUNTER_ENTRY, incId, cacheId, "missing", null, 0, 5);
+        helper.command(WsOp.DECREMENT_COUNTER_ENTRY, decId, cacheId, "missing", null, 0, 2);
+        helper.command(WsOp.SET_COUNTER_ENTRY, setId, cacheId, "missing", null, 0, 42);
+        helper.command(WsOp.ADD_COUNTER_ENTRY, helper.newCorrelationId(), cacheId, "marker", null, 0, 1);
+        awaitStreamedKey(cacheId, "marker");
+
+        // Assert
+        for (var correlationId : java.util.List.of(incId, decId, setId)) {
+            assertThat(awaitCommandResponse(correlationId).get("status").asText(), is("UNKNOWN_KEY"));
+        }
+        assertThat(streamedValues(cacheId, "missing"), is(java.util.List.of()));
+    }
+
+    @Test
     @DisplayName("Should stream each bulk counter change exactly once to subscribers")
     protected void shouldStreamBulkCounterChangesOnceOverSocket() {
         // Arrange
