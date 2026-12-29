@@ -62,7 +62,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.collections.Long2ObjectHashMap;
 import org.agrona.concurrent.Agent;
-import org.agrona.concurrent.ManyToOneConcurrentArrayQueue;
+import org.agrona.concurrent.ManyToOneConcurrentLinkedQueue;
 import org.agrona.concurrent.UnsafeBuffer;
 
 import java.util.ArrayList;
@@ -106,7 +106,9 @@ public class GatewayIngressAgent implements Agent {
     private final GatewayResponseWriter egressWriter;
     private final GatewayMetrics metrics;
 
-    private final ManyToOneConcurrentArrayQueue<Image> unavailableImages = new ManyToOneConcurrentArrayQueue<>(1024);
+    // Unbounded so that a mass disconnect can't lose a teardown, which would leak the session. The conductor thread
+    // must not wait for space either, as the agent thread can itself be waiting on the conductor.
+    private final ManyToOneConcurrentLinkedQueue<Image> unavailableImages = new ManyToOneConcurrentLinkedQueue<>();
 
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
     private final GatewayCommandDecoder commandDecoder = new GatewayCommandDecoder();
@@ -276,9 +278,7 @@ public class GatewayIngressAgent implements Agent {
 
     private void onImageUnavailable(Image image) {
         metrics.onSessionDisconnected();
-        if (!unavailableImages.offer(image)) {
-            log.error("Unable to enqueue unavailable image for session {}", image.correlationId());
-        }
+        unavailableImages.offer(image);
     }
 
     private void teardownSession(Image image) {

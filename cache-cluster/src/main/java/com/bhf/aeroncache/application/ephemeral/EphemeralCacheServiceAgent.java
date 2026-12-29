@@ -13,7 +13,7 @@ import lombok.extern.log4j.Log4j2;
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.Agent;
-import org.agrona.concurrent.ManyToOneConcurrentArrayQueue;
+import org.agrona.concurrent.ManyToOneConcurrentLinkedQueue;
 
 /**
  * The client facing Aeron endpoint for the ephemeral (unclustered) cache.
@@ -36,7 +36,9 @@ public class EphemeralCacheServiceAgent implements Agent {
     private final ChannelUriStringBuilder requestUriBuilder;
     private final EphemeralSessionRegistry registry;
 
-    private final ManyToOneConcurrentArrayQueue<Image> unavailableImages = new ManyToOneConcurrentArrayQueue<>(1024);
+    // Unbounded so that a mass disconnect can't lose a teardown, which would leak the session. The conductor thread
+    // must not wait for space either, as the agent thread can itself be waiting on the conductor.
+    private final ManyToOneConcurrentLinkedQueue<Image> unavailableImages = new ManyToOneConcurrentLinkedQueue<>();
     // Holds a reassembly buffer per session that has sent a fragmented request, freed on teardown. Visible for testing.
     final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
 
@@ -103,9 +105,7 @@ public class EphemeralCacheServiceAgent implements Agent {
     }
 
     private void onImageUnavailable(Image image) {
-        if (!unavailableImages.offer(image)) {
-            log.error("Unable to enqueue unavailable image for session {}", image.correlationId());
-        }
+        unavailableImages.offer(image);
     }
 
     private void teardownSession(Image image) {
