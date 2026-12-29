@@ -28,6 +28,7 @@ import lombok.extern.log4j.Log4j2;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 
 import java.util.List;
 
@@ -59,6 +60,8 @@ public class GatewayResponseWriter {
     private final GatewayBulkResponseEncoder bulkResponseEncoder = new GatewayBulkResponseEncoder();
     private final GatewayTimersEncoder timersEncoder = new GatewayTimersEncoder();
 
+    private static final DirectBuffer NO_BYTES = new UnsafeBuffer(0, 0);
+
     /**
      * Encode and publish a command response frame.
      */
@@ -78,11 +81,8 @@ public class GatewayResponseWriter {
                                      Reusable cacheId, Reusable key, Reusable value) {
         var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status));
-        if (correlationId != null && correlationId.isByteBacked()) {
-            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
-        } else {
-            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
-        }
+        var id = bytes(correlationId);
+        enc.putCorrelationId(id, 0, id.capacity());
         if (cacheId instanceof ReusableBytes b) {
             enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
         } else {
@@ -103,11 +103,8 @@ public class GatewayResponseWriter {
                                      Reusable cacheId, Reusable key, long value) {
         var enc = commandResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status));
-        if (correlationId != null && correlationId.isByteBacked()) {
-            enc.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
-        } else {
-            enc.correlationId(correlationId == null ? "" : correlationId.getRequestId());
-        }
+        var id = bytes(correlationId);
+        enc.putCorrelationId(id, 0, id.capacity());
         if (cacheId instanceof ReusableBytes b) {
             enc.putCacheId(b.buffer(), b.byteOffset(), b.length());
         } else {
@@ -154,6 +151,10 @@ public class GatewayResponseWriter {
         return scratch;
     }
 
+    private static DirectBuffer bytes(RequestId id) {
+        return id == null ? NO_BYTES : id.asBytes();
+    }
+
     private static String textOf(Reusable field) {
         return field == null ? "" : String.valueOf(field.value());
     }
@@ -168,8 +169,8 @@ public class GatewayResponseWriter {
      * @param endOfBatch {@code true} when this is the final batch for the request.
      * @param hash       the content hash: the running hash on earlier batches, the full hash on the final batch.
      */
-    public void writeEntries(Publication publication, String correlationId, CacheOperationStatus status,
-                             String cacheId, NearEntries items, boolean endOfBatch, long hash) {
+    public void writeEntries(Publication publication, DirectBuffer correlationId, CacheOperationStatus status,
+                             DirectBuffer cacheId, NearEntries items, boolean endOfBatch, long hash) {
         var entriesEnc = entriesEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .endOfBatch(mapBoolean(endOfBatch))
@@ -181,8 +182,8 @@ public class GatewayResponseWriter {
             var value = text(items.value(i), valueText);
             itemsEnc.putValue(value.buffer(), value.byteOffset(), value.length());
         }
-        entriesEnc.correlationId(nullSafe(correlationId))
-                .cacheId(nullSafe(cacheId));
+        entriesEnc.putCorrelationId(correlationId, 0, correlationId.capacity())
+                .putCacheId(cacheId, 0, cacheId.capacity());
         offer(publication, entriesEncoder.limit());
     }
 
@@ -207,11 +208,8 @@ public class GatewayResponseWriter {
             var value = text(itemValue, valueText);
             itemsEnc.putValue(value.buffer(), value.byteOffset(), value.length());
         }
-        if (correlationId != null && correlationId.isByteBacked()) {
-            entriesEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
-        } else {
-            entriesEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
-        }
+        var id = bytes(correlationId);
+        entriesEncoder.putCorrelationId(id, 0, id.capacity());
         if (cacheId instanceof ReusableBytes b) {
             entriesEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
         } else {
@@ -227,13 +225,13 @@ public class GatewayResponseWriter {
      *
      * @param hash the content hash, computed in canonical (sorted-key) order.
      */
-    public void writeHash(Publication publication, String correlationId, CacheOperationStatus status,
-                          String cacheId, long hash) {
+    public void writeHash(Publication publication, DirectBuffer correlationId, CacheOperationStatus status,
+                          DirectBuffer cacheId, long hash) {
         hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .hash(hash)
-                .correlationId(nullSafe(correlationId))
-                .cacheId(nullSafe(cacheId));
+                .putCorrelationId(correlationId, 0, correlationId.capacity())
+                .putCacheId(cacheId, 0, cacheId.capacity());
         offer(publication, hashEncoder.limit());
     }
 
@@ -243,11 +241,8 @@ public class GatewayResponseWriter {
         hashEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
                 .hash(hash);
-        if (correlationId != null && correlationId.isByteBacked()) {
-            hashEncoder.putCorrelationId(correlationId.buffer(), correlationId.byteOffset(), correlationId.length());
-        } else {
-            hashEncoder.correlationId(correlationId == null ? "" : correlationId.getRequestId());
-        }
+        var id = bytes(correlationId);
+        hashEncoder.putCorrelationId(id, 0, id.capacity());
         if (cacheId instanceof ReusableBytes b) {
             hashEncoder.putCacheId(b.buffer(), b.byteOffset(), b.length());
         } else {
@@ -265,7 +260,7 @@ public class GatewayResponseWriter {
      * @param stats      the stats records in this batch.
      * @param endOfBatch {@code true} when this is the final batch for the request.
      */
-    public void writeStats(Publication publication, String correlationId, CacheOperationStatus status,
+    public void writeStats(Publication publication, RequestId correlationId, CacheOperationStatus status,
                            List<StatEntry> stats, boolean endOfBatch) {
         var statsEnc = statsEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
@@ -280,7 +275,8 @@ public class GatewayResponseWriter {
                     .size(stat.size())
                     .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length());
         }
-        statsEnc.correlationId(nullSafe(correlationId));
+        var id = bytes(correlationId);
+        statsEnc.putCorrelationId(id, 0, id.capacity());
         offer(publication, statsEncoder.limit());
     }
 
@@ -293,7 +289,7 @@ public class GatewayResponseWriter {
      * @param timers     the timer records in this batch.
      * @param endOfBatch {@code true} when this is the final batch for the request.
      */
-    public void writeTimers(Publication publication, String correlationId, CacheOperationStatus status,
+    public void writeTimers(Publication publication, RequestId correlationId, CacheOperationStatus status,
                             List<TimerEntry> timers, boolean endOfBatch) {
         var timersEnc = timersEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .status(mapStatus(status))
@@ -308,7 +304,8 @@ public class GatewayResponseWriter {
                     .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                     .putKey(key.buffer(), key.byteOffset(), key.length());
         }
-        timersEnc.correlationId(nullSafe(correlationId));
+        var id = bytes(correlationId);
+        timersEnc.putCorrelationId(id, 0, id.capacity());
         offer(publication, timersEncoder.limit());
     }
 
@@ -319,7 +316,7 @@ public class GatewayResponseWriter {
     /**
      * Encode and publish a streaming update frame from raw fields, so callers can drive it from a reused
      * flyweight without allocating a {@link CacheUpdateEvent} per update. Buffer-backed cacheId/key/value and a
-     * byte-backed requestId go zero-copy; non-byte-backed fields (e.g. a clear/delete's String requestId) use text.
+     * byte-backed requestId go zero-copy; a String-backed requestId is encoded once, however many frames it is written to.
      */
     public void writeStreamUpdate(Publication publication, CacheUpdateEvent.EventType eventType,
                                   Reusable<?> cacheId, Reusable<?> key, Object itemValue, RequestId requestId) {
@@ -337,11 +334,8 @@ public class GatewayResponseWriter {
         }
         var value = text(itemValue, valueText);
         streamUpdateEncoder.putValue(value.buffer(), value.byteOffset(), value.length());
-        if (requestId != null && requestId.isByteBacked()) {
-            streamUpdateEncoder.putCorrelationId(requestId.buffer(), requestId.byteOffset(), requestId.length());
-        } else {
-            streamUpdateEncoder.correlationId(requestId == null ? "" : requestId.getRequestId());
-        }
+        var id = bytes(requestId);
+        streamUpdateEncoder.putCorrelationId(id, 0, id.capacity());
         offer(publication, streamUpdateEncoder.limit());
     }
 
@@ -377,7 +371,7 @@ public class GatewayResponseWriter {
      * @param operations    the per-operation results in this batch, in request order.
      * @param endOfBatch    {@code true} when this is the final batch for the request.
      */
-    public void writeBulkResponse(Publication publication, String correlationId, List<BulkOpResultEntry> operations,
+    public void writeBulkResponse(Publication publication, RequestId correlationId, List<BulkOpResultEntry> operations,
                                   boolean endOfBatch) {
         var bulkEnc = bulkResponseEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .endOfBatch(mapBoolean(endOfBatch));
@@ -386,14 +380,16 @@ public class GatewayResponseWriter {
             var cacheId = text(op.cacheId(), cacheIdText);
             var key = text(op.key(), keyText);
             var value = text(op.value(), valueText);
+            var requestId = bytes(op.requestId());
             groupEnc.next()
                     .status(mapStatus(op.status()))
-                    .requestId(nullSafe(op.requestId()))
+                    .putRequestId(requestId, 0, requestId.capacity())
                     .putCacheId(cacheId.buffer(), cacheId.byteOffset(), cacheId.length())
                     .putKey(key.buffer(), key.byteOffset(), key.length())
                     .putValue(value.buffer(), value.byteOffset(), value.length());
         }
-        bulkEnc.correlationId(nullSafe(correlationId));
+        var id = bytes(correlationId);
+        bulkEnc.putCorrelationId(id, 0, id.capacity());
         offer(publication, bulkResponseEncoder.limit());
     }
 

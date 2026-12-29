@@ -2,6 +2,7 @@ package com.bhf.aeroncache.codecs.request;
 
 import com.bhf.aeroncache.messages.*;
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
+import com.bhf.aeroncache.models.bulk.requests.BytesCacheOperation;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
@@ -175,6 +176,53 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
     // Full zero-copy overloads: the requestId travels as a DirectBuffer view too, in the same var-data call order.
 
     @Override
+    public int encodeCreateCacheRequest(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        createCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return createCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeClearCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        clearCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return clearCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeDeleteCache(DirectBuffer requestId, DirectBuffer cacheId, MutableDirectBuffer msgBuffer) {
+        deleteCacheEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return deleteCacheEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeCancelItemRemoval(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, MutableDirectBuffer msgBuffer) {
+        cancelCacheItemRemovalEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putCacheId(cacheId, 0, cacheId.capacity())
+                .putKey(key, 0, key.capacity())
+                .putRequestId(requestId, 0, requestId.capacity());
+        return cancelCacheItemRemovalEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetAllCacheStats(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        getCacheStatsEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getCacheStatsEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeGetAllTimers(DirectBuffer requestId, MutableDirectBuffer msgBuffer) {
+        getAllTimersEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
+                .putRequestId(requestId, 0, requestId.capacity());
+        return getAllTimersEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    @Override
     public int encodeAddCacheEntry(DirectBuffer requestId, DirectBuffer cacheId, DirectBuffer key, DirectBuffer value, long ttl, MutableDirectBuffer msgBuffer) {
         addCacheEntryEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder)
                 .ttl(ttl)
@@ -271,23 +319,43 @@ public class RegularStringCacheRequestEncoder implements CacheRequestEncoder<Str
 
     @Override
     public int encodeBulkOperations(String requestId, BulkOpsRequest request, MutableDirectBuffer msgBuffer) {
-        bulkOpsEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder);
-        var itemsEncoder = bulkOpsEncoder.itemsCount(request.operations().size());
-
-        for (int i = 0; i < request.operations().size(); i++) {
-            itemsEncoder.next();
-            var op = request.operations().get(i);
-            BulkOperationType opType = BulkOperationType.valueOf(op.operationType().toString());
-            itemsEncoder.operationType(opType)
-                    .ttl(op.ttl())
-                    .counterValue(op.counterValue())
-                    .requestId(op.requestId())
-                    .cacheId(op.cacheId())
-                    .key(op.key())
-                    .value(op.value());
-        }
-
+        encodeBulkItems(request, msgBuffer);
         bulkOpsEncoder.requestId(requestId);
         return bulkOpsEncoder.encodedLength()+ headerEncoder.encodedLength();
+    }
+
+    @Override
+    public int encodeBulkOperations(DirectBuffer requestId, BulkOpsRequest request, MutableDirectBuffer msgBuffer) {
+        encodeBulkItems(request, msgBuffer);
+        bulkOpsEncoder.putRequestId(requestId, 0, requestId.capacity());
+        return bulkOpsEncoder.encodedLength() + headerEncoder.encodedLength();
+    }
+
+    /** Encode everything but the trailing request id; operations held as bytes are written without becoming Strings. */
+    private void encodeBulkItems(BulkOpsRequest request, MutableDirectBuffer msgBuffer) {
+        bulkOpsEncoder.wrapAndApplyHeader(msgBuffer, 0, headerEncoder);
+        var operations = request.operations();
+        var itemsEncoder = bulkOpsEncoder.itemsCount(operations.size());
+
+        for (int i = 0; i < operations.size(); i++) {
+            itemsEncoder.next();
+            var op = operations.get(i);
+            itemsEncoder.operationType(BulkOperationType.valueOf(op.operationType().name()))
+                    .ttl(op.ttl())
+                    .counterValue(op.counterValue());
+            if (op instanceof BytesCacheOperation bytes) {
+                itemsEncoder
+                        .putRequestId(bytes.requestIdBytes(), 0, bytes.requestIdBytes().capacity())
+                        .putCacheId(bytes.cacheIdBytes(), 0, bytes.cacheIdBytes().capacity())
+                        .putKey(bytes.keyBytes(), 0, bytes.keyBytes().capacity())
+                        .putValue(bytes.valueBytes(), 0, bytes.valueBytes().capacity());
+            } else {
+                itemsEncoder
+                        .requestId(op.requestId())
+                        .cacheId(op.cacheId())
+                        .key(op.key())
+                        .value(op.value());
+            }
+        }
     }
 }

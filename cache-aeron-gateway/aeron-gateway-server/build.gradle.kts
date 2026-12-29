@@ -41,6 +41,7 @@ dependencies {
         isTransitive = false
     }
 
+    testImplementation(project(":cache-spi-impl:map-cache:map-cache-core"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit)
     testImplementation(libs.junit.params)

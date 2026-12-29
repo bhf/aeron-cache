@@ -3,6 +3,7 @@ package com.bhf.aeroncache.gateway.model;
 import com.bhf.aeroncache.annotations.Flyweight;
 import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.CacheOperation;
+import org.agrona.DirectBuffer;
 
 import java.util.List;
 
@@ -18,20 +19,20 @@ import java.util.List;
 @Flyweight
 public class GatewayBulkOpsRequest implements BulkOpsRequest {
 
-    private String requestId;
+    private DirectBuffer requestId;
     private List<? extends CacheOperation> operations;
 
     /**
      * Point this request at the operations for the current bulk frame.
      */
-    public void set(String requestId, List<? extends CacheOperation> operations) {
+    public void set(DirectBuffer requestId, List<? extends CacheOperation> operations) {
         this.requestId = requestId;
         this.operations = operations;
     }
 
     @Override
     public String requestId() {
-        return requestId;
+        return requestId.getStringWithoutLengthUtf8(0, requestId.capacity());
     }
 
     @Override

@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.services.cache.impl;
 
+import org.agrona.DirectBuffer;
+import java.util.function.BiConsumer;
 import com.bhf.aeroncache.annotations.HappyPath;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.results.*;
@@ -189,5 +191,64 @@ class CacheResponseBytesMapObserversTest {
 
         // Assert
         verify(consumer, times(1)).accept(any(SetCounterResult.class));
+    }
+
+    @Test
+    @DisplayName("Lifecycle, cancel, admin and bulk responses correlate by bytes, however they were registered")
+    @SuppressWarnings("unchecked")
+    void remainingOperationsCorrelateByBytes() {
+        correlates("create", CreateCacheResult.class, (id, c) -> sut.sendCreateCache(id, "cache", c),
+                (id, c) -> sut.sendCreateCache(id, c), sut::handleCacheCreated);
+        correlates("clear", ClearCacheResult.class, (id, c) -> sut.clearCache(id, "cache", c),
+                (id, c) -> sut.clearCache(id, c), sut::handleCacheCleared);
+        correlates("delete", DeleteCacheResult.class, (id, c) -> sut.deleteCache(id, "cache", c),
+                (id, c) -> sut.deleteCache(id, c), sut::handleCacheDeleted);
+        correlates("cancel", CancelItemRemovalResult.class, (id, c) -> sut.cancelItemRemoval(id, "cache", "key", c),
+                (id, c) -> sut.cancelItemRemoval(id, c), sut::handleItemRemovalCancelled);
+        correlates("stats", CacheStatsResult.class, (id, c) -> sut.getAllCacheStats(id, c),
+                (id, c) -> sut.getAllCacheStats(id, c), sut::handleAllCacheStats);
+    }
+
+    @Test
+    @DisplayName("Timers and bulk observers registered by bytes are kept until the end of the batch")
+    @SuppressWarnings("unchecked")
+    void batchedObserversRegisteredByBytes() {
+        Consumer<AllTimersResult> timers = Mockito.mock(Consumer.class);
+        Consumer<BulkCacheOpsResult> bulk = Mockito.mock(Consumer.class);
+        sut.getAllTimers(byteBacked("id").asBytes(), timers);
+        sut.sendBulkOperationsRequest(byteBacked("id").asBytes(), bulk);
+
+        for (boolean last : new boolean[]{false, true, true}) {
+            var timersResult = Mockito.mock(AllTimersResult.class);
+            when(timersResult.requestId()).thenReturn(byteBacked("id"));
+            when(timersResult.isEndOfBatch()).thenReturn(last);
+            sut.handleAllTimers(timersResult);
+            var bulkResult = Mockito.mock(BulkCacheOpsResult.class);
+            when(bulkResult.requestId()).thenReturn(byteBacked("id"));
+            when(bulkResult.isEndOfBatch()).thenReturn(last);
+            sut.handleBulkOperationsResult(bulkResult);
+        }
+
+        verify(timers, times(2)).accept(any());
+        verify(bulk, times(2)).accept(any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends com.bhf.aeroncache.models.Reusable> void correlates(
+            String id, Class<T> type, BiConsumer<String, Consumer> byText, BiConsumer<DirectBuffer, Consumer> byBytes,
+            Consumer<T> handle) {
+        var result = Mockito.mock(type, invocation -> invocation.getMethod().getName().equals("requestId")
+                ? byteBacked(id) : Mockito.RETURNS_DEFAULTS.answer(invocation));
+        Consumer<T> consumer = Mockito.mock(Consumer.class);
+
+        byText.accept(id, consumer);
+        handle.accept(result);
+        handle.accept(result);
+        verify(consumer, times(1)).accept(result);
+
+        byBytes.accept(byteBacked(id).asBytes(), consumer);
+        handle.accept(result);
+        handle.accept(result);
+        verify(consumer, times(2)).accept(result);
     }
 }
