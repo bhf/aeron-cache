@@ -7,7 +7,8 @@ import com.bhf.aeroncache.near.NearCacheManager;
 import com.bhf.aeroncache.services.integrity.NoOpStreamingHasher;
 import com.bhf.aeroncache.services.integrity.StreamingHasher;
 import com.bhf.aeroncache.services.near.NearEntries;
-import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
+import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
+import com.bhf.aeroncache.models.bulk.requests.CacheOperation;
 import com.bhf.aeroncache.models.requests.SubscriptionMode;
 import com.bhf.aeroncache.models.results.AddCacheEntryResult;
 import com.bhf.aeroncache.models.results.AllTimersResult;
@@ -379,8 +380,11 @@ public class BidiWsRouteHandler {
         publisher.unsubscribeSession(WebsocketApplication.getCache(), correlationId, session.sessionId(), cacheId);
     }
 
+    private record BulkRequest(String requestId, List<? extends CacheOperation> operations) implements BulkOpsRequest {
+    }
+
     /**
-     * Forward a bulk request to the cluster as a single {@link BulkCacheOpsRequest} and stream the
+     * Forward a bulk request to the cluster as a single {@link BulkOpsRequest} and stream the
      * per-operation results back as one or more bulk-response batches. A bulk request may mix regular-cache
      * and counter operations; the cluster dispatches each to the right cache manager, so the batch is
      * always routed through the regular-cache publisher (the cluster egress delivers the combined result
@@ -388,8 +392,8 @@ public class BidiWsRouteHandler {
      */
     private void handleBulk(BidiSession session, BidiBulk bulk) {
         final String correlationId = requestId(bulk.correlationId());
-        final var operations = bulk.operations() == null ? List.<com.bhf.aeroncache.models.bulk.requests.CacheOperationRequest>of() : bulk.operations();
-        final BulkCacheOpsRequest request = new BulkCacheOpsRequest(correlationId, operations);
+        final List<? extends CacheOperation> operations = bulk.operations() == null ? List.of() : bulk.operations();
+        final BulkOpsRequest request = new BulkRequest(correlationId, operations);
         cacheSubs.sendBulkOperationsRequest(correlationId, request,
                 (Consumer<BulkCacheOpsResult>) o -> respondBulk(session, correlationId, (BulkCacheOpsResult) o));
     }

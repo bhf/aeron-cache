@@ -17,8 +17,8 @@ import java.util.List;
  * into the next. {@code op} is read as a raw string and resolved to {@code WsOp} during mapping, so an unknown
  * op raises the same {@code BidiProtocolException} the streaming codec does.</p>
  *
- * <p>Bulk frames are not represented here: their {@code operations} carry an external request type, and bulk is
- * off the profiled path, so {@link DslJsonBidiCodec} decodes them with Jackson. An {@code operations} field in
+ * <p>Bulk frames are not represented here: {@link DslJsonBidiCodec} reads their {@code operations} in a second
+ * pass, with {@link com.bhf.aeroncache.encoding.JsonBulkRequest}. An {@code operations} field in
  * the frame is simply skipped as unknown during bind.</p>
  */
 @CompiledJson

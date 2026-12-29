@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.http.handlers;
 
+import com.bhf.aeroncache.encoding.JsonBulkRequest;
 import com.bhf.aeroncache.http.requests.DecrementCounterRequest;
 import com.bhf.aeroncache.http.requests.IncrementCounterRequest;
 import com.bhf.aeroncache.http.requests.PatchItemRequest;
@@ -10,6 +11,7 @@ import com.bhf.aeroncache.http.requests.PutTimedItemRequest;
 import com.bhf.aeroncache.http.requests.SetCounterRequest;
 import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
+import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.CacheOperationRequest;
 import com.dslplatform.json.DslJson;
 import com.dslplatform.json.JsonReader;
@@ -176,7 +178,14 @@ public final class DslJsonHttpRequestParser implements HttpRequestParser {
     }
 
     @Override
-    public BulkCacheOpsRequest parseBulkCacheOps(InputStream body) throws IOException {
+    public BulkOpsRequest parseBulkCacheOps(InputStream body) throws IOException {
+        byte[] bytes = body.readAllBytes();
+        BulkOpsRequest request = JsonBulkRequest.parseBody(bytes);
+        return request == null ? parseBulkCacheOps(bytes) : request;
+    }
+
+    /** Parse any bulk request that {@link JsonBulkRequest} leaves to a general parser. */
+    private static BulkCacheOpsRequest parseBulkCacheOps(byte[] body) throws IOException {
         JsonReader<Object> r = startObject(body);
         String requestId = null;
         List<CacheOperationRequest> operations = null;
@@ -252,7 +261,10 @@ public final class DslJsonHttpRequestParser implements HttpRequestParser {
      * callers can loop fields immediately with {@link #nextField(JsonReader)}.
      */
     private static JsonReader<Object> startObject(InputStream body) throws IOException {
-        byte[] bytes = body.readAllBytes();
+        return startObject(body.readAllBytes());
+    }
+
+    private static JsonReader<Object> startObject(byte[] bytes) throws IOException {
         JsonReader<Object> r = READERS.get().process(bytes, bytes.length);
         if (r.getNextToken() != '{') {
             throw new IOException("Expected a JSON object");

@@ -8,7 +8,7 @@ import com.bhf.aeroncache.http.requests.PutItemRequest;
 import com.bhf.aeroncache.http.requests.PutTimedCounterRequest;
 import com.bhf.aeroncache.http.requests.PutTimedItemRequest;
 import com.bhf.aeroncache.http.requests.SetCounterRequest;
-import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
+import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,5 +42,5 @@ public interface HttpRequestParser {
 
     SetCounterRequest parseSetCounter(InputStream body) throws IOException;
 
-    BulkCacheOpsRequest parseBulkCacheOps(InputStream body) throws IOException;
+    BulkOpsRequest parseBulkCacheOps(InputStream body) throws IOException;
 }

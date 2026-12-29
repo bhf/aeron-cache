@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.ws.bidi;
 
+import com.bhf.aeroncache.encoding.JsonBulkRequest;
 import com.bhf.aeroncache.encoding.JsonText;
 import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
@@ -10,6 +11,7 @@ import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheStats;
 import com.bhf.aeroncache.models.results.CacheStatsResult;
 import com.bhf.aeroncache.models.results.TimerDetails;
+import com.bhf.aeroncache.ws.bidi.messages.BidiBulk;
 import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiClientMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommand;
@@ -39,7 +41,8 @@ import java.util.function.Consumer;
  * the decoded fields.
  *
  * <p><b>Decode.</b> Inbound frames bind onto a per-thread {@link BidiInboundFrame} flyweight, so decode
- * allocates only the resulting record and its strings. Bulk frames decode via the shared Jackson codec.
+ * allocates only the resulting record and its strings. Bulk operations are left as views over the frame, except in
+ * unusually written frames, which decode via the shared Jackson codec.
  *
  * <p>Thread-safe: the {@link DslJson} is shared; the reader, writer and flyweight are per-thread. A writer
  * grown by an oversized frame is dropped rather than reused, bounding per-thread retention.
@@ -118,8 +121,10 @@ public final class DslJsonBidiCodec implements BidiCodec {
                     frame.sendSnapshot, frame.caches);
             case BidiClientMessage.UNSUBSCRIBE -> new BidiUnsubscribe(frame.correlationId, frame.counters,
                     frame.cacheId);
-            // Bulk carries an external operation type and is off the profiled path: decode it with Jackson.
-            case BidiClientMessage.BULK -> jacksonFallback.parse(raw);
+            case BidiClientMessage.BULK -> {
+                final JsonBulkRequest bulk = JsonBulkRequest.parseFrame(raw);
+                yield bulk == null ? jacksonFallback.parse(raw) : new BidiBulk(frame.correlationId, bulk.operations());
+            }
             default -> throw new BidiProtocolException("Unknown frame type '" + type + "'");
         };
     }

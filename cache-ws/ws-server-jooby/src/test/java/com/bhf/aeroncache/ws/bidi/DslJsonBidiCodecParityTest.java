@@ -4,6 +4,7 @@ import com.bhf.aeroncache.events.CacheUpdateEvent;
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.models.RequestId;
 import com.bhf.aeroncache.models.ReusableLong;
+import com.bhf.aeroncache.models.bulk.requests.CacheOperationRequest;
 import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
 import com.bhf.aeroncache.models.results.AllTimersResult;
 import com.bhf.aeroncache.models.results.BulkCacheOpsResult;
@@ -14,6 +15,8 @@ import com.bhf.aeroncache.models.results.TimerDetails;
 import com.bhf.aeroncache.models.results.TimerType;
 import com.bhf.aeroncache.types.ReusableBytes;
 import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.ws.bidi.messages.BidiBulk;
+import com.bhf.aeroncache.ws.bidi.messages.BidiClientMessage;
 import com.bhf.aeroncache.ws.bidi.messages.BidiBulkResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiCommandResponse;
 import com.bhf.aeroncache.ws.bidi.messages.BidiEntries;
@@ -64,10 +67,22 @@ class DslJsonBidiCodecParityTest {
     }
 
     private void assertDecodeParity(String json) {
-        assertEquals(jackson.parse(json), dsl.parse(json),
+        assertEquals(jackson.parse(json), comparable(dsl.parse(json)),
                 "decode mismatch for " + json);
         assertEquals(jackson.parse(json.getBytes(StandardCharsets.UTF_8)),
-                dsl.parse(json.getBytes(StandardCharsets.UTF_8)), "byte decode mismatch for " + json);
+                comparable(dsl.parse(json.getBytes(StandardCharsets.UTF_8))), "byte decode mismatch for " + json);
+    }
+
+    /** Bulk operations may be views over their frame, which are only equal to themselves. */
+    private static BidiClientMessage comparable(BidiClientMessage message) {
+        if (!(message instanceof BidiBulk bulk) || bulk.operations() == null) {
+            return message;
+        }
+        return new BidiBulk(bulk.correlationId(), bulk.operations().stream()
+                .map(operation -> new CacheOperationRequest(operation.operationType(), operation.ttl(),
+                        operation.counterValue(), operation.requestId(), operation.cacheId(), operation.key(),
+                        operation.value()))
+                .toList());
     }
 
     @Test
@@ -174,6 +189,14 @@ class DslJsonBidiCodecParityTest {
     void bulkDecodeParity() {
         assertDecodeParity("""
                 {"type":"bulk","correlationId":"b1","operations":[{"operationType":"ADD_ITEM","cacheId":"7","key":"k1","value":"v1","ttl":1000},{"operationType":"INCREMENT_COUNTER","cacheId":"counters","key":"hits","counterValue":5}]}""");
+    }
+
+    @Test
+    void unusuallyWrittenBulkDecodeParity() {
+        assertDecodeParity("""
+                {"type":"bulk","operations":[{"operationType":"ADD_ITEM","key":"a\\n\\u20AC","value":5,"unknown":[1]},{"cacheId":"7"}]}""");
+        assertDecodeParity("""
+                {"type":"bulk","correlationId":"b1","unknown":{"operations":[]}}""");
     }
 
     @Test

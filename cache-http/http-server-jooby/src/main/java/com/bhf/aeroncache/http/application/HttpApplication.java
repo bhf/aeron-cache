@@ -723,7 +723,7 @@ public class HttpApplication extends Jooby {
     public static Object handleBulkOpsRequest(Context ctx) {
         try {
             var request = jsonCodecs.parser().parseBulkCacheOps(ctx.body().stream());
-            log.info("Got bulk cache ops request: {}", request);
+            log.info("Got bulk cache ops request {} with {} operations", request.requestId(), request.operations().size());
 
             var requestId = getRequestId(ctx);
             CompletableFuture<BulkCacheOpsResponse> future = new CompletableFuture<>();
