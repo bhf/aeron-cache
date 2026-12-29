@@ -36,6 +36,19 @@ class NearCacheContentHashTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    @DisplayName("Should hash a counter as its decimal text")
+    void shouldHashCountersAsText(boolean concurrent) {
+        var counters = Map.<String, Object>of("a", 0L, "b", -7L, "c", Long.MIN_VALUE, "d", Long.MAX_VALUE, "e", 1234567890123L);
+        var asText = new HashMap<String, Object>();
+        counters.forEach((key, value) -> asText.put(key, value.toString()));
+        var sut = new NearCacheInstance<String, Object>("counters", concurrent);
+        counters.forEach(sut::put);
+
+        assertEquals(ContentHashes.hashOf(asText, new TestFnvStreamingHasher()), sut.contentHash(new TestFnvStreamingHasher()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     @DisplayName("Should keep counters apart when they are rewritten")
     void shouldRewriteCounters(boolean concurrent) {
         var sut = new BytesKeyedNearCacheInstance<Object>(concurrent);

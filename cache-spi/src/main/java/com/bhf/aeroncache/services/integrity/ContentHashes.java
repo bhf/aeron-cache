@@ -1,5 +1,7 @@
 package com.bhf.aeroncache.services.integrity;
 
+import org.agrona.concurrent.UnsafeBuffer;
+
 import java.util.Arrays;
 import java.util.Map;
 
@@ -12,6 +14,8 @@ import java.util.Map;
  * each key and value is fed to the hasher as its string form.
  */
 public final class ContentHashes {
+
+    private static final int MAX_LONG_DIGITS = 20;
 
     private ContentHashes() {
     }
@@ -28,11 +32,18 @@ public final class ContentHashes {
         hasher.reset();
         final String[] keys = entries.keySet().toArray(new String[0]);
         Arrays.sort(keys);
+        final UnsafeBuffer digits = new UnsafeBuffer(new byte[MAX_LONG_DIGITS]);
         for (final String key : keys) {
             final Object value = entries.get(key);
             // A live map may have lost the key since it was listed
             if (value != null || entries.containsKey(key)) {
-                hasher.addToHash(key).addToHash(String.valueOf(value));
+                hasher.addToHash(key);
+                if (value instanceof Long number) {
+                    // The same digits String.valueOf gives, without a String per counter
+                    hasher.addToHash(digits, 0, digits.putLongAscii(0, number));
+                } else {
+                    hasher.addToHash(String.valueOf(value));
+                }
             }
         }
         return hasher.getHash();

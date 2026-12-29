@@ -3,17 +3,22 @@ package com.bhf.aeroncache.codecs.response;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.consumer.HydratingPublicationConsumer;
+import com.bhf.aeroncache.models.results.AllTimersResult;
 import com.bhf.aeroncache.models.results.CacheOperationStatus;
 import com.bhf.aeroncache.models.results.CacheSubscriptionResult;
 import com.bhf.aeroncache.models.results.GetAllCacheEntriesResult;
+import com.bhf.aeroncache.models.results.TimerDetails;
+import com.bhf.aeroncache.models.results.TimerType;
 import com.bhf.aeroncache.types.ReusableBytes;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -45,6 +50,40 @@ class ReusableBytesDecoderReuseTest {
             counter.set(-i);
             return counter;
         });
+    }
+
+    @Test
+    @DisplayName("Should decode every timer of successive results, whichever decoder reads them")
+    void shouldDecodeTimers() {
+        timersRoundTrip(new ReusableBytesCacheResponseEncoder(), new ReusableBytesCacheResponseDecoder());
+        timersRoundTrip(new ReusableBytesCountersCacheResponseEncoder(), new ReusableBytesCountersCacheResponseDecoder());
+    }
+
+    private void timersRoundTrip(CacheResponseEncoder<ReusableBytes, ReusableBytes, ?> encoder,
+                                 CacheResponseDecoder<ReusableBytes, ReusableBytes, ?> decoder) {
+        var decoded = new AllTimersResult<ReusableBytes, ReusableBytes>();
+        for (int size : new int[]{250, 3, 0, 120}) {
+            var result = new AllTimersResult<ReusableBytes, ReusableBytes>();
+            for (int i = 0; i < size; i++) {
+                var timer = new TimerDetails<>(ReusableBytes.build("cache" + i % 3), ReusableBytes.build("k".repeat(1 + (i + size) % 40) + i));
+                timer.timerType = i % 2 == 0 ? TimerType.CACHE : TimerType.COUNTER;
+                timer.deadline = size * 1000L + i;
+                result.getTimers().add(timer);
+            }
+
+            var actual = new ArrayList<String>();
+            encoder.encodeAllTimersResult(result, buffer, frames(frame -> {
+                decoder.decodeAllTimersResult(frame, 0, decoded);
+                actual.addAll(timerText(decoded));
+            }));
+
+            assertEquals(timerText(result), actual);
+        }
+    }
+
+    private static List<String> timerText(AllTimersResult<ReusableBytes, ReusableBytes> result) {
+        return result.getTimers().stream()
+                .map(timer -> timer.timerType + " " + timer.getCacheId() + " " + timer.getKey() + " " + timer.deadline).toList();
     }
 
     private <V extends Reusable> void roundTrip(CacheResponseEncoder<ReusableBytes, ReusableBytes, V> encoder,

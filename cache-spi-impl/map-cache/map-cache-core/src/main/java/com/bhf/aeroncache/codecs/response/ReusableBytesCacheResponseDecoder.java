@@ -37,6 +37,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
     // One each, as a result of either kind may still be in use when the other is decoded.
     private final DecodedEntries<ReusableBytes> allEntries = new DecodedEntries<>(ReusableBytes::new);
     private final DecodedEntries<ReusableBytes> subscriptionEntries = new DecodedEntries<>(ReusableBytes::new);
+    private final DecodedTimers decodedTimers = new DecodedTimers();
     private final UnsafeBuffer keyView = new UnsafeBuffer();
     private final UnsafeBuffer valueView = new UnsafeBuffer();
     private final UnsafeBuffer requestIdView = new UnsafeBuffer();
@@ -280,6 +281,7 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
         allTimersResultDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         var status = getOperationStatus(allTimersResultDecoder.status());
         allTimersResult.clear();
+        decodedTimers.reset();
         allTimersResult.setOperationStatus(status);
         allTimersResult.setEndOfBatch(allTimersResultDecoder.endOfBatch() == BooleanType.T);
 
@@ -289,12 +291,9 @@ public class ReusableBytesCacheResponseDecoder implements CacheResponseDecoder<R
             item.wrapCacheId(cacheIdView);
             item.wrapKey(keyView);
 
-            var cacheId = new ReusableBytes();
-            cacheId.copyFrom(cacheIdView);
-            var key = new ReusableBytes();
-            key.copyFrom(keyView);
-
-            var timerDetails = new TimerDetails<>(cacheId, key);
+            var timerDetails = decodedTimers.next();
+            timerDetails.getCacheId().copyFrom(cacheIdView);
+            timerDetails.getKey().copyFrom(keyView);
             timerDetails.timerType = timerType;
             timerDetails.deadline = deadline;
             allTimersResult.getTimers().add(timerDetails);
