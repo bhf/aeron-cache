@@ -10,6 +10,7 @@ import com.bhf.aeroncache.http.requests.PutTimedItemRequest;
 import com.bhf.aeroncache.http.requests.SetCounterRequest;
 import com.bhf.aeroncache.models.bulk.requests.BulkCacheOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
+import com.bhf.aeroncache.models.bulk.requests.BulkOpsRequest;
 import com.bhf.aeroncache.models.bulk.requests.CacheOperationRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,14 @@ class DslJsonHttpRequestParserParityTest {
 
     private static ByteArrayInputStream body(String json) {
         return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static BulkCacheOpsRequest asRecord(BulkOpsRequest request) {
+        return new BulkCacheOpsRequest(request.requestId(), request.operations().stream()
+                .map(operation -> new CacheOperationRequest(operation.operationType(), operation.ttl(),
+                        operation.counterValue(), operation.requestId(), operation.cacheId(), operation.key(),
+                        operation.value()))
+                .toList());
     }
 
     @Test
@@ -106,7 +115,7 @@ class DslJsonHttpRequestParserParityTest {
         var parsed = PARSER.parseBulkCacheOps(body(json));
 
         // Assert
-        assertEquals(MAPPER.readValue(json, BulkCacheOpsRequest.class), parsed);
+        assertEquals(MAPPER.readValue(json, BulkCacheOpsRequest.class), asRecord(parsed));
         assertEquals(3, parsed.operations().size());
         assertEquals(BulkOperationType.REMOVE_ITEM, parsed.operations().get(2).operationType());
         assertNull(parsed.operations().get(2).value());
@@ -197,8 +206,26 @@ class DslJsonHttpRequestParserParityTest {
         var parsed = PARSER.parseBulkCacheOps(body(json));
 
         // Assert
-        assertEquals(MAPPER.readValue(json, BulkCacheOpsRequest.class), parsed);
+        assertEquals(MAPPER.readValue(json, BulkCacheOpsRequest.class), asRecord(parsed));
         assertEquals(0, parsed.operations().size());
+    }
+
+    @Test
+    void parsesUnusuallyWrittenBulkOpsAsJacksonWould() throws Exception {
+        // Arrange: numbers as text and an operation with no type, after some text with escapes in it.
+        var json = "{\"requestId\":7,\"operations\":["
+                + "{\"operationType\":\"ADD_ITEM\",\"key\":\"a\\n\\u20AC\",\"value\":5},"
+                + "{\"cacheId\":\"c\",\"value\":true}]}";
+
+        // Act
+        var parsed = PARSER.parseBulkCacheOps(body(json));
+
+        // Assert
+        assertEquals("7", parsed.requestId());
+        assertEquals("a\n\u20AC", parsed.operations().get(0).key());
+        assertEquals("5", parsed.operations().get(0).value());
+        assertEquals(BulkOperationType.NONE, parsed.operations().get(1).operationType());
+        assertEquals("true", parsed.operations().get(1).value());
     }
 
     @Test
@@ -211,6 +238,6 @@ class DslJsonHttpRequestParserParityTest {
         var json = MAPPER.writeValueAsString(expected);
 
         // Act + Assert
-        assertEquals(expected, PARSER.parseBulkCacheOps(body(json)));
+        assertEquals(expected, asRecord(PARSER.parseBulkCacheOps(body(json))));
     }
 }

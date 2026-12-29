@@ -98,7 +98,7 @@ public final class JsonText {
         writer.writeByte(JsonWriter.QUOTE);
     }
 
-    private static boolean isValidUtf8(byte[] utf8, int offset, int end) {
+    static boolean isValidUtf8(byte[] utf8, int offset, int end) {
         int i = offset;
         while (i < end) {
             final int lead = utf8[i++];
