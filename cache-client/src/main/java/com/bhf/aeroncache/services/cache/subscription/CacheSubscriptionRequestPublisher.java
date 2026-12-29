@@ -102,9 +102,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      * @param observers matches each response to its request. Use {@link CacheResponseBytesMapObservers} for responses
      *                  decoded to bytes, so that it needs no String for the request id.
      */
-    protected CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
-                                                String nearCacheSessionId, boolean concurrent,
-                                                CacheResponseMapObservers<I, K, V, String, String, String> observers) {
+    public CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher, NearCacheManager<Object> nearCacheManager,
+                                             String nearCacheSessionId, boolean concurrent,
+                                             CacheResponseMapObservers<I, K, V, String, String, String> observers) {
         super(rbPublisher, observers);
         this.concurrent = concurrent;
         this.cacheSubscriptions = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();

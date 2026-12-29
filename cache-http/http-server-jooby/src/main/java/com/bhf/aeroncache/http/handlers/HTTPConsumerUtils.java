@@ -1,28 +1,30 @@
 package com.bhf.aeroncache.http.handlers;
 
 import com.bhf.aeroncache.http.application.CacheStatsTracker;
-import com.bhf.aeroncache.http.responses.*;
+import com.bhf.aeroncache.http.encoding.HttpResponse;
+import com.bhf.aeroncache.http.encoding.HttpResponses;
 import com.bhf.aeroncache.http.responses.CacheStats;
-import com.bhf.aeroncache.models.bulk.responses.BulkCacheOpsResponse;
-import com.bhf.aeroncache.models.bulk.responses.CacheOperationResponse;
+import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.results.*;
-import com.bhf.aeroncache.types.ReusableString;
+import com.bhf.aeroncache.types.ReusableBytes;
 import lombok.extern.log4j.Log4j2;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
+/**
+ * Consumers of the cluster's results, each of which completes a request's response. A result is reused once its consumer
+ * returns, so nothing may keep a reference to its ids, keys or values.
+ */
 @Log4j2
 public class HTTPConsumerUtils {
 
     @NotNull
-    public static Consumer<CacheStatsResult<ReusableString>> getCacheStatsResultConsumer(
+    public static Consumer<CacheStatsResult<ReusableBytes>> getCacheStatsResultConsumer(
             CompletableFuture<CacheStats> future,
             CacheStatsTracker statsTracker,
             Map<String, Long> cacheToSize,
@@ -40,7 +42,7 @@ public class HTTPConsumerUtils {
             for (var x : stats) {
                 totalCaches++;
                 totalItems += x.size;
-                var cacheId = x.getCacheId().value().toString();
+                var cacheId = x.getCacheId().asString();
                 latestCaches.add(cacheId);
                 cacheToSize.put(cacheId, x.size);
             }
@@ -55,168 +57,141 @@ public class HTTPConsumerUtils {
     }
 
     @NotNull
-    public static Consumer<DeleteCacheResult<ReusableString>> getDeleteCacheResultConsumer(CompletableFuture<DeleteCacheResponse> future) {
+    public static Consumer<CreateCacheResult<ReusableBytes>> getCreateCacheResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
         return c -> {
-            var deletedCacheId = c.getCacheId();
-            if (log.isDebugEnabled()) {
-                log.debug("Got delete cache response from cluster on cacheId {}", deletedCacheId);
-            }
-            var response = new DeleteCacheResponse(deletedCacheId.value().toString(), c.getStatus());
-            future.complete(response);
+            log.debug("Got create cache response from cluster on cacheId {}", c.getCacheId());
+            future.complete(responses.cache(c.getCacheId(), c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<RemoveCacheEntryResult<ReusableString, ReusableString>> getRemoveCacheEntryResultConsumer(CompletableFuture<DeleteItemResponse> future) {
+    public static Consumer<DeleteCacheResult<ReusableBytes>> getDeleteCacheResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
         return c -> {
-            if (log.isDebugEnabled()) {
-                log.debug("Got delete item response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
-            }
-            var response = new DeleteItemResponse(c.getCacheId().value().toString(), c.getKey().value().toString(), c.getStatus());
-            future.complete(response);
+            log.debug("Got delete cache response from cluster on cacheId {}", c.getCacheId());
+            future.complete(responses.cache(c.getCacheId(), c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<ClearCacheResult<ReusableString>> getClearCacheResultConsumer(String cacheId, CompletableFuture<ClearCacheResponse> future) {
+    public static Consumer<ClearCacheResult<ReusableBytes>> getClearCacheResultConsumer(HttpResponses responses, String cacheId, CompletableFuture<HttpResponse> future) {
         return c -> {
-            if (log.isDebugEnabled()) {
-                log.debug("Got clear cache response from cluster on cacheId {}", c.getCacheId());
-            }
-            var response = new ClearCacheResponse(cacheId, c.getStatus());
-            future.complete(response);
+            log.debug("Got clear cache response from cluster on cacheId {}", c.getCacheId());
+            future.complete(responses.cache(cacheId, c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<GetCacheEntryResult<ReusableString,ReusableString,ReusableString>> getGetCacheEntryResultConsumer(CompletableFuture<GetItemResponse> future) {
+    public static Consumer<RemoveCacheEntryResult<ReusableBytes, ReusableBytes>> getRemoveCacheEntryResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
         return c -> {
-            if (log.isDebugEnabled()) {
-                log.debug("Get item response from cluster on cacheId {}, key {}, value {}", c.getCacheId(),
-                        c.getEntryKey(), c.getEntryValue());
-            }
-            var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-            var response = noCache ?
-                    new GetItemResponse("0", "NA", "NA", c.getStatus()) :
-                    new GetItemResponse(c.getCacheId().value().toString(), c.getEntryKey().value().toString(),
-                            c.getEntryValue().value().toString(), c.getStatus());
-            future.complete(response);
+            log.debug("Got delete item response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            future.complete(responses.item(c.getCacheId(), c.getKey(), c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<AddCacheEntryResult<ReusableString, ReusableString>> getAddCacheEntryResultConsumer(String key, CompletableFuture<PutItemResponse> future) {
+    public static Consumer<CancelItemRemovalResult<ReusableBytes, ReusableBytes>> getCancelItemRemovalResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
         return c -> {
-            var cacheId = c.getCacheId();
-            if (log.isDebugEnabled()) {
-                log.debug("Got put item response from cluster on cacheId {}", cacheId);
-            }
-            var response = new PutItemResponse(cacheId.value().toString(), key, c.getStatus());
-            future.complete(response);
+            log.debug("Got cancel item removal response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
+            future.complete(responses.item(c.getCacheId(), c.getKey(), c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<PatchValueResult<ReusableString, ReusableString, ReusableString>> getPatchValueResultConsumer(String key, CompletableFuture<PatchItemResponse> future) {
+    public static Consumer<AddCacheEntryResult<ReusableBytes, ReusableBytes>> getAddCacheEntryResultConsumer(HttpResponses responses, String key, CompletableFuture<HttpResponse> future) {
         return c -> {
-            var cacheId = c.getCacheId();
-            if (log.isDebugEnabled()) {
-                log.debug("Got patch item response from cluster on cacheId {}, key {}", cacheId, key);
-            }
-            var response = new PatchItemResponse(cacheId.value().toString(), key, c.getStatus());
-            future.complete(response);
+            log.debug("Got put item response from cluster on cacheId {}", c.getCacheId());
+            future.complete(responses.item(c.getCacheId(), key, c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<CancelItemRemovalResult<ReusableString, ReusableString>> getCancelItemRemovalResultConsumer(CompletableFuture<CancelItemRemovalResponse> future) {
+    public static Consumer<PatchValueResult<ReusableBytes, ReusableBytes, ReusableBytes>> getPatchValueResultConsumer(HttpResponses responses, String key, CompletableFuture<HttpResponse> future) {
         return c -> {
-            if (log.isDebugEnabled()) {
-                log.debug("Got cancel item removal response from cluster on cacheId {}, key {}", c.getCacheId(), c.getKey());
-            }
-            var response = new CancelItemRemovalResponse(c.getCacheId().value().toString(), c.getKey().value().toString(), c.getStatus());
-            future.complete(response);
+            log.debug("Got patch item response from cluster on cacheId {}, key {}", c.getCacheId(), key);
+            future.complete(responses.item(c.getCacheId(), key, c.getStatus()));
+        };
+    }
+
+    /** For an item or a counter, whose value in the response to an unknown cache is {@code noValue}. */
+    @NotNull
+    public static <V extends Reusable> Consumer<GetCacheEntryResult<ReusableBytes, ReusableBytes, V>> getGetCacheEntryResultConsumer(HttpResponses responses, Object noValue, CompletableFuture<HttpResponse> future) {
+        return c -> {
+            log.debug("Get item response from cluster on cacheId {}, key {}, value {}", c.getCacheId(), c.getEntryKey(), c.getEntryValue());
+            future.complete(itemWithValue(responses, c.getCacheId(), c.getEntryKey(), c.getEntryValue(), noValue, c.getStatus()));
         };
     }
 
     @NotNull
-    public static Consumer<BulkCacheOpsResult<ReusableString, ReusableString, ReusableString>> getBulkCacheOpsResultConsumer(CompletableFuture<BulkCacheOpsResponse> future, String requestId) {
-        final List<CacheOperationResponse> accumulated = new ArrayList<>();
-        return c -> {
-            List<CacheOperationResultDetails<ReusableString, ReusableString, ReusableString>> ops = c.getOperations();
-            for(var o : ops){
-                var opRequestId = o.getRequestId();
-                var cacheId = o.getCacheId();
-                var value = o.getValue();
-                var key = o.getKey();
-                var status = o.getOperationStatus();
-                accumulated.add(new CacheOperationResponse(opRequestId, status, cacheId.value(), key.value(), value.value()));
-            }
-
-            if (c.isEndOfBatch()) {
-                future.complete(new BulkCacheOpsResponse(requestId, accumulated));
-            }
-        };
+    public static Consumer<IncrementCounterResult<ReusableBytes, ReusableBytes>> getIncrementCounterResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
+        return c -> future.complete(counter(responses, c.getCacheId(), c.getKey(), c.getCounterValue(), c.getStatus()));
     }
 
     @NotNull
-    public static Consumer<CreateCacheResult<ReusableString>> getCreateCacheResultConsumer(CompletableFuture<CreateCacheResponse> future) {
-        return c -> {
-            var cacheId = c.getCacheId();
-            if (log.isDebugEnabled()) {
-                log.debug("Got create cache response from cluster on cacheId {}", cacheId);
-            }
-            var response = new CreateCacheResponse(cacheId.value().toString(), c.getStatus());
-            future.complete(response);
-        };
+    public static Consumer<DecrementCounterResult<ReusableBytes, ReusableBytes>> getDecrementCounterResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
+        return c -> future.complete(counter(responses, c.getCacheId(), c.getKey(), c.getCounterValue(), c.getStatus()));
     }
 
     @NotNull
-    public static Consumer<GetAllCacheEntriesResult<ReusableString, ReusableString, ReusableString>> getGetAllCacheEntriesResultConsumer(CompletableFuture<GetCacheResponse> future) {
-        final List<CacheItem> accumulated = new ArrayList<>();
-        return c -> {
-            if (log.isDebugEnabled()) {
-                log.debug("Get cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
-            }
-            var noCache = c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE;
-            if (noCache) {
-                future.complete(new GetCacheResponse(c.getCacheId().toString(), CacheOperationStatus.UNKNOWN_CACHE, List.of(), 0L));
-                return;
-            }
-            addItems(accumulated, c);
-            if (c.isEndOfBatch()) {
-                future.complete(new GetCacheResponse(c.getCacheId().toString(), c.getStatus(), accumulated, c.getHash()));
-            }
-        };
+    public static Consumer<SetCounterResult<ReusableBytes, ReusableBytes>> getSetCounterResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
+        return c -> future.complete(counter(responses, c.getCacheId(), c.getKey(), c.getCounterValue(), c.getStatus()));
+    }
+
+    private static HttpResponse counter(HttpResponses responses, ReusableBytes cacheId, ReusableBytes key, Long value, CacheOperationStatus status) {
+        log.debug("Counter response from cluster on cacheId {}, key {}, value {}", cacheId, key, value);
+        return itemWithValue(responses, cacheId, key, value, 0L, status);
+    }
+
+    private static HttpResponse itemWithValue(HttpResponses responses, ReusableBytes cacheId, ReusableBytes key, Object value, Object noValue, CacheOperationStatus status) {
+        return status == CacheOperationStatus.UNKNOWN_CACHE
+                ? responses.item("0", "NA", noValue, status)
+                : responses.item(cacheId, key, value, status);
     }
 
     @NotNull
-    public static Consumer<GetCacheHashResult<ReusableString>> getGetCacheHashResultConsumer(CompletableFuture<GetCacheHashResponse> future) {
+    public static Consumer<GetCacheHashResult<ReusableBytes>> getGetCacheHashResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
         return c -> {
             if (log.isDebugEnabled()) {
                 log.debug("Got cache hash response from cluster on cacheId {}, status {}, hash {}", c.getCacheId(), c.getStatus(), c.getHash());
             }
-            var response = new GetCacheHashResponse(c.getCacheId().value().toString(), c.getStatus(), c.getHash());
-            future.complete(response);
+            future.complete(responses.hash(c.getCacheId(), c.getStatus(), c.getHash()));
         };
     }
 
-    public static void addItems(List<CacheItem> accumulated, GetAllCacheEntriesResult<ReusableString, ReusableString,
-            ReusableString> c) {
-        c.getValues().forEach((key, value) -> accumulated.add(new CacheItem(key.value(), value.value())));
+    @NotNull
+    public static <V extends Reusable> Consumer<GetAllCacheEntriesResult<ReusableBytes, ReusableBytes, V>> getGetAllCacheEntriesResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
+        final var batches = responses.entries();
+        return c -> {
+            if (log.isDebugEnabled()) {
+                log.debug("Get cache content response batch from cluster on cacheId {}, endOfBatch {}", c.getCacheId(), c.isEndOfBatch());
+            }
+            if (c.getStatus() == CacheOperationStatus.UNKNOWN_CACHE) {
+                future.complete(responses.entries(c.getCacheId(), CacheOperationStatus.UNKNOWN_CACHE, visitor -> { }, 0L));
+                return;
+            }
+            completeIfLast(future, batches.add(c));
+        };
     }
 
-    public static Consumer<AllTimersResult<ReusableString, ReusableString>> getAllTimersResultConsumer(CompletableFuture<GetTimersResponse> future) {
-        final List<TimerInfo> accumulated = new ArrayList<>();
+    @NotNull
+    public static Consumer<AllTimersResult<ReusableBytes, ReusableBytes>> getAllTimersResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future) {
+        final var batches = responses.timers();
         return c -> {
             if (log.isDebugEnabled()) {
                 log.debug("Get all timers response batch from cluster, requestId {}, endOfBatch {}", c.getRequestId(), c.isEndOfBatch());
             }
-            c.getTimers().forEach(t -> accumulated.add(
-                    new TimerInfo(t.timerType.name(), t.getCacheId().value(), t.getKey().value(), t.deadline)));
-            if (c.isEndOfBatch()) {
-                future.complete(new GetTimersResponse(c.getOperationStatus(), accumulated));
-            }
+            completeIfLast(future, batches.add(c));
         };
+    }
+
+    @NotNull
+    public static Consumer<BulkCacheOpsResult<ReusableBytes, ReusableBytes, ReusableBytes>> getBulkCacheOpsResultConsumer(HttpResponses responses, CompletableFuture<HttpResponse> future, String requestId) {
+        final var batches = responses.bulk(requestId);
+        return c -> completeIfLast(future, batches.add(c));
+    }
+
+    private static void completeIfLast(CompletableFuture<HttpResponse> future, HttpResponse response) {
+        if (response != null) {
+            future.complete(response);
+        }
     }
 }
