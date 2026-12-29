@@ -60,15 +60,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     private final StreamingUpdate dispatchUpdate = new StreamingUpdate();
     private final StreamingUpdate patchUpdate = new StreamingUpdate();
 
-    // Gauge snapshots recomputed on each subscription-membership change (see refreshSubscriptionGauges) and sampled
-    // by the Prometheus scrape thread, which therefore reads a plain volatile instead of iterating the subscription
-    // maps - the only reason those maps could not otherwise drop to non-concurrent structures on the queued agent.
-    private volatile double wholeSubscriptionCount;
-    private volatile double keyedSubscriptionCount;
-    private volatile double subscriberSessionCountSnapshot;
-    private volatile double wholeNearSubscriberCount;
-    private volatile double keyedNearSubscriberCount;
-    private volatile double patchSubscriberCountSnapshot;
+    // Behind the gauges, which the Prometheus scrape thread samples. It must not iterate the subscription maps, which
+    // the queued agent mutates with no concurrency guard.
+    private final SubscriberCounts subscriberCounts = new SubscriberCounts();
 
     public CacheSubscriptionRequestPublisher(CacheRequestPublisher rbPublisher) {
         this(rbPublisher, null, null, true);
@@ -116,27 +110,24 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         metrics.register(registry, domain, nearCache.isNearCacheEnabled(), this);
     }
 
-    // The gauge Stats methods read the volatile snapshots below, never the subscription maps: they are sampled on
-    // the Prometheus scrape thread, which must not iterate a map the queued agent mutates with no concurrency guard.
-
     @Override
     public double subscriptionCount(boolean keyed) {
-        return keyed ? keyedSubscriptionCount : wholeSubscriptionCount;
+        return keyed ? subscriberCounts.keyedSubscriptions() : subscriberCounts.wholeSubscriptions();
     }
 
     @Override
     public double nearSubscriberCount(boolean keyed) {
-        return keyed ? keyedNearSubscriberCount : wholeNearSubscriberCount;
+        return keyed ? subscriberCounts.keyedSessions() : subscriberCounts.wholeSessions();
     }
 
     @Override
     public double patchSubscriberCount() {
-        return patchSubscriberCountSnapshot;
+        return subscriberCounts.patchSessions();
     }
 
     @Override
     public double subscriberSessionCount() {
-        return subscriberSessionCountSnapshot;
+        return subscriberCounts.sessions();
     }
 
     @Override
@@ -144,42 +135,29 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         return nearCache.warmCacheCount();
     }
 
-    /**
-     * Recompute the subscription gauge snapshots from the current membership, excluding the internal near-cache
-     * session, and publish them to the volatile fields the gauges read. Called on the thread that mutated the
-     * subscription maps (the single agent thread in queued mode), so the scrape thread never iterates them.
-     */
-    private void refreshSubscriptionGauges() {
-        long whole = 0;
-        long keyed = 0;
-        var sessions = new HashSet<String>();
-        var wholeSessions = new HashSet<String>();
-        var keyedSessions = new HashSet<String>();
-        var patchSessions = new HashSet<String>();
-        for (var subscribers : cacheSubscriptions.values()) {
-            for (var c : subscribers) {
-                if (nearCache.isInternalSession(c.getId())) {
-                    continue;
-                }
-                if (c.isKeyed()) {
-                    keyed++;
-                    keyedSessions.add(c.getId());
-                } else {
-                    whole++;
-                    wholeSessions.add(c.getId());
-                }
-                sessions.add(c.getId());
-                if (c.generatesPatch()) {
-                    patchSessions.add(c.getId());
-                }
-            }
+    /** Count an added subscriber, unless it is the near cache's own. Runs atomically with the add. */
+    private void countAdded(KeyFilteredConsumer subscriber) {
+        if (!nearCache.isInternalSession(subscriber.getId())) {
+            subscriberCounts.add(subscriber.getId(), subscriber.isKeyed(), subscriber.generatesPatch());
         }
-        wholeSubscriptionCount = whole;
-        keyedSubscriptionCount = keyed;
-        subscriberSessionCountSnapshot = sessions.size();
-        wholeNearSubscriberCount = wholeSessions.size();
-        keyedNearSubscriberCount = keyedSessions.size();
-        patchSubscriberCountSnapshot = patchSessions.size();
+    }
+
+    /** Discount a removed subscriber, unless it is the near cache's own. Runs atomically with the removal. */
+    private void countRemoved(KeyFilteredConsumer subscriber) {
+        if (!nearCache.isInternalSession(subscriber.getId())) {
+            subscriberCounts.remove(subscriber.getId(), subscriber.isKeyed(), subscriber.generatesPatch());
+        }
+    }
+
+    /** Remove a session's subscribers from a cache's list. */
+    private boolean removeSessionFrom(List<KeyFilteredConsumer> subscribers, String sessionId) {
+        return subscribers.removeIf(subscriber -> {
+            if (!subscriber.getId().equals(sessionId)) {
+                return false;
+            }
+            countRemoved(subscriber);
+            return true;
+        });
     }
 
     /** A new per-cache subscriber list, concurrent only when registration and dispatch may run on different threads. */
@@ -395,8 +373,12 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         @Override
         public void clear() {
             clusterSubscriptionKeys.clear();
-            cacheSubscriptions.clear();
-            refreshSubscriptionGauges();
+            for (var cacheId : new ArrayList<>(cacheSubscriptions.keySet())) {
+                cacheSubscriptions.computeIfPresent(cacheId, (id, subscribers) -> {
+                    subscribers.forEach(CacheSubscriptionRequestPublisher.this::countRemoved);
+                    return null;
+                });
+            }
         }
     }
 
@@ -444,10 +426,10 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                     }
                 }
                 current.add(subscriber);
+                countAdded(subscriber);
                 return current;
             });
         });
-        refreshSubscriptionGauges();
 
         // With nothing sent to the cluster there is no confirmation to wait on, so the subscription is acked now
         // and its hydration (from a warm local copy, if any) is already complete.
@@ -534,7 +516,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
 
     /** Drop every cluster-subscription combination recorded for a cache. */
     private void forgetClusterSubscriptions(String cacheId) {
-        clusterSubscriptionKeys.removeIf(k -> k.startsWith(cacheId + '\u0001'));
+        var prefix = cacheId + '\u0001';
+        clusterSubscriptionKeys.removeIf(k -> k.startsWith(prefix));
     }
 
     /**
@@ -565,7 +548,7 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
      */
     private void removeSubscriber(AeronCache cluster, String requestId, String sessionId, String cacheId) {
         cacheSubscriptions.computeIfPresent(cacheId, (id, subscribers) -> {
-            if (!subscribers.removeIf(subscriber -> subscriber.getId().equals(sessionId))) {
+            if (!removeSessionFrom(subscribers, sessionId)) {
                 return subscribers;
             }
             log.info("Removed session ID: {} subscription to cacheId: {}", sessionId, id);
@@ -577,7 +560,6 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
             sendCacheUnsubscribeRequest(cluster, requestId, id);
             return null;
         });
-        refreshSubscriptionGauges();
     }
 
     /**

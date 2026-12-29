@@ -48,6 +48,7 @@ import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribe;
 import com.bhf.aeroncache.ws.bidi.messages.BidiSubscribeAck;
 import com.bhf.aeroncache.ws.bidi.messages.BidiUnsubscribe;
 import io.jooby.Body;
+import io.jooby.Server;
 import io.jooby.WebSocket;
 import io.jooby.WebSocketCloseStatus;
 import io.jooby.WebSocketConfigurer;
@@ -203,7 +204,12 @@ public class BidiWsRouteHandler {
 
     private void onError(WebSocket ws, Throwable cause) {
         var sessionId = sessionId(ws);
-        log.warn("BIDI websocket error on sessionId: {}", sessionId, cause);
+        if (Server.connectionLost(cause)) {
+            // An ordinary disconnect, so not worth a stack trace.
+            log.info("BIDI websocket connection lost on sessionId: {}: {}", sessionId, cause.toString());
+        } else {
+            log.warn("BIDI websocket error on sessionId: {}", sessionId, cause);
+        }
         sessions.remove(sessionId);
         WebsocketApplication.deregisterSession(sessionId);
         var requestId = UUID.randomUUID().toString();
