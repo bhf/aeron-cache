@@ -27,10 +27,6 @@ import java.util.function.Supplier;
 class StreamingSoakTest extends AbstractGatewaySoakTest {
 
     private static final int CLUSTER_NODES = 3;
-    // Over the binary Aeron transport the gateway delivers each counter update to a session that both mutates and
-    // subscribes TWICE (the cluster reuses the counter result as the subscriber broadcast); the URL transports
-    // deliver it once.
-    private static final boolean COUNTER_STREAMS_TWICE = true;
 
     private int gatewayHttpPort;
     private String gatewayAeronDir;
@@ -50,6 +46,6 @@ class StreamingSoakTest extends AbstractGatewaySoakTest {
                 "aeron_gateway_near_patches_total", clusterToolsScrape);
         var factory = new BinarySoakStreamSubscriberFactory(client, listener);
         return new StreamingSoakWorkload(client, listener, factory, nearAdmin,
-                StreamingSoakConfig.fromSystemProperties(), COUNTER_STREAMS_TWICE, "soak-strm-");
+                StreamingSoakConfig.fromSystemProperties(), "soak-strm-");
     }
 }

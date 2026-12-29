@@ -237,7 +237,7 @@ class CacheSubscriptionServiceImplTest {
 
         // Act
         MutableDirectBuffer egressBuffer = Mockito.mock(MutableDirectBuffer.class);
-        sut.handleCounterUpdated(ReusableString.build(KNOWN_CACHE), ReusableString.build("counter1"), egressBuffer, 1);
+        sut.handleCounterUpdated(ReusableString.build(KNOWN_CACHE), ReusableString.build("counter1"), egressBuffer, 1, Long.MAX_VALUE);
 
         // Assert
         Mockito.verify(session).offer(ArgumentMatchers.any(MutableDirectBuffer.class), ArgumentMatchers.eq(0), ArgumentMatchers.anyInt());
@@ -251,7 +251,7 @@ class CacheSubscriptionServiceImplTest {
 
         // Act
         MutableDirectBuffer egressBuffer = Mockito.mock(MutableDirectBuffer.class);
-        sut.handleCounterUpdated(ReusableString.build(KNOWN_CACHE), ReusableString.build("counter2"), egressBuffer, 1);
+        sut.handleCounterUpdated(ReusableString.build(KNOWN_CACHE), ReusableString.build("counter2"), egressBuffer, 1, Long.MAX_VALUE);
 
         // Assert
         Mockito.verify(session, Mockito.never()).offer(ArgumentMatchers.any(MutableDirectBuffer.class), ArgumentMatchers.anyInt(), ArgumentMatchers.anyInt());

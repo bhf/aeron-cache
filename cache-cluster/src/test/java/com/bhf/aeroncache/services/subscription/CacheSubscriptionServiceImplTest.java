@@ -382,11 +382,31 @@ class CacheSubscriptionServiceImplTest {
         sut.subscribe(sessionA, cacheId, key, "req-1");
 
         // Act
-        sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN);
+        sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 99L);
 
         // Assert
         verify(sessionA).offer(eq(egressBuffer), eq(0), eq(MSG_LEN));
         verify(metrics).onUpdatePublished();
+    }
+
+    @Test
+    @DisplayName("Should fan a counter update out to whole-cache and key subscribers, excluding the origin")
+    void shouldFanOutCounterUpdateExcludingOrigin() {
+        // Arrange - a whole-cache subscriber (A) and a key subscriber (B) on the same counter; A is the origin.
+        ReusableString cacheId = ReusableString.build("cache-1");
+        ReusableString key = ReusableString.build("key-1");
+        when(sessionA.id()).thenReturn(1L);
+        when(sessionB.id()).thenReturn(2L);
+        sut.subscribe(sessionA, cacheId, "req-1");
+        sut.subscribe(sessionB, cacheId, key, "req-2");
+
+        // Act
+        sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 1L);
+
+        // Assert - only the key subscriber (B) receives the update.
+        verify(sessionB).offer(eq(egressBuffer), eq(0), eq(MSG_LEN));
+        verify(sessionA, never()).offer(eq(egressBuffer), eq(0), eq(MSG_LEN));
+        verify(metrics, times(1)).onUpdatePublished();
     }
 
     @Test
@@ -438,7 +458,7 @@ class CacheSubscriptionServiceImplTest {
         sut.subscribe(sessionA, cacheId, key, "req-1");
 
         // Act
-        sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN);
+        sut.handleCounterUpdated(cacheId, key, egressBuffer, MSG_LEN, 99L);
 
         // Assert
         verify(idleStrategy, times(1)).idle();

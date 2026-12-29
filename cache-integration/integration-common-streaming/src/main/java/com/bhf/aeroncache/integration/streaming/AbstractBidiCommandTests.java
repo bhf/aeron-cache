@@ -550,6 +550,83 @@ public abstract class AbstractBidiCommandTests {
         assertThat(opResponses.get(6).get("value").asText(), is("8"));
     }
 
+    @Test
+    @DisplayName("Should stream each counter change exactly once to a subscriber on the requesting gateway")
+    protected void shouldStreamEachCounterChangeOnceOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-counter-once";
+        subscribeToNewCounterCache(cacheId);
+        var incId = helper.newCorrelationId();
+        var decId = helper.newCorrelationId();
+        var setId = helper.newCorrelationId();
+
+        // Act: the marker is streamed last, so once it arrives any duplicate has arrived too.
+        helper.command(WsOp.INCREMENT_COUNTER_ENTRY, incId, cacheId, "hits", null, 0, 5);
+        awaitCommandResponse(incId);
+        helper.command(WsOp.DECREMENT_COUNTER_ENTRY, decId, cacheId, "hits", null, 0, 2);
+        awaitCommandResponse(decId);
+        helper.command(WsOp.SET_COUNTER_ENTRY, setId, cacheId, "hits", null, 0, 42);
+        awaitCommandResponse(setId);
+        helper.command(WsOp.ADD_COUNTER_ENTRY, helper.newCorrelationId(), cacheId, "marker", null, 0, 1);
+        awaitStreamedKey(cacheId, "marker");
+
+        // Assert: one response per command, and one update per change.
+        for (var correlationId : java.util.List.of(incId, decId, setId)) {
+            var responses = helper.framesFor(correlationId).stream()
+                    .filter(f -> "commandResponse".equals(f.path("type").asText(null)))
+                    .count();
+            assertThat(responses, is(1L));
+        }
+        assertThat(streamedValues(cacheId, "hits"), is(java.util.List.of("5", "3", "42")));
+    }
+
+    @Test
+    @DisplayName("Should stream each bulk counter change exactly once to subscribers")
+    protected void shouldStreamBulkCounterChangesOnceOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-bulk-counter-once";
+        subscribeToNewCounterCache(cacheId);
+
+        // Act: the marker is streamed last, so once it arrives any duplicate has arrived too.
+        helper.bulk(helper.newCorrelationId(), java.util.List.of(
+                helper.bulkOp("INCREMENT_COUNTER", "op-inc", cacheId, "hits", null, 0, 5),
+                helper.bulkOp("DECREMENT_COUNTER", "op-dec", cacheId, "hits", null, 0, 2),
+                helper.bulkOp("SET_COUNTER", "op-set", cacheId, "hits", null, 0, 42),
+                helper.bulkOp("ADD_COUNTER", "op-marker", cacheId, "marker", null, 0, 1)));
+        awaitStreamedKey(cacheId, "marker");
+
+        // Assert
+        assertThat(streamedValues(cacheId, "hits"), is(java.util.List.of("5", "3", "42")));
+    }
+
+    /** Create a counter cache holding a zero "hits" counter, then subscribe to it without a snapshot. */
+    private void subscribeToNewCounterCache(String cacheId) {
+        var createId = helper.newCorrelationId();
+        var addId = helper.newCorrelationId();
+        var subscribeId = helper.newCorrelationId();
+        helper.command(WsOp.CREATE_COUNTER_CACHE, createId, cacheId, null, null, 0, 0);
+        awaitCommandResponse(createId);
+        helper.command(WsOp.ADD_COUNTER_ENTRY, addId, cacheId, "hits", null, 0, 0);
+        awaitCommandResponse(addId);
+        helper.subscribe(subscribeId, cacheId, true, false);
+        await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .until(() -> helper.firstFrame(subscribeId, "subscribed").isPresent());
+    }
+
+    private void awaitStreamedKey(String cacheId, String key) {
+        await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS).until(() -> !streamedValues(cacheId, key).isEmpty());
+    }
+
+    /** The values streamed so far for one key, in arrival order. */
+    private java.util.List<String> streamedValues(String cacheId, String key) {
+        return helper.frames().stream()
+                .filter(f -> "streamUpdate".equals(f.path("type").asText(null))
+                        && cacheId.equals(f.path("cacheId").asText(null))
+                        && key.equals(f.path("key").asText(null)))
+                .map(f -> f.path("value").asText())
+                .toList();
+    }
+
     /**
      * The bulk-response batch frames received so far for the given correlation id, in receive order. A bulk
      * response is streamed as one or more batches (only the last flagged {@code endOfBatch}); callers

@@ -4,6 +4,7 @@ import com.bhf.aeroncache.gateway.client.model.GatewayBulkOp;
 import com.bhf.aeroncache.gateway.client.model.GatewayBulkOpResult;
 import com.bhf.aeroncache.gateway.messages.BulkOperationType;
 import com.bhf.aeroncache.gateway.messages.OperationStatus;
+import com.bhf.aeroncache.gateway.messages.UpdateEventType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +68,34 @@ interface GatewayBulkTests extends GatewayEndToEndTestSupport {
         client().getCounterEntry(getCounterCorr, cntCache, "hits");
         await().atMost(30, SECONDS).until(() -> listener().commandResponses.containsKey(getCounterCorr));
         assertEquals("8", listener().commandResponses.get(getCounterCorr).value());
+    }
+
+    @Test
+    @DisplayName("Should stream each bulk counter change exactly once to subscribers")
+    default void shouldStreamBulkCounterChangesOnce() {
+        // Arrange
+        var cacheId = uniqueCache("bulk-cnt-stream");
+        var createCorr = correlationId();
+        var addCorr = correlationId();
+        var subCorr = correlationId();
+
+        client().createCounterCache(createCorr, cacheId);
+        awaitCommandSuccess(createCorr);
+        client().addCounterEntry(addCorr, cacheId, "hits", 0L, TTL_NONE);
+        awaitCommandSuccess(addCorr);
+        client().subscribe(subCorr, List.of(cacheId), false, true);
+        awaitSubscribeAck(subCorr);
+
+        // Act: the marker is streamed last, so once it arrives any duplicate has arrived too.
+        client().bulkOperations(correlationId(), List.of(
+                new GatewayBulkOp(BulkOperationType.INCREMENT_COUNTER, 0L, 5L, "op-inc", cacheId, "hits", null),
+                new GatewayBulkOp(BulkOperationType.DECREMENT_COUNTER, 0L, 2L, "op-dec", cacheId, "hits", null),
+                new GatewayBulkOp(BulkOperationType.SET_COUNTER, 0L, 42L, "op-set", cacheId, "hits", null),
+                new GatewayBulkOp(BulkOperationType.ADD_COUNTER, 0L, 1L, "op-marker", cacheId, "marker", null)));
+        await().atMost(30, SECONDS).until(() -> streamed(UpdateEventType.ADD_ITEM, cacheId, "marker"));
+
+        // Assert
+        assertEquals(List.of("5", "3", "42"), streamedValues(cacheId, "hits"));
     }
 
     @Test

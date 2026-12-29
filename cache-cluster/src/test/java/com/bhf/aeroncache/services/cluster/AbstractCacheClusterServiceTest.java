@@ -3,6 +3,7 @@ package com.bhf.aeroncache.services.cluster;
 import com.bhf.aeroncache.annotations.HappyPath;
 import com.bhf.aeroncache.codecs.request.CacheRequestDecoder;
 import com.bhf.aeroncache.codecs.response.CacheResponseEncoder;
+import com.bhf.aeroncache.codecs.response.CountersCacheResponseEncoder;
 import com.bhf.aeroncache.models.Reusable;
 import com.bhf.aeroncache.models.ReusableLong;
 import com.bhf.aeroncache.models.bulk.requests.BulkOperationType;
@@ -447,6 +448,9 @@ class AbstractCacheClusterServiceTest {
         @Override protected <VT extends Reusable> void handlePostRemoveTimerCacheEntry(ReusableString c, ReusableString k, RemoveCacheEntryResult<ReusableString, ReusableString> r, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder, CacheSubscriptionService<ReusableString, ReusableString, VT> subscriptionService) {}
         @Override protected <VT extends Reusable> void handlePostClearCache(ReusableString c, ClearCacheResult<ReusableString> r, ClientSession s, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder, CacheSubscriptionService<ReusableString, ReusableString, VT> subscriptionService) {}
         @Override protected <VT extends Reusable> void handlePostDeleteCache(ReusableString c, DeleteCacheResult<ReusableString> r, ClientSession s, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder, CacheSubscriptionService<ReusableString, ReusableString, VT> subscriptionService) {}
+        @Override protected void handlePostIncrementCounter(ReusableString c, IncrementCounterResult<ReusableString, ReusableString> r, ClientSession s, CountersCacheResponseEncoder<ReusableString, ReusableString, ReusableLong> encoder, CacheSubscriptionService<ReusableString, ReusableString, ReusableLong> subscriptionService) {}
+        @Override protected void handlePostDecrementCounter(ReusableString c, DecrementCounterResult<ReusableString, ReusableString> r, ClientSession s, CountersCacheResponseEncoder<ReusableString, ReusableString, ReusableLong> encoder, CacheSubscriptionService<ReusableString, ReusableString, ReusableLong> subscriptionService) {}
+        @Override protected void handlePostSetCounter(ReusableString c, SetCounterResult<ReusableString, ReusableString> r, ClientSession s, CountersCacheResponseEncoder<ReusableString, ReusableString, ReusableLong> encoder, CacheSubscriptionService<ReusableString, ReusableString, ReusableLong> subscriptionService) {}
         @Override protected <VT extends Reusable> void handlePostGetCacheStats(CacheStatsResult<ReusableString> r, ClientSession s, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder) {}
         @Override protected <VT extends Reusable> void handlePostCacheSubscriptionRequest(CacheSubscriptionResult<ReusableString, ReusableString, VT> subscriptionRequestResult, ClientSession session, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder) {}
         @Override protected <VT extends Reusable> void handlePostCacheUnsubscribeRequest(CacheUnsubscribeResult<ReusableString> r, ClientSession s, CacheResponseEncoder<ReusableString, ReusableString, VT> encoder) {}

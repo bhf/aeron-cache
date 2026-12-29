@@ -37,10 +37,8 @@ import static com.bhf.aeroncache.integration.soak.common.Variant.Mode;
  *
  * <p><b>Cross-session topology.</b> This phase mutates over one bidi socket ({@code mutator}) and
  * subscribes/observes over a separate one ({@code subscriber}) - mirroring the validated bidi streaming
- * integration tests (mutations over a different session than the subscription). Regular-cache mutations stream
- * one event per visible change; counter mutations stream <em>two</em> identical consecutive ADD_ITEMs (the
- * cluster reuses the counter result as the subscriber broadcast), a quirk that holds over bidi even across
- * sessions - the workload models it exactly, as the Aeron streaming soak does.
+ * integration tests (mutations over a different session than the subscription). Every mutation, regular or
+ * counter, streams one event per visible change.
  *
  * <p>Each round creates fresh unique caches, subscribes (awaiting the ack barrier), optionally verifies
  * snapshot hydration, applies a mutation sequence while computing the exact events the subscription must
@@ -300,10 +298,7 @@ final class BidiStreamingSoakPhase {
 
     /**
      * Keys are pre-seeded, so only the confirmed streaming mutations run here: increment / decrement / set all
-     * stream the new value as an ADD_ITEM. Accepted quirk (confirmed over bidi, as over Aeron): each counter
-     * update streams to the subscriber TWICE - the cluster reuses the single increment/decrement/set result as
-     * the subscriber broadcast, so two identical ADD_ITEMs arrive consecutively per cache. This holds even though
-     * the mutator and subscriber are separate sessions here, so model exactly two.
+     * stream the new value once, as an ADD_ITEM.
      */
     private void fullCounterMutation(Variant v, String cache, String key, RoundModel model, Expectations expected) {
         long current = model.counter(cache, key);
@@ -323,9 +318,7 @@ final class BidiStreamingSoakPhase {
         }
         model.putCounter(cache, key, newValue);
         if (visible(v, key)) {
-            var event = new ExpectedEvent(cache, ADD_ITEM, key, Long.toString(newValue));
-            expected.add(cache, event);
-            expected.add(cache, event);
+            expected.add(cache, new ExpectedEvent(cache, ADD_ITEM, key, Long.toString(newValue)));
         }
     }
 

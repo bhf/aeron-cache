@@ -53,7 +53,6 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
     private final SoakStreamSubscriberFactory subscribers;
     private final NearCacheAdmin nearCacheAdmin;
     private final StreamingSoakConfig cfg;
-    private final boolean counterStreamsTwice;
     private final String cachePrefix;
     private final SoakReport report;
     private final Random rnd;
@@ -74,18 +73,14 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
     private String currentCell = "";
 
     /**
-     * @param counterStreamsTwice whether a counter mutation streams two identical ADD_ITEMs to a subscriber (the
-     *                            cluster reuses the counter result as the broadcast). Transport-determined - true
-     *                            for the binary Aeron transport, false for the one-directional URL transports.
-     * @param cachePrefix         a per-transport cache-id prefix so concurrent runs never collide on ids.
+     * @param cachePrefix a per-transport cache-id prefix so concurrent runs never collide on ids.
      */
     public StreamingSoakWorkload(GatewayClient client, SoakRecordingListener listener,
                                  SoakStreamSubscriberFactory subscribers, NearCacheAdmin nearCacheAdmin,
-                                 StreamingSoakConfig cfg, boolean counterStreamsTwice, String cachePrefix) {
+                                 StreamingSoakConfig cfg, String cachePrefix) {
         this.subscribers = subscribers;
         this.nearCacheAdmin = nearCacheAdmin;
         this.cfg = cfg;
-        this.counterStreamsTwice = counterStreamsTwice;
         this.cachePrefix = cachePrefix;
         this.report = new SoakReport(cfg.seed, cfg.durationSeconds, cfg.toConfigMap());
         this.rnd = new Random(cfg.seed);
@@ -307,15 +302,7 @@ public final class StreamingSoakWorkload implements SoakRun, SoakFailures {
         }
         model.putCounter(cache, key, newValue);
         if (visible(v, key)) {
-            var event = new ExpectedEvent(cache, StreamEvent.ADD_ITEM, key, Long.toString(newValue));
-            expected.add(cache, event);
-            if (counterStreamsTwice) {
-                // Accepted quirk (binary transport): the gateway delivers each counter update to a session that
-                // both mutates and subscribes TWICE - once as the command result, once as the subscriber
-                // broadcast (the cluster reuses the single counter-result message as the broadcast). The two
-                // copies arrive consecutively per cache, so model exactly two identical ADD_ITEMs.
-                expected.add(cache, event);
-            }
+            expected.add(cache, new ExpectedEvent(cache, StreamEvent.ADD_ITEM, key, Long.toString(newValue)));
         }
     }
 
