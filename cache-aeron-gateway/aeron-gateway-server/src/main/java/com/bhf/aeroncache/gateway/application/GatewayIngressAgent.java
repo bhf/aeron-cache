@@ -113,7 +113,8 @@ public class GatewayIngressAgent implements Agent {
     private final GatewaySubscribeDecoder subscribeDecoder = new GatewaySubscribeDecoder();
     private final GatewayUnsubscribeDecoder unsubscribeDecoder = new GatewayUnsubscribeDecoder();
     private final GatewayBulkRequestDecoder bulkRequestDecoder = new GatewayBulkRequestDecoder();
-    private final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
+    // Holds a reassembly buffer per session that has sent a fragmented request, freed on teardown. Visible for testing.
+    final FragmentAssembler fragmentAssembler = new FragmentAssembler(this::onFragment);
 
     // Zero-copy views over the inbound command's var-data, valid only during the synchronous forward of one command
     // (the cluster publisher copies the bytes out before returning); the async response callback echoes off the result.
@@ -239,6 +240,7 @@ public class GatewayIngressAgent implements Agent {
     /**
      * Tear down every active client session: drop its cluster-side subscriptions and close its response
      * publication. Runs on the ingress thread (from {@link #doWork()}), so registry access is single-threaded.
+     * The clients' request images stay open, so each is counted as disconnected only when its image goes away.
      *
      * @return a work count for the agent duty cycle.
      */
@@ -249,7 +251,6 @@ public class GatewayIngressAgent implements Agent {
             final String requestId = UUID.randomUUID().toString();
             cacheSubs.handleClosed(cluster, requestId, sessionId);
             countersSubs.handleClosed(cluster, requestId, sessionId);
-            metrics.onSessionDisconnected();
         });
         registry.close();
         responders.clear();
@@ -289,6 +290,8 @@ public class GatewayIngressAgent implements Agent {
         countersSubs.handleClosed(cluster, requestId, sessionId);
         registry.remove(correlationId);
         responders.remove(correlationId);
+        // Keyed by the Aeron session id, unlike the correlation id keyed state above.
+        fragmentAssembler.freeSessionBuffer(image.sessionId());
     }
 
     /** The reusable response-consumer set for a session, created with its response publication on first use. */
