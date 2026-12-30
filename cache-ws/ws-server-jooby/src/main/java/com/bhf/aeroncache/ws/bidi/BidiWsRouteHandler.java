@@ -1,5 +1,6 @@
 package com.bhf.aeroncache.ws.bidi;
 
+import com.bhf.aeroncache.encoding.JsonText;
 import com.bhf.aeroncache.events.StreamingUpdate;
 import com.bhf.aeroncache.metrics.WebGatewayMetrics;
 import com.bhf.aeroncache.near.NearCache;
@@ -488,7 +489,7 @@ public class BidiWsRouteHandler {
      * {@code CacheHashResult}).
      */
     private void streamHash(BidiSession session, String correlationId, GetCacheHashResult result) {
-        final String cacheId = String.valueOf(result.getCacheId().value());
+        final String cacheId = JsonText.textOf(result.getCacheId());
         session.send(BidiHash.of(correlationId, result.getStatus(), cacheId, result.getHash()));
     }
 
