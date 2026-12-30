@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
 /**
  * Covers the guard against the concurrent cold-hydration race on the shared subscription publisher: when two
  * whole-cache FULL subscribers hydrate the same cold cache at once, only the first (the primer) requests a
- * cluster snapshot - a second snapshot subscribe would come back DUPLICATE_SUBSCRIPTION with no entries - and
+ * cluster snapshot - a second snapshot subscribe would have the cluster send the whole cache again - and
  * the second subscriber defers, riding the shared subscription and being hydrated from the local copy once the
  * primer's snapshot lands (its end-of-batch). A subscriber that arrives after the prime has completed rides the
  * ready local copy directly.

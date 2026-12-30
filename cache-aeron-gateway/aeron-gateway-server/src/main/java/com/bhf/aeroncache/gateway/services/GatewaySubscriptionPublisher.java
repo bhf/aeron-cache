@@ -254,7 +254,7 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
     /**
      * Serve a hydrating whole-cache FULL subscription, each cache by its prime state: primed caches are hydrated from
      * the local copy now, priming caches once their prime lands, and cold caches are primed by this subscriber. Only
-     * the first subscriber to a cache asks the cluster for a snapshot, since a second would be an entry-less duplicate.
+     * the first subscriber to a cache asks the cluster for a snapshot, since a second would send the whole cache again.
      */
     private void subscribeWholeCacheFromNearCache(SubscribeRequest request, GatewaySessionSink ingress,
                                                   GatewaySessionSink egress) {
@@ -368,11 +368,23 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
             cacheSubscriptions.compute(cacheKey, (id, subscribers) -> {
                 var current = (subscribers == null) ? newSubscriberList() : subscribers;
                 onRegistered.accept(cacheId, keys);
-                current.add(subscriber);
-                countAdded(subscriber);
+                // The near cache session outlives a deleted cache, so it may already be here when the cache is re-primed.
+                if (!nearCache.isInternalSession(request.sessionId()) || !hasSession(current, request.sessionId())) {
+                    current.add(subscriber);
+                    countAdded(subscriber);
+                }
                 return current;
             });
         });
+    }
+
+    private static boolean hasSession(List<KeyFilteredConsumer> subscribers, String sessionId) {
+        for (var subscriber : subscribers) {
+            if (subscriber.getId().equals(sessionId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A reusable probe over a String cacheId for a byte-keyed lookup; a fresh one when shared across threads. */
@@ -420,8 +432,9 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
 
     /**
      * Send one cluster subscribe and handle its results on the egress thread. It is a single atomic command, so it is
-     * acked once, on the first confirmed result (a duplicate counts as confirmed). The snapshot may arrive in several
-     * batches; {@code onSnapshotComplete} is called once, on the last.
+     * acked once, on the first confirmed result. A duplicate counts as confirmed: the cluster session was already
+     * subscribed, and the cluster still sends the whole snapshot. The snapshot may arrive in several batches;
+     * {@code onSnapshotComplete} is called once, on the last or on a failure.
      */
     private void sendCacheSubscriptionRequest(String requestId, ClusterSubscribeBatch batch, boolean sendSnapshot,
                                               GatewaySessionSink egress, Consumer<Boolean> onSnapshotComplete) {
@@ -438,17 +451,17 @@ public class GatewaySubscriptionPublisher<I extends Reusable, K extends Reusable
                 log.warn("Couldn't subscribe to caches {}, status={}; failing the session", batch.cacheIds(), status);
                 egress.failure().accept(null);
             } else if (status == CacheOperationStatus.DUPLICATE_SUBSCRIPTION) {
-                log.warn("Duplicate subscription to caches {}", batch.cacheIds());
+                log.info("Already subscribed to caches {}", batch.cacheIds());
             }
             if (confirmed && !acked[0]) {
                 acked[0] = true;
                 egress.ack().run();
             }
             streamSnapshotEntries(result, requestId, egress.updates());
-            var isLastResult = (status != CacheOperationStatus.SUCCESS) || result.isEob();
+            var isLastResult = !confirmed || result.isEob();
             if (isLastResult && !completed[0]) {
                 completed[0] = true;
-                onSnapshotComplete.accept(status == CacheOperationStatus.SUCCESS);
+                onSnapshotComplete.accept(confirmed);
             }
         });
     }

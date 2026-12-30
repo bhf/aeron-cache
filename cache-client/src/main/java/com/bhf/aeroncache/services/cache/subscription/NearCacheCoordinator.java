@@ -238,8 +238,7 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
     /**
      * Mark caches a client is priming as warm and register the internal near cache session as a non-snapshot
      * subscriber, so the shared cluster subscription and local copy survive client churn. The copy is warmed by
-     * the triggering client's teed snapshot, so this never requests its own (which would be an entry-less
-     * DUPLICATE_SUBSCRIPTION).
+     * the triggering client's teed snapshot, so this never requests its own (which would send the whole cache twice).
      */
     void pinPrimedCaches(AeronCache cluster, List<String> cacheIds) {
         for (var cacheId : cacheIds) {
@@ -277,7 +276,10 @@ public final class NearCacheCoordinator implements NearCacheReprimer {
         }
     }
 
-    /** A deleted cache is no longer warm; its local copy is dropped by the near cache session's update stream. */
+    /**
+     * A deleted cache is no longer warm; its local copy is dropped by the near cache session's update stream. The
+     * session stays subscribed, so the copy can't go stale if the cache is re-created while clients still feed it.
+     */
     void onCacheDeleted(String cacheId) {
         warmCaches.remove(cacheId);
         refreshWarmCount();
