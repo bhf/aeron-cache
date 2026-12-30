@@ -1,0 +1,128 @@
+name: Litmus Chaos
+
+# Manually triggered chaos tests of the Helm deployment. Deploys the clustered backend onto kind, installs
+# Litmus (operator only, no ChaosCenter), then injects one fault while clients write over HTTP and reports
+# the write outage, whether every member rejoined, and whether any acknowledged write was lost.
+#
+# Complements the Jepsen workflows rather than repeating them: Jepsen checks consistency under faults, this
+# checks that the Kubernetes deployment recovers from them.
+#
+# Violations are reported in the job summary but do not fail the run unless failOnViolation is set. A run
+# that could not inject its fault always fails. The same make targets run locally: see k8s/chaos/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: 'Scenario to run (a manifest in k8s/chaos/scenarios)'
+        type: choice
+        options:
+          - leader-pod-delete
+        default: 'leader-pod-delete'
+      baselineSeconds:
+        description: 'Seconds of load before the fault, and again after recovery'
+        type: string
+        default: '20'
+      writers:
+        description: 'Concurrent writers'
+        type: string
+        default: '4'
+      writesPerSecond:
+        description: 'Total write rate across all writers'
+        type: string
+        default: '50'
+      failOnViolation:
+        description: 'Fail the run when a check is violated, rather than only reporting it'
+        type: boolean
+        default: false
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CONTEXT: kind-kind
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: ./.github/actions/gradle-deps-cache
+
+      - name: Build images
+        run: |
+          .github/scripts/retry-on-network-error.sh docker pull eclipse-temurin:25-jre
+          .github/scripts/retry-on-network-error.sh ./gradlew --console=plain -PjibDockerOnBuild=true \
+            :cache-cluster:jibDockerBuild \
+            :cache-http:http-clustertools:jibDockerBuild \
+            :cache-http:http-server-jooby:jibDockerBuild
+
+      - name: Save Gradle dependency cache
+        uses: ./.github/actions/gradle-deps-cache
+        with:
+          save: 'true'
+          key: ${{ steps.gradle-cache.outputs.key }}
+          cache-hit: ${{ steps.gradle-cache.outputs.cache-hit }}
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: kind
+
+      - name: Load images into kind
+        run: |
+          kind load docker-image --name kind \
+            aeroncache-cluster:latest aeroncache-http-clustertools:latest aeroncache-http:latest
+
+      - name: Deploy the backend
+        run: make -C k8s/chaos deploy
+
+      - name: Install Litmus
+        run: make -C k8s/chaos install
+
+      - name: Run chaos scenario
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+          BASELINE_SECONDS: ${{ inputs.baselineSeconds }}
+          WRITERS: ${{ inputs.writers }}
+          WRITES_PER_SECOND: ${{ inputs.writesPerSecond }}
+          FAIL_ON_VIOLATION: ${{ inputs.failOnViolation }}
+        run: |
+          make -C k8s/chaos test SCENARIO="$SCENARIO" CHAOS_ARGS="\
+            -Pchaos.baselineSeconds=$BASELINE_SECONDS \
+            -Pchaos.writers=$WRITERS \
+            -Pchaos.writesPerSecond=$WRITES_PER_SECOND \
+            -Pchaos.failOnViolation=$FAIL_ON_VIOLATION"
+
+      - name: Publish summary
+        if: always()
+        run: |
+          SUMMARY=cache-integration/chaos/build/reports/chaos/summary.md
+          if [ -f "$SUMMARY" ]; then cat "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p diagnostics
+          kubectl get pods -A -o wide > diagnostics/pods.txt || true
+          kubectl get events -A --sort-by=.metadata.creationTimestamp > diagnostics/events.txt || true
+          kubectl get chaosengine,chaosresult -n aeroncache -o yaml > diagnostics/litmus.yaml || true
+          for pod in $(kubectl get pods -n aeroncache -o name); do
+            kubectl logs -n aeroncache "$pod" --all-containers --tail=-1 > "diagnostics/$(basename "$pod").log" || true
+          done
+
+      - name: Upload chaos report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: litmus-chaos-${{ inputs.scenario }}
+          path: |
+            cache-integration/chaos/build/reports/
+            diagnostics/
+          if-no-files-found: warn
