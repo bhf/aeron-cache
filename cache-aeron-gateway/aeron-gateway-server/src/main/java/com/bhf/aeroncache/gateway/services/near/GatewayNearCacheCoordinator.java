@@ -115,7 +115,7 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     /**
      * Prime a cache's near cache before any hydrating subscriber arrives, so the first one is served from the local
      * copy. The near cache session requests the snapshot itself. An already-warm cache is left alone, which also
-     * avoids a second snapshot subscribe that the cluster would reject as an entry-less duplicate.
+     * avoids a second snapshot subscribe that would have the cluster send the whole cache again.
      *
      * @return true if priming was started, false if the cache was already warm or the near cache is disabled.
      */
@@ -261,7 +261,10 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
         }
     }
 
-    /** A deleted cache is no longer warm. Its local copy is dropped by the near cache session's delete event. */
+    /**
+     * A deleted cache is no longer warm. Its local copy is dropped by the near cache session's delete event. The
+     * session stays subscribed, so the copy can't go stale if the cache is re-created while clients still feed it.
+     */
     public void onCacheDeleted(String cacheId) {
         primingCaches.remove(cacheId);
         if (warmCaches.remove(cacheId)) {
@@ -325,9 +328,8 @@ public final class GatewayNearCacheCoordinator implements NearCacheReprimer {
     }
 
     /**
-     * Undo a prime whose snapshot didn't land (a failure, or an entry-less duplicate). The cache's prime state, warm
-     * marker and local copy are dropped so the next hydrating subscriber primes it afresh, and the subscribers
-     * waiting on it are failed so they can re-subscribe.
+     * Undo a prime whose snapshot didn't land. The cache's prime state, warm marker and local copy are dropped so the
+     * next hydrating subscriber primes it afresh, and the subscribers waiting on it are failed so they can re-subscribe.
      */
     private void rollbackPrime(String cacheId) {
         var priming = primingCaches.remove(cacheId);

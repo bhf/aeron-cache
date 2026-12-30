@@ -171,6 +171,47 @@ class GatewayNearCacheEndToEndTest {
     }
 
     @Test
+    @DisplayName("Should warm a cache that was deleted and re-created")
+    void shouldPrimeRecreatedCache() {
+        // Arrange: prime a cache, then delete and re-create it with more items than fit in one snapshot batch.
+        var cacheId = uniqueCache("gateway-near-recreated");
+        createCache(cacheId);
+        addEntry(cacheId, "Old", "Value");
+        primeNearCache(cacheId, false);
+        await().atMost(60, SECONDS).untilAsserted(() -> assertNearItemCount(cacheId, 1));
+        var deleteCorr = correlationId();
+        client.deleteCache(deleteCorr, cacheId);
+        awaitCommandSuccess(deleteCorr);
+        createCache(cacheId);
+        for (int i = 0; i < 150; i++) {
+            addEntry(cacheId, "Key" + i, "Value" + i);
+        }
+
+        // Act: prime it again.
+        primeNearCache(cacheId, false);
+
+        // Assert: it stays warm with every item.
+        await().atMost(60, SECONDS).during(1, SECONDS).untilAsserted(() -> assertNearItemCount(cacheId, 150));
+        primeNearCache(cacheId, true);
+    }
+
+    private void primeNearCache(String cacheId, boolean wasAlreadyWarm) {
+        RestAssured.given().port(gatewayHttpPort).accept(ContentType.JSON)
+                .when().post(NEAR_CACHE_PREFIX + cacheId)
+                .then().assertThat()
+                .statusCode(200)
+                .body("wasAlreadyWarm", Matchers.equalTo(wasAlreadyWarm));
+    }
+
+    private void assertNearItemCount(String cacheId, int itemCount) {
+        RestAssured.given().port(gatewayHttpPort).accept(ContentType.JSON)
+                .when().get(NEAR_CACHES_ENDPOINT)
+                .then().assertThat()
+                .statusCode(200)
+                .body("find { it.cacheId == '" + cacheId + "' }.itemCount", Matchers.equalTo(itemCount));
+    }
+
+    @Test
     @DisplayName("Should serve a key-based hydrating subscription from the near cache when the cache is already primed")
     void shouldServeKeyBasedSubscriptionFromPrimedNearCache() {
         var cacheId = uniqueCache("gateway-near-keyed");

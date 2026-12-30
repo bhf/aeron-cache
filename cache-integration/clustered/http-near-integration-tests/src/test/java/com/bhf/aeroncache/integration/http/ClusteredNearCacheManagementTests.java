@@ -36,6 +36,7 @@ class ClusteredNearCacheManagementTests {
     private static final String NEAR_CACHES_ENDPOINT = "/api/v1/near/caches";
     private static final String WARM_CACHE_ID = "NearMgmtWarmCacheId";
     private static final String PRIMED_CACHE_ID = "NearMgmtPrimedCacheId";
+    private static final String RECREATED_CACHE_ID = "NearMgmtRecreatedCacheId";
     private static final String NEVER_WARMED_CACHE_ID = "NearMgmtNeverWarmedCacheId";
 
     private final NearCacheTestEndpoints endpoints = new NearCacheTestEndpoints();
@@ -149,6 +150,72 @@ class ClusteredNearCacheManagementTests {
                 .statusCode(200)
                 .body("wasCached", Matchers.equalTo(true))
                 .body("operationStatus", Matchers.comparesEqualTo("SUCCESS"));
+    }
+
+    @Test
+    @DisplayName("Should warm a cache that was deleted and re-created, and keep it warm after a missed read")
+    void shouldPrimeRecreatedCache(BackendTestResource backend) {
+        // Arrange: prime a cache, then delete and re-create it with more items than fit in one snapshot batch.
+        var uri = getHttpUri(backend);
+        var port = getHttpPort(backend);
+        CacheTestUtils.createCache(RECREATED_CACHE_ID, backend, endpoints);
+        CacheTestUtils.addItem(RECREATED_CACHE_ID, "Old", "Value", backend, endpoints);
+        primeRecreatedCache(uri, port, false);
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> assertRecreatedItemCount(uri, port, 1));
+        CacheTestUtils.deleteCache(RECREATED_CACHE_ID, backend, endpoints);
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() ->
+                RestAssured.given().port(port).baseUri(uri)
+                        .accept(ContentType.JSON)
+                        .when().get(NEAR_CACHES_ENDPOINT)
+                        .then().assertThat()
+                        .statusCode(200)
+                        .body("cacheId", Matchers.not(Matchers.hasItem(RECREATED_CACHE_ID))));
+        CacheTestUtils.createCache(RECREATED_CACHE_ID, backend, endpoints);
+        for (int i = 0; i < 150; i++) {
+            CacheTestUtils.addItem(RECREATED_CACHE_ID, "Key" + i, "Value" + i, backend, endpoints);
+        }
+
+        // Act: prime it again.
+        primeRecreatedCache(uri, port, false);
+
+        // Assert: it stays warm with every item.
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).during(1, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertRecreatedItemCount(uri, port, 150));
+        primeRecreatedCache(uri, port, true);
+
+        // Act: read a key it doesn't have.
+        RestAssured.given().port(port).baseUri(uri)
+                .accept(ContentType.JSON)
+                .when().get(endpoints.getItemEndpoint() + RECREATED_CACHE_ID + "/Old")
+                .then().assertThat()
+                .statusCode(404);
+
+        // Assert: the other items can still be read.
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).during(1, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertRecreatedItemCount(uri, port, 150));
+        RestAssured.given().port(port).baseUri(uri)
+                .accept(ContentType.JSON)
+                .when().get(endpoints.getItemEndpoint() + RECREATED_CACHE_ID + "/Key149")
+                .then().assertThat()
+                .statusCode(200);
+    }
+
+    private static void primeRecreatedCache(String uri, int port, boolean wasAlreadyWarm) {
+        RestAssured.given().port(port).baseUri(uri)
+                .accept(ContentType.JSON)
+                .when().post(NEAR_CACHE_PREFIX + RECREATED_CACHE_ID)
+                .then().assertThat()
+                .statusCode(200)
+                .body("wasAlreadyWarm", Matchers.equalTo(wasAlreadyWarm));
+    }
+
+    private static void assertRecreatedItemCount(String uri, int port, int itemCount) {
+        RestAssured.given().port(port).baseUri(uri)
+                .accept(ContentType.JSON)
+                .when().get(NEAR_CACHES_ENDPOINT)
+                .then().assertThat()
+                .statusCode(200)
+                .body("find { it.cacheId == '" + RECREATED_CACHE_ID + "' }.itemCount", Matchers.equalTo(itemCount));
     }
 
     @Test

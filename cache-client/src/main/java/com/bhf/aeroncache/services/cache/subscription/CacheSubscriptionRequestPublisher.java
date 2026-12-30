@@ -179,6 +179,15 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         });
     }
 
+    private static boolean hasSession(List<KeyFilteredConsumer> subscribers, String sessionId) {
+        for (var subscriber : subscribers) {
+            if (subscriber.getId().equals(sessionId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A new per-cache subscriber list, concurrent only when registration and dispatch may run on different threads. */
     private List<KeyFilteredConsumer> newSubscriberList() {
         return concurrent ? new CopyOnWriteArrayList<>() : new ArrayList<>();
@@ -216,8 +225,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
         }
 
         // Hydrating, near-cache-eligible subscription. Only the first (cold) subscriber ever requests a cluster
-        // snapshot; a second snapshot subscribe on the shared session returns DUPLICATE_SUBSCRIPTION with no
-        // entries, so a concurrently cold subscriber must not issue one. Each cache is served on its priming state.
+        // snapshot; a second one would have the cluster send the whole cache again, so a concurrently cold
+        // subscriber must not issue one. Each cache is served on its priming state.
         var distinctCaches = new LinkedHashSet<>(cacheIds);
         if (keys == null && effectiveMode == SubscriptionMode.FULL) {
             subscribeWholeCacheFromNearCache(cluster, subscriptionFailureHandler, subscriptionAckHandler,
@@ -413,8 +422,8 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
     /**
      * Register the per-session consumers and, when {@code clusterSubscribe} is set, send the cluster subscribe
      * for any new {@code (cacheId, key, mode)} combinations. {@code onSnapshotComplete} fires once when the
-     * hydration snapshot terminates: {@code true} if it fully landed, {@code false} if it did not (failed or
-     * entry-less duplicate). When riding a warm cache nothing is sent to the cluster.
+     * hydration snapshot terminates: {@code true} if it fully landed, {@code false} if the subscribe failed. When
+     * riding a warm cache nothing is sent to the cluster.
      *
      * <p>Each cache's subscriber is added, and its cluster subscriptions claimed, atomically with last-subscriber
      * removal on the same cache (see {@link #removeSubscriber}), so a new subscriber is never added to a list being
@@ -449,8 +458,11 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                         }
                     }
                 }
-                current.add(subscriber);
-                countAdded(subscriber);
+                // The near cache session outlives a deleted cache, so it may already be here when the cache is re-primed.
+                if (!nearCache.isInternalSession(sessionId) || !hasSession(current, sessionId)) {
+                    current.add(subscriber);
+                    countAdded(subscriber);
+                }
                 return current;
             });
         });
@@ -489,23 +501,22 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                                               Consumer<StreamingUpdate> streamingEventConsumer, Consumer<Boolean> onSnapshotComplete) {
         // The whole subscribe is one atomic cluster command, so the first confirmed result means every requested
         // subscription is live - ack once. The snapshot may arrive in several batches; fire onSnapshotComplete
-        // once, on the terminal result (end-of-batch for success, or any non-success, which carries no more).
+        // once, on the terminal result (end-of-batch, or a failure, which carries no more). A duplicate is as good
+        // as a success: the cluster session was already subscribed, and the cluster still sends the whole snapshot.
         var acked = new AtomicBoolean(false);
         var completed = new AtomicBoolean(false);
         sendCacheSubscribe(requestId, cacheId, keys, modes, sendSnapshot, subscriptionResult -> {
             var status = subscriptionResult.getStatus();
-            if (status != CacheOperationStatus.SUCCESS) {
-                log.warn("Couldn't subscribe to cache {}, status={}", cacheId, status);
-                if (status != CacheOperationStatus.DUPLICATE_SUBSCRIPTION) {
-                    log.warn("Calling subscription failure handler to close session");
-                    subscriptionFailureHandler.accept(null);
-                } else {
-                    log.warn("Not calling subscription failure handler");
-                }
+            var confirmed = status == CacheOperationStatus.SUCCESS || status == CacheOperationStatus.DUPLICATE_SUBSCRIPTION;
+            if (!confirmed) {
+                log.warn("Couldn't subscribe to cache {}, status={}; calling subscription failure handler to close session",
+                        cacheId, status);
+                subscriptionFailureHandler.accept(null);
+            } else if (status == CacheOperationStatus.DUPLICATE_SUBSCRIPTION) {
+                log.info("Already subscribed to cache {}", cacheId);
             }
 
-            if ((status == CacheOperationStatus.SUCCESS || status == CacheOperationStatus.DUPLICATE_SUBSCRIPTION)
-                    && acked.compareAndSet(false, true)) {
+            if (confirmed && acked.compareAndSet(false, true)) {
                 subscriptionAckHandler.run();
             }
 
@@ -517,10 +528,9 @@ public class CacheSubscriptionRequestPublisher<I extends Reusable, K extends Reu
                                 CacheUpdateEvent.EventType.ADD_ITEM, entryKey, entryValue, requestId)));
             }
 
-            var terminal = (status != CacheOperationStatus.SUCCESS) || subscriptionResult.isEob();
+            var terminal = !confirmed || subscriptionResult.isEob();
             if (terminal && completed.compareAndSet(false, true)) {
-                // A successful end-of-batch means the snapshot fully landed; any other terminal status did not.
-                onSnapshotComplete.accept(status == CacheOperationStatus.SUCCESS);
+                onSnapshotComplete.accept(confirmed);
             }
         });
     }
