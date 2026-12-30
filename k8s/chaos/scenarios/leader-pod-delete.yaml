@@ -1,0 +1,32 @@
+# Force-deletes the current RAFT leader's pod once. The survivors must elect a new leader, and the
+# rescheduled pod must rejoin from its persistent volume with a new pod IP and an empty /dev/shm.
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: leader-pod-delete
+  namespace: ${NAMESPACE}
+  annotations:
+    aeroncache.io/chaos-target: leader
+spec:
+  engineState: active
+  annotationCheck: "false"
+  jobCleanUpPolicy: retain
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo:
+    appns: ${NAMESPACE}
+    applabel: app.kubernetes.io/name=aeroncache-cluster
+    appkind: statefulset
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env:
+            - name: TARGET_PODS
+              value: ${TARGET_PODS}
+            # An interval as long as the duration means exactly one delete.
+            - name: TOTAL_CHAOS_DURATION
+              value: "10"
+            - name: CHAOS_INTERVAL
+              value: "10"
+            - name: FORCE
+              value: "true"

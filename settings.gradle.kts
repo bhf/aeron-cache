@@ -62,6 +62,8 @@ include("cache-integration:soak:bidi-ws-soak-tests")
 include("cache-integration:soak:streaming-ws-soak-tests")
 include("cache-integration:soak:sse-soak-tests")
 
+include("cache-integration:chaos")
+
 include("cache-integration:microbenchmarks")
 
 include("cache-profiling:profiling-common")

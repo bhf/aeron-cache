@@ -49,3 +49,19 @@ deploy-monolith:
 testcontainers-build-all:
 	# Builds to the local host daemon (for Testcontainers)
 	./gradlew jibDockerBuild
+
+# Litmus chaos tests against the Helm deployment (see k8s/chaos/README.md). They act on the Minikube
+# profile above unless CONTEXT names another kube context, e.g. make chaos-test CONTEXT=kind-kind
+CONTEXT ?= $(PROFILE)
+
+chaos-deploy:
+	$(MAKE) -C k8s/chaos deploy CONTEXT=$(CONTEXT)
+
+chaos-install:
+	$(MAKE) -C k8s/chaos install CONTEXT=$(CONTEXT)
+
+chaos-test:
+	$(MAKE) -C k8s/chaos test CONTEXT=$(CONTEXT)
+
+chaos-uninstall:
+	$(MAKE) -C k8s/chaos uninstall CONTEXT=$(CONTEXT)
