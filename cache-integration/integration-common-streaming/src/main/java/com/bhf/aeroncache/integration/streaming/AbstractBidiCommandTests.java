@@ -114,6 +114,56 @@ public abstract class AbstractBidiCommandTests {
     }
 
     @Test
+    @DisplayName("Should return the cache id and content hash for getCacheHash")
+    protected void shouldReturnCacheHashOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-hash";
+        var createId = helper.newCorrelationId();
+        helper.command(WsOp.CREATE_CACHE, createId, cacheId, null, null, 0, 0);
+        awaitCommandResponse(createId);
+        var addId = helper.newCorrelationId();
+        helper.command(WsOp.ADD_CACHE_ENTRY, addId, cacheId, "k1", "v1", 0, 0);
+        awaitCommandResponse(addId);
+        var hashId = helper.newCorrelationId();
+
+        // Act
+        helper.command(WsOp.GET_CACHE_HASH, hashId, cacheId, null, null, 0, 0);
+        await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .until(() -> helper.firstFrame(hashId, "hash").isPresent());
+        var hashFrame = helper.firstFrame(hashId, "hash").orElseThrow();
+
+        // Assert
+        assertThat(hashFrame.get("status").asText(), is("SUCCESS"));
+        assertThat(hashFrame.get("cacheId").asText(), is(cacheId));
+        assertThat(hashFrame.get("hash"), is(notNullValue()));
+    }
+
+    @Test
+    @DisplayName("Should return the counter cache id and content hash for getCounterHash")
+    protected void shouldReturnCounterCacheHashOverSocket() {
+        // Arrange
+        var cacheId = cacheIdPrefix() + "-counter-hash";
+        var createId = helper.newCorrelationId();
+        helper.command(WsOp.CREATE_COUNTER_CACHE, createId, cacheId, null, null, 0, 0);
+        awaitCommandResponse(createId);
+        var addId = helper.newCorrelationId();
+        helper.command(WsOp.ADD_COUNTER_ENTRY, addId, cacheId, "hits", null, 0, 5);
+        awaitCommandResponse(addId);
+        var hashId = helper.newCorrelationId();
+
+        // Act
+        helper.command(WsOp.GET_COUNTER_HASH, hashId, cacheId, null, null, 0, 0);
+        await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .until(() -> helper.firstFrame(hashId, "hash").isPresent());
+        var hashFrame = helper.firstFrame(hashId, "hash").orElseThrow();
+
+        // Assert
+        assertThat(hashFrame.get("status").asText(), is("SUCCESS"));
+        assertThat(hashFrame.get("cacheId").asText(), is(cacheId));
+        assertThat(hashFrame.get("hash"), is(notNullValue()));
+    }
+
+    @Test
     @DisplayName("Should return cache stats in an end-of-batch frame for getStats")
     protected void shouldReturnStatsOverSocket() {
         // Arrange
