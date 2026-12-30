@@ -1,0 +1,36 @@
+name: TLA+
+
+# Parses the TLA+ specs in cache-tla/ and model checks their small models. Runs only when the specs
+# or this workflow change. `make tla` runs the same script locally.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'cache-tla/**'
+      - '.github/workflows/tla.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'cache-tla/**'
+      - '.github/workflows/tla.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Parse and model check specs
+        run: cache-tla/check.sh

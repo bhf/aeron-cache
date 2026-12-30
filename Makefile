@@ -65,3 +65,8 @@ chaos-test:
 
 chaos-uninstall:
 	$(MAKE) -C k8s/chaos uninstall CONTEXT=$(CONTEXT)
+
+# Parses and model checks the TLA+ specs (see cache-tla/README.md)
+.PHONY: tla
+tla:
+	cache-tla/check.sh
