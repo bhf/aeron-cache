@@ -159,13 +159,14 @@ public class GatewayIngressAgent implements Agent {
 
     // Backend cluster connectivity, written by the reconnect callback on the cluster egress thread via
     // onClusterConnectionChanged and read on the ingress thread. volatile for cross-thread visibility; this is
-    // the single source of truth the ingress thread uses both to reject operations and to drive session teardown.
+    // the single source of truth the ingress thread uses to reject operations.
     // Starts false so operations are refused until the backend connection is first established.
     private volatile boolean clusterConnected = false;
 
-    // Ingress-thread-only latch mirroring the last connectivity state we acted on, so the falling edge
-    // (connected -> not) tears every session down exactly once rather than every duty cycle.
-    private boolean backendWasConnected = false;
+    // Set when the backend is lost and cleared once the ingress thread has torn every session down. Latched
+    // rather than derived from clusterConnected, so a loss is still acted on if the backend is already back by
+    // the next duty cycle.
+    private volatile boolean backendLost = false;
 
     public GatewayIngressAgent(Aeron aeron,
                                TransportMedia media,
@@ -209,11 +210,10 @@ public class GatewayIngressAgent implements Agent {
         // On the falling edge of backend connectivity, disconnect every client session: we can no longer serve
         // reads, writes or subscriptions, and must not return stale near-cache values, so clients are dropped
         // (and then refused per-operation) until the backend is back rather than left on a dead connection.
-        final boolean connected = clusterConnected;
-        if (backendWasConnected && !connected) {
+        if (backendLost) {
+            backendLost = false;
             work += disconnectAllSessions();
         }
-        backendWasConnected = connected;
 
         Image image;
         while ((image = unavailableImages.poll()) != null) {
@@ -227,13 +227,17 @@ public class GatewayIngressAgent implements Agent {
 
     /**
      * Record a change in backend cluster connectivity. Called on the cluster egress (reconnect callback) thread;
-     * the ingress thread picks up the change on its next duty cycle. Only a {@code volatile} write happens here,
+     * the ingress thread picks up the change on its next duty cycle. Only {@code volatile} writes happen here,
      * so no work is done on the egress thread.
      *
      * @param connected whether the backend cluster connection is now up.
      */
     public void onClusterConnectionChanged(boolean connected) {
+        final boolean wasConnected = clusterConnected;
         this.clusterConnected = connected;
+        if (wasConnected && !connected) {
+            backendLost = true;
+        }
     }
 
     /**

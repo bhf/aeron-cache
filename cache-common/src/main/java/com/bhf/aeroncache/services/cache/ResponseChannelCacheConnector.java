@@ -6,6 +6,7 @@ import io.aeron.Aeron;
 import io.aeron.ChannelUriStringBuilder;
 import io.aeron.ExclusivePublication;
 import io.aeron.FragmentAssembler;
+import io.aeron.Image;
 import io.aeron.Publication;
 import io.aeron.Subscription;
 import io.aeron.logbuffer.FragmentHandler;
@@ -22,6 +23,7 @@ import org.agrona.concurrent.ringbuffer.RingBufferDescriptor;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Builds an {@link AeronCache} client that talks to the ephemeral (unclustered) cache over Aeron
@@ -94,6 +96,9 @@ public final class ResponseChannelCacheConnector {
      * @param pollIdleStrategy         idle strategy for the response poller agent.
      * @param offerIdleStrategy        idle strategy used to back off while the request ring buffer is full.
      * @param roleName                 the poller agent's role name.
+     * @param connectionStateCallback  invoked on the poller thread with {@code true} each time the response
+     *                                 channel is established and {@code false} each time it is lost, strictly
+     *                                 alternating and starting with {@code true}.
      * @return an {@link AeronCache} whose {@code offer} publishes requests to the cache.
      */
     public static AeronCache connect(Aeron aeron,
@@ -104,11 +109,12 @@ public final class ResponseChannelCacheConnector {
                                      FragmentHandler egressFragmentHandler,
                                      IdleStrategy pollIdleStrategy,
                                      IdleStrategy offerIdleStrategy,
-                                     String roleName) {
+                                     String roleName,
+                                     Consumer<Boolean> connectionStateCallback) {
 
         final ReconnectingResponseChannelCache cache = new ReconnectingResponseChannelCache(
                 aeron, requestEndpoint, requestStreamId, responseControlEndpoint, responseStreamId,
-                egressFragmentHandler, offerIdleStrategy, roleName);
+                egressFragmentHandler, offerIdleStrategy, roleName, connectionStateCallback);
 
         final AgentRunner runner = new AgentRunner(pollIdleStrategy, Throwable::printStackTrace, null, cache);
         AgentRunner.startOnThread(runner);
@@ -130,7 +136,8 @@ public final class ResponseChannelCacheConnector {
      * (a) rebuild the channel on a cache restart and (b) send warm-up frames so the response channel is
      * established even before the first real request. {@link #isConnected()} reports the response
      * channel being live (true end-to-end readiness), which the warm-up makes reachable without a real
-     * request.
+     * request. Every loss and re-establishment is reported to the connection state callback, because the
+     * new cache session knows nothing of the subscriptions made on the old one.
      */
     private static final class ReconnectingResponseChannelCache implements AeronCache, Agent {
 
@@ -155,6 +162,7 @@ public final class ResponseChannelCacheConnector {
         private final IdleStrategy offerIdleStrategy;
         private final String roleName;
         private final FragmentAssembler egressAssembler;
+        private final Consumer<Boolean> connectionStateCallback;
 
         private final ManyToOneRingBuffer commandRingBuffer;
         private final ControlledMessageHandler commandHandler = this::onCommand;
@@ -163,7 +171,8 @@ public final class ResponseChannelCacheConnector {
         private volatile ExclusivePublication requestPublication;
         private volatile Subscription responseSubscription;
         private boolean requestEverConnected;
-        private boolean responseEverConnected;
+        private Image responseImage;
+        private boolean reportedConnected;
         private long lastWarmupNs;
 
         private ReconnectingResponseChannelCache(Aeron aeron,
@@ -173,7 +182,8 @@ public final class ResponseChannelCacheConnector {
                                                  int responseStreamId,
                                                  FragmentHandler egressFragmentHandler,
                                                  IdleStrategy offerIdleStrategy,
-                                                 String roleName) {
+                                                 String roleName,
+                                                 Consumer<Boolean> connectionStateCallback) {
             this.aeron = aeron;
             this.requestEndpoint = requestEndpoint;
             this.requestStreamId = requestStreamId;
@@ -181,6 +191,7 @@ public final class ResponseChannelCacheConnector {
             this.responseStreamId = responseStreamId;
             this.offerIdleStrategy = offerIdleStrategy;
             this.roleName = roleName;
+            this.connectionStateCallback = connectionStateCallback;
             this.egressAssembler = new FragmentAssembler(egressFragmentHandler);
 
             // Match the interface's ingress ring buffer sizing so large requests fit (max message =
@@ -217,7 +228,7 @@ public final class ResponseChannelCacheConnector {
             responseSubscription = sub;
             requestPublication = pub;
             requestEverConnected = false;
-            responseEverConnected = false;
+            responseImage = null;
             lastWarmupNs = 0;
             log.info("Ephemeral response-channel client: request {} stream {}, response control {} stream {}",
                     requestEndpoint, requestStreamId, responseControlEndpoint, responseStreamId);
@@ -247,17 +258,24 @@ public final class ResponseChannelCacheConnector {
             if (pub.isConnected()) {
                 requestEverConnected = true;
             }
-            if (sub.isConnected()) {
-                responseEverConnected = true;
+            if (responseImage == null && sub.imageCount() > 0) {
+                responseImage = sub.imageAtIndex(0);
             }
 
             // Detect a cache restart and rebuild the channel so a fresh response session forms with the
             // new cache. Either signal means the old cache is gone: the request publication dropped after
-            // connecting, or the response subscription's image (the server's response publication) went
-            // away after a response had established it.
-            if ((requestEverConnected && !pub.isConnected()) || (responseEverConnected && !sub.isConnected())) {
+            // connecting, or the image of the server's response publication closed. The image itself is
+            // checked, not sub.isConnected(), which would stay true if a new image had replaced it.
+            if ((requestEverConnected && !pub.isConnected()) || (responseImage != null && responseImage.isClosed())) {
+                // Report before rebuilding, so the loss is not missed if the rebuild throws.
+                reportConnectionState(false);
                 reopen();
                 return 1;
+            }
+
+            // Reported before polling, so it precedes any response from the new session.
+            if (requestEverConnected && responseImage != null) {
+                reportConnectionState(true);
             }
 
             int work = 0;
@@ -272,6 +290,14 @@ public final class ResponseChannelCacheConnector {
             work += commandRingBuffer.controlledRead(commandHandler, COMMAND_LIMIT);
             work += sub.poll(egressAssembler, FRAGMENT_LIMIT);
             return work;
+        }
+
+        private void reportConnectionState(boolean connected) {
+            if (reportedConnected != connected) {
+                reportedConnected = connected;
+                log.info("Ephemeral cache connection {}", connected ? "established" : "lost");
+                connectionStateCallback.accept(connected);
+            }
         }
 
         private int sendWarmup(ExclusivePublication pub) {

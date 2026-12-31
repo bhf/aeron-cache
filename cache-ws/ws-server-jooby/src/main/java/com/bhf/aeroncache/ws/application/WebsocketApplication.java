@@ -320,7 +320,8 @@ public class WebsocketApplication extends Jooby {
     }
 
     /**
-     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache} (cluster egress thread) or
+     * {@link ResponseChannelCacheConnector} (its poller thread).
      * Routed through the reconnect coordinator, which clears/re-primes the near cache and decides when the
      * gateway becomes ready again (see {@link #onReadyChanged(boolean)}).
      *
@@ -442,9 +443,8 @@ public class WebsocketApplication extends Jooby {
                 egressFragmentHandler,
                 WsIdleStrategies.unclusteredIdleStrategy.get(),
                 aeron.context().idleStrategy(),
-                "AC-Unclustered-requests-listener");
-
-        onRawConnectionChanged(true);
+                "AC-Unclustered-requests-listener",
+                WebsocketApplication::onRawConnectionChanged);
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {

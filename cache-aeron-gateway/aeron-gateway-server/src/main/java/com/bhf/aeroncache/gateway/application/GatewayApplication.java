@@ -400,7 +400,7 @@ public class GatewayApplication extends Jooby {
 
     /**
      * Raw backend connectivity callback from the backend connection, which may fire on the cluster egress thread,
-     * the Aeron conductor thread or the bootstrap thread. Marshalled onto the gateway agent thread (the single
+     * the ephemeral connector's poller thread, the Aeron conductor thread or the bootstrap thread. Marshalled onto the gateway agent thread (the single
      * near-cache writer) via the control queue, so clearing and re-priming the near cache never races the agent.
      * The reconnect coordinator decides when the gateway becomes ready again (see {@link #onReadyChanged(boolean)}).
      * On the first connect there are no warm caches to re-prime, so the coordinator just marks ready; the
@@ -439,9 +439,8 @@ public class GatewayApplication extends Jooby {
                 egressFragmentHandler,
                 GatewayIdleStrategies.unclusteredIdleStrategy.get(),
                 aeron.context().idleStrategy(),
-                "AC-Unclustered-requests-listener");
-
-        onRawConnectionChanged(true);
+                "AC-Unclustered-requests-listener",
+                GatewayApplication::onRawConnectionChanged);
     }
 
     /**
