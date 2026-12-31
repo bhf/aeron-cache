@@ -46,6 +46,10 @@ class SseClientEphemeralRestartTests {
         // Use readiness endpoint to wait for the SSE interface to detect the reconnection to the cluster
         ContainerRestartUtils.awaitSSEReadiness(backend);
 
+        // The ephemeral cache loses its caches on restart, and an add to a missing cache is not streamed.
+        ContainerRestartUtils.awaitHTTPReadiness(backend);
+        CacheTestUtils.createCache(KNOWN_CACHE_ID, backend, endpointsProvider);
+
         var streamingHelpers = new StreamingHelper[]{new SSEStreamingHelper(new SSECacheTestEndpoints())};
         var postRestartEvents = StreamingHelperUtil.getPerStreamEvents(streamingHelpers, backend, KNOWN_CACHE_ID, 1);
 

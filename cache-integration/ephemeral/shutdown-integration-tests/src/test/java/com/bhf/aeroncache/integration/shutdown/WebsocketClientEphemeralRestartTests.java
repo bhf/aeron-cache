@@ -46,6 +46,10 @@ class WebsocketClientEphemeralRestartTests {
         // Use readiness endpoint to wait for the WebSocket interface to detect the reconnection to the cluster
         ContainerRestartUtils.awaitWSReadiness(backend);
 
+        // The ephemeral cache loses its caches on restart, and an add to a missing cache is not streamed.
+        ContainerRestartUtils.awaitHTTPReadiness(backend);
+        CacheTestUtils.createCache(KNOWN_CACHE_ID, backend, ephemeralEndpointsProvider);
+
         var streamingHelpers = new StreamingHelper[]{new WSStreamingHelper(new WSCacheTestEndpoints())};
         var postRestartEvents = StreamingHelperUtil.getPerStreamEvents(streamingHelpers, backend, KNOWN_CACHE_ID, 1);
 

@@ -655,14 +655,15 @@ public abstract class AbstractBidiCommandTests {
     }
 
     @Test
-    @DisplayName("Should report a failed remove, clear or delete to the requester without streaming it to subscribers")
-    protected void shouldNotStreamFailedRemoveClearOrDeleteOverSocket() {
+    @DisplayName("Should report a failed add, remove, clear or delete to the requester without streaming it to subscribers")
+    protected void shouldNotStreamFailedAddRemoveClearOrDeleteOverSocket() {
         // Arrange
         var cacheId = cacheIdPrefix() + "-failed-ops";
         var createId = helper.newCorrelationId();
         var subscribeId = helper.newCorrelationId();
         var removeId = helper.newCorrelationId();
         var deleteId = helper.newCorrelationId();
+        var addId = helper.newCorrelationId();
         var clearId = helper.newCorrelationId();
         var secondDeleteId = helper.newCorrelationId();
         helper.command(WsOp.CREATE_CACHE, createId, cacheId, null, null, 0, 0);
@@ -674,6 +675,7 @@ public abstract class AbstractBidiCommandTests {
         // Act: only the first delete succeeds. The marker is streamed last, so any failure has arrived by then.
         helper.command(WsOp.REMOVE_CACHE_ENTRY, removeId, cacheId, "missing", null, 0, 0);
         helper.command(WsOp.DELETE_CACHE, deleteId, cacheId, null, null, 0, 0);
+        helper.command(WsOp.ADD_CACHE_ENTRY, addId, cacheId, "failed", "1", 0, 0);
         helper.command(WsOp.CLEAR_CACHE, clearId, cacheId, null, null, 0, 0);
         helper.command(WsOp.DELETE_CACHE, secondDeleteId, cacheId, null, null, 0, 0);
         helper.command(WsOp.CREATE_CACHE, helper.newCorrelationId(), cacheId, null, null, 0, 0);
@@ -683,6 +685,7 @@ public abstract class AbstractBidiCommandTests {
         // Assert
         assertThat(awaitCommandResponse(removeId).get("status").asText(), is("UNKNOWN_KEY"));
         assertThat(awaitCommandResponse(deleteId).get("status").asText(), is("SUCCESS"));
+        assertThat(awaitCommandResponse(addId).get("status").asText(), is("UNKNOWN_CACHE"));
         assertThat(awaitCommandResponse(clearId).get("status").asText(), is("UNKNOWN_CACHE"));
         assertThat(awaitCommandResponse(secondDeleteId).get("status").asText(), is("UNKNOWN_CACHE"));
         var streamedTypes = helper.frames().stream()

@@ -678,14 +678,14 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         K key = requestDetails.getKey();
         VT value = requestDetails.getValue();
         long ttl = requestDetails.getTtl();
-        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, session, buffer, offset, requestIdView, responseEncoder, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var addCacheEntryResult = processAddCacheEntry(cacheId, key, value, ttl, cacheManager, patchSubscriptionService, mergePatchOut, cacheTimerService_);
 
         log.info("Result for add entry, key: {}, status: {}, ", addCacheEntryResult.getEntryKey(), addCacheEntryResult.getStatus());
         handlePostAddCacheEntry(cacheId, key, value, addCacheEntryResult, session, responseEncoder, subscriptionService, patchSubscriptionService, mergePatchOut, requestIdView);
         tracingService.endAddCacheEntry(requestDetails);
     }
 
-    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, ClientSession session, DirectBuffer buffer, int offset, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
+    private <VT extends Reusable> AddCacheEntryResult<I,K> processAddCacheEntry(I cacheId, K key, VT value, long ttl, CacheManager<I, K, VT> cacheManager, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchOut, CacheTimerService<I, K> timerService) {
         log.info("Got add cache entry request for cache id {}, key {}, value {}, ttl {}", cacheId, key, value, ttl);
         var cache = cacheManager.getCache(cacheId);
 
@@ -695,9 +695,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
                 log.info("Created cache {} dynamically, result {}", cacheId, createCacheResult);
                 cache = cacheManager.getCache(cacheId);
             } else {
-                if(session!=null){
-                    handleMissingCacheOnAddEntry(session, buffer, offset, cacheId, key, value, requestIdView, responseEncoder, subscriptionService);
-                }
+                log.info("Cache {} doesn't exist, tried to add on key: {}", cacheId, key);
                 addEntryFailureResult.clear();
                 addEntryFailureResult.getCacheId().copyFrom(cacheId);
                 addEntryFailureResult.getEntryKey().copyFrom(key);
@@ -729,24 +727,6 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         }
 
         return addCacheEntryResult;
-    }
-
-    /**
-     * @param session   Session requesting the add entry operation.
-     * @param buffer    Buffer containing the message.
-     * @param offset    Offset in the buffer at which the message is encoded.
-     * @param cacheId   The Cache ID.
-     * @param key       The key we tried to add the entry on.
-     * @param value     The value we tried to add against the key.
-     * @param requestIdView Buffer wrapped onto the original request's requestId bytes, echoed into the response.
-     */
-    private <VT extends Reusable> void handleMissingCacheOnAddEntry(ClientSession session, DirectBuffer buffer, int offset, I cacheId, K key, VT value, DirectBuffer requestIdView, CacheResponseEncoder<I, K, VT> responseEncoder, CacheSubscriptionService<I, K, VT> subscriptionService) {
-        addEntryFailureResult.setStatus(CacheOperationStatus.UNKNOWN_CACHE);
-        // requestId is echoed from requestIdView by the encode, so it is not stamped onto the result here.
-        addEntryFailureResult.getCacheId().copyFrom(cacheId);
-        log.info("Cache {} doesn't exist, tried to add on key key: {}", cacheId, addEntryFailureResult.getEntryKey());
-
-        handlePostAddCacheEntry(cacheId, key, value, addEntryFailureResult, session, responseEncoder, subscriptionService, null, null, requestIdView);
     }
 
     /**
@@ -1221,7 +1201,7 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
         I cacheId = op.getCacheId();
         K key = op.getKey();
         var ttl = op.getTtl();
-        var result = processAddCacheEntry(cacheId, key, value, ttl, null, null, 0, null, encoder_, cacheManager, subscriptionService, patchSubscriptionService, mergePatchOut, cacheTimerService_);
+        var result = processAddCacheEntry(cacheId, key, value, ttl, cacheManager, patchSubscriptionService, mergePatchOut, cacheTimerService_);
         log.info("Bulk request, add item result: {}, value: {}", result, value);
         bulkOpsResult.addResult(result.getStatus(), op.requestId(), result.getCacheId(), result.getEntryKey());
 
@@ -1522,7 +1502,8 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     }
 
     /**
-     * After an entry is added, send the result to the requester and the update to any subscribers.
+     * After an add, send the result to the requester and, if it succeeded, the update to any subscribers. The
+     * update carries no status, so a gateway could not tell a failed add from a real one.
      *
      * @param session       The requester, or null for an operation in a bulk request.
      * @param requestIdView The request id's bytes, written straight into each message.
@@ -1530,6 +1511,10 @@ public class AbstractCacheClusterService<I extends Reusable, K extends Reusable,
     protected <VT extends Reusable> void handlePostAddCacheEntry(I cacheId, K key, VT value, AddCacheEntryResult<I, K> addCacheEntryResult, ClientSession session, CacheResponseEncoder<I, K, VT> encoder, CacheSubscriptionService<I, K, VT> subscriptionService, CacheSubscriptionService<I, K, VT> patchSubscriptionService, PatchValueResult<I, K, VT> mergePatchResult, DirectBuffer requestIdView) {
         var addCacheEntryResultLength = encoder.encodeAddCacheEntryResult(cacheId, key, addCacheEntryResult, requestIdView, egressBuffer);
         sendMessage(session, egressBuffer, addCacheEntryResultLength);
+
+        if (addCacheEntryResult.getStatus() != CacheOperationStatus.SUCCESS) {
+            return;
+        }
 
         var entryUpdatedLength = encoder.encodeEntryUpdated(key, value, addCacheEntryResult, requestIdView, egressBuffer);
         subscriptionService.handleEntryAdded(addCacheEntryResult, egressBuffer, key, value, entryUpdatedLength);
