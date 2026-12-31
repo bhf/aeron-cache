@@ -22,14 +22,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 interface GatewaySubscriptionTests extends GatewayEndToEndTestSupport {
 
     @Test
-    @DisplayName("Should report a failed remove, clear or delete to the requester without streaming it to subscribers")
-    default void shouldNotStreamFailedRemoveClearOrDelete() {
+    @DisplayName("Should report a failed add, remove, clear or delete to the requester without streaming it to subscribers")
+    default void shouldNotStreamFailedAddRemoveClearOrDelete() {
         // Arrange
         var cacheId = uniqueCache("sub-failed-ops");
         var createCorr = correlationId();
         var subCorr = correlationId();
         var removeCorr = correlationId();
         var deleteCorr = correlationId();
+        var addCorr = correlationId();
         var clearCorr = correlationId();
         var secondDeleteCorr = correlationId();
         var recreateCorr = correlationId();
@@ -42,6 +43,7 @@ interface GatewaySubscriptionTests extends GatewayEndToEndTestSupport {
         // Act: only the first delete succeeds. The marker is streamed last, so any failure has arrived by then.
         client().removeEntry(removeCorr, cacheId, "missing");
         client().deleteCache(deleteCorr, cacheId);
+        client().addEntry(addCorr, cacheId, "failed", "1", TTL_NONE);
         client().clearCache(clearCorr, cacheId);
         client().deleteCache(secondDeleteCorr, cacheId);
         client().createCache(recreateCorr, cacheId);
@@ -51,6 +53,7 @@ interface GatewaySubscriptionTests extends GatewayEndToEndTestSupport {
         // Assert
         assertEquals(OperationStatus.SUCCESS, listener().commandResponses.get(deleteCorr).status());
         assertEquals(OperationStatus.UNKNOWN_KEY, listener().commandResponses.get(removeCorr).status());
+        assertEquals(OperationStatus.UNKNOWN_CACHE, listener().commandResponses.get(addCorr).status());
         assertEquals(OperationStatus.UNKNOWN_CACHE, listener().commandResponses.get(clearCorr).status());
         assertEquals(OperationStatus.UNKNOWN_CACHE, listener().commandResponses.get(secondDeleteCorr).status());
         assertEquals(List.of(UpdateEventType.DELETE_CACHE, UpdateEventType.ADD_ITEM),
