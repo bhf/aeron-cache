@@ -115,6 +115,22 @@ class GatewayIngressAgentSessionTeardownTest {
         verify(metrics, times(1)).onSessionDisconnected();
     }
 
+    @Test
+    @DisplayName("drops sessions when the backend is lost and restored within one duty cycle")
+    void dropsSessionsWhenBackendIsLostAndRestoredBetweenDutyCycles() {
+        // Arrange
+        sendUnknownRequest(64);
+
+        // Act
+        agent.onClusterConnectionChanged(false);
+        agent.onClusterConnectionChanged(true);
+        agent.doWork();
+        agent.doWork();
+
+        // Assert
+        verify(cacheSubs, times(1)).handleClosed(any(), anyString(), anyString());
+    }
+
     /** Send a zeroed request, whose template id matches no gateway message, and wait for the agent to receive it. */
     private void sendUnknownRequest(int length) {
         final UnsafeBuffer request = new UnsafeBuffer(new byte[length]);

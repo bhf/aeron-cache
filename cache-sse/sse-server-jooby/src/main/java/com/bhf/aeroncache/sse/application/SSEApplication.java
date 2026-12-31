@@ -298,7 +298,8 @@ public class SSEApplication extends Jooby {
     }
 
     /**
-     * Raw backend connectivity callback from {@link ReconnectingAeronCache}, on the cluster egress thread.
+     * Raw backend connectivity callback from {@link ReconnectingAeronCache} (cluster egress thread) or
+     * {@link ResponseChannelCacheConnector} (its poller thread).
      * @param connected whether the backend cluster connection is now up.
      */
     private static void onRawConnectionChanged(boolean connected) {
@@ -411,9 +412,8 @@ public class SSEApplication extends Jooby {
                 egressFragmentHandler,
                 SSEIdleStrategies.unclusteredIdleStrategy.get(),
                 aeron.context().idleStrategy(),
-                "AC-Unclustered-requests-listener");
-
-        onRawConnectionChanged(true);
+                "AC-Unclustered-requests-listener",
+                SSEApplication::onRawConnectionChanged);
     }
 
     private static void buildClusterConnection(String egressIP, String ingressEndpoints, String aeronDirectory) {
